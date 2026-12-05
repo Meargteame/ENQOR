@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+/*
+ * ENQOR design tokens: light, tool-like workspace.
+ * Black ink on white, one deep green accent (lime only for live/success cues),
+ * Warm off-white canvas, soft ink, one blue accent. Pill buttons and badges,
+ * 8px fields, 12px cards, no shadows. Instrument Sans throughout; one button style (white pill, dark top edge).
+ */
+@theme inline {
+  --font-sans: var(--font-sans-face), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-sans-face), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-sans-face), ui-sans-serif, system-ui, sans-serif;
+  --radius-md: 6px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --color-ground: #fcfaf5;
+  --color-surface: #ffffff;
+  --color-raised: #f5f2ea;
+  --color-paper: #f5f2ea;
+  --color-line: #e7e3da;
+  --color-rule: #efebe3;
+  --color-control: #d6d1c6;
+  --color-ink: #252525;
+  --color-muted: #5c5757;
+  --color-faint: #7d7777;
+  --color-action: #1450e6;
+  --color-action-hover: #0f40c0;
+  --color-data: #1246cc;
+  --color-lime: #19c46a;
+  --color-dusk: #ece8df;
+  --color-mint: #eaf0fd;
+  --color-seafoam: #a9bde8;
+  --color-wait: #ed9b54;
+  --color-bar: #e3ded3;
+  --color-positive: #0b6b34;
+  --color-positive-bg: #e4f4ea;
+  --color-negative: #c4232f;
+  --color-negative-bg: #fdecee;
+  --color-warning: #9a5b00;
+  --color-warning-bg: #fbeedd;
+}
+
+html {
+  color-scheme: light;
+}
+body {
+  @apply bg-ground font-sans text-[15px] leading-6 text-ink antialiased;
+  font-weight: 400;
+  letter-spacing: -0.006em;
+}
+::selection {
+  background: var(--color-lime);
+  color: #000;
+}
+:focus-visible {
+  outline: 2px solid var(--color-data);
+  outline-offset: 2px;
+}
+
+/* ---- Buttons: soft 8px corners, 36px tall ------------------------------------------ */
+@utility btn {
+  @apply inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-sm whitespace-nowrap transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50;
+  font-weight: 500;
+}
+/* Buttons keep their own colours; all share the glassy edge (owner choice):
+   1px outline, darker 2px top edge, soft light sheen. */
+@utility btn-primary {
+  @apply btn bg-action text-white hover:bg-action-hover active:translate-y-px;
+  background-image: linear-gradient(to bottom, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0) 65%);
+  box-shadow: inset 0 0 0 1px rgb(10 44 138 / 0.5), inset 0 2px 0 #0a2c8a;
+}
+@utility btn-secondary {
+  @apply btn bg-white text-ink hover:bg-paper active:translate-y-px;
+  box-shadow: inset 0 0 0 1px var(--color-line), inset 0 2px 0 var(--color-ink);
+}
+@utility btn-danger {
+  @apply btn bg-white text-negative hover:bg-negative-bg active:translate-y-px;
+  box-shadow: inset 0 0 0 1px var(--color-line), inset 0 2px 0 var(--color-negative);
+}
+@utility btn-sm {
+  @apply h-8 px-3.5 text-[13px];
+}
+@utility link {
+  @apply text-ink underline decoration-control underline-offset-4 hover:decoration-ink;
+}
+
+/* ---- Fields: 8px corners, grey border ------------------------------------------------ */
+@utility input {
+  @apply block h-9 w-full rounded-[8px] border border-control bg-white px-3 text-[15px] text-ink transition-colors placeholder:text-faint hover:border-ink/40 focus:border-ink focus:outline-none disabled:cursor-not-allowed disabled:bg-raised disabled:text-faint;
+}
+@utility textarea {
+  @apply input h-auto py-2 leading-6;
+}
+@utility label {
+  @apply mb-1.5 block text-[13px] text-muted;
+  font-weight: 500;
+}
+
+/* ---- Containers: white, 1px border, 12px corners --------------------------------- */
+@utility panel {
+  @apply rounded-lg border border-line bg-surface;
+}
+@utility card {
+  @apply panel p-6;
+}
+@utility h2 {
+  @apply text-base text-ink;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+@utility page-title {
+  @apply font-display text-[32px] leading-[1.1] text-ink;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+@utility num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Monospace was removed from the system: keep numbers aligned instead. */
+.font-mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* ---- Tinted number tiles (Leads, Reports). Colour carries meaning: wait = orange, late = red, new = blue, money = green. ---- */
+.tile {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: 18px 20px 20px;
+  min-height: 132px;
+  display: flex;
+  flex-direction: column;
+}
+.tile-wait { background: linear-gradient(135deg, #fbeedd, #f9e2d2); }
+.tile-late { background: linear-gradient(135deg, #fdecee, #f8dcdf); }
+.tile-new { background: linear-gradient(135deg, #eaf0fd, #dbe6fb); }
+.tile-money { background: linear-gradient(135deg, #e4f4ea, #d6eedf); }
+.tile-calm { background: linear-gradient(135deg, #f5f2ea, #efebe3); }
+.tile-repeat { background: linear-gradient(135deg, #f1ecfc, #e6dcfa); }
+/* Halftone dot texture that fades out from the top-right corner. */
+.halftone-corner {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgb(37 37 37 / 0.13) 1px, transparent 1.4px);
+  background-size: 7px 7px;
+  -webkit-mask-image: radial-gradient(120% 90% at 100% 0%, #000 0%, transparent 55%);
+  mask-image: radial-gradient(120% 90% at 100% 0%, #000 0%, transparent 55%);
+}
+.wait-card {
+  position: relative;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--color-line);
+}
+.wait-card-late { background: linear-gradient(180deg, #fff6f6, #fff 60%); }

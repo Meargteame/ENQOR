@@ -1,0 +1,176 @@
+/**
+ * Per-client configuration. Stored as JSON on organizations.settings and
+ * merged over these defaults, so a new client works with zero setup and
+ * every value can be changed without code.
+ */
+
+export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
+export type Window = [string, string]; // ["08:00", "17:00"] local time
+
+export interface SequenceStep {
+  /** Hours after the trigger (new lead created, or quote marked sent). */
+  afterHours: number;
+  channel: "sms" | "email";
+  template: string;
+}
+
+/** Who an escalation step tells. */
+export type EscalationTarget = "assignee" | "team" | "on_call" | "admins" | `person:${string}`;
+
+export interface EscalationStep {
+  /** Minutes after the response target is missed (step 1 is usually 0: right at the target). */
+  afterMinutes: number;
+  to: EscalationTarget;
+}
+
+export interface Sequence {
+  enabled: boolean;
+  steps: SequenceStep[];
+}
+
+export interface OrgSettings {
+  businessHours: Record<Day, Window[]>;
+  /** No automated customer messages inside this window (local time). */
+  quietHours: { start: string; end: string };
+  /** No follow-up (non-reply) messages on Sundays. */
+  noSundayFollowups: boolean;
+  /** Minutes (business hours) before an uncontacted lead triggers an alert. */
+  slaMinutes: number;
+  /** Legacy: minutes before the owner escalation. Superseded by `escalation.steps`. */
+  escalationMinutes: number;
+  /**
+   * Who is told when a lead isn't contacted in time, step by step. The same ladder runs when a
+   * customer replies and nobody answers within `replies.minutes` (if enabled).
+   */
+  escalation: { steps: EscalationStep[]; replies: { enabled: boolean; minutes: number } };
+  /**
+   * Who's on call. With a schedule, each day's person covers from midday that day to midday the next
+   * (so Monday's person has Monday evening and the early hours of Tuesday). Without one, the
+   * per-person "on call" switch decides.
+   */
+  onCall: { useSchedule: boolean; days: Record<Day, string | null> };
+  /** Max automated follow-up SMS per lead per rolling 24h (replies to inbound excluded). */
+  maxFollowupSmsPerDay: number;
+  emergencyKeywords: string[];
+  /**
+   * Automatic assignment of new leads. "off": nobody is assigned until someone claims or assigns.
+   * "balanced": the teammate in the rotation with the fewest open leads gets it; after hours,
+   * urgent leads go to an on-call teammate in the rotation when there is one.
+   */
+  assignment: { mode: "off" | "balanced" };
+  templates: Record<string, string>;
+  sequences: {
+    newLead: Sequence;
+    quoteSent: Sequence;
+  };
+}
+
+const weekday: Window[] = [["08:00", "17:00"]];
+
+export const DEFAULT_SETTINGS: OrgSettings = {
+  businessHours: {
+    sun: [],
+    mon: weekday,
+    tue: weekday,
+    wed: weekday,
+    thu: weekday,
+    fri: weekday,
+    sat: [["09:00", "13:00"]],
+  },
+  quietHours: { start: "20:00", end: "08:00" },
+  noSundayFollowups: true,
+  slaMinutes: 15,
+  escalationMinutes: 30,
+  escalation: {
+    steps: [
+      { afterMinutes: 0, to: "assignee" },
+      { afterMinutes: 30, to: "admins" },
+    ],
+    replies: { enabled: false, minutes: 30 },
+  },
+  onCall: { useSchedule: false, days: { sun: null, mon: null, tue: null, wed: null, thu: null, fri: null, sat: null } },
+  maxFollowupSmsPerDay: 1,
+  assignment: { mode: "off" },
+  emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "carbon monoxide", "co alarm", "no hot water", "emergency"],
+  templates: {
+    ack_sms_open:
+      "Hi {{first_name}}, thanks for contacting {{company}}. We've got your request and someone will call you shortly. Reply STOP to opt out.",
+    ack_sms_closed:
+      "Hi {{first_name}}, thanks for contacting {{company}}. We're closed right now but will call you {{next_open}}. Reply STOP to opt out.",
+    ack_sms_emergency:
+      "Hi {{first_name}}, {{company}} here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas, leave the home and call 911 or your gas utility. Reply STOP to opt out.",
+    ack_email_subject: "We've received your request — {{company}}",
+    ack_email_body:
+      "Hi {{first_name}},\n\nThanks for contacting {{company}}. We've received your request ({{service}}) and will be in touch {{when}}.\n\nIf anything changes, just reply to this email.\n\n{{company}}",
+    missed_call_sms:
+      "Hi, this is {{company}}. Sorry we missed your call! How can we help? Reply here or we'll call you back {{when}}. Reply STOP to opt out.",
+    followup_1_sms:
+      "Hi {{first_name}}, {{company}} here following up on your request. Still need help? Reply here and we'll get you booked in. Reply STOP to opt out.",
+    quote_1_sms:
+      "Hi {{first_name}}, {{company}} here. Any questions about the quote we sent? Happy to walk you through it. Reply STOP to opt out.",
+    quote_2_email_subject: "Your quote from {{company}}",
+    quote_2_email_body:
+      "Hi {{first_name}},\n\nJust checking in on the quote we sent. If you have questions about what's included, timing or financing, reply to this email and we'll help.\n\n{{company}}",
+    quote_3_sms:
+      "Hi {{first_name}}, we have openings next week if you'd like to go ahead with your quote. Reply here to book. Reply STOP to opt out.",
+    staff_new_lead:
+      "New {{urgency_word}}enquiry: {{name}} ({{service}}) via {{source}}. {{phone}} {{link}}",
+    staff_unanswered:
+      "Not contacted yet ({{minutes}} min): {{name}} ({{service}}). {{phone}} {{link}}",
+    staff_reply_unanswered: "No answer yet: {{name}} replied {{waited}} min ago: \"{{reply}}\" {{link}}",
+    staff_escalation:
+      "ESCALATION: {{name}} still hasn't been contacted after {{minutes}} min. {{phone}} {{link}}",
+    staff_task_due: "Follow-up due: {{task}} with {{name}}{{attempt}}. {{link}}",
+    staff_assigned: "{{assigner}} assigned you {{name}} ({{service}}). {{link}}",
+    staff_appointment: "New visit for you: {{visit_kind}} at {{name}}, {{visit}}. {{link}}",
+    appt_confirm_sms: "Hi {{first_name}}, you're booked with {{company}}: {{visit_kind}}, {{visit}}. Reply here if anything changes.",
+    appt_reminder_sms: "Hi {{first_name}}, a reminder from {{company}}: we'll see you {{visit}}. Reply here if you need to change it.",
+    staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
+    staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. Text-back sent. Call them back: {{link}}",
+    staff_automation_failed: "ENQOR could not send a message to {{name}}: {{error}}. {{link}}",
+  },
+  sequences: {
+    newLead: {
+      enabled: true,
+      steps: [{ afterHours: 24, channel: "sms", template: "followup_1_sms" }],
+    },
+    quoteSent: {
+      enabled: false, // enable after validating quote follow-up with the client
+      steps: [
+        { afterHours: 24, channel: "sms", template: "quote_1_sms" },
+        { afterHours: 72, channel: "email", template: "quote_2_email" },
+        { afterHours: 168, channel: "sms", template: "quote_3_sms" },
+      ],
+    },
+  },
+};
+
+export function resolveSettings(stored: Partial<OrgSettings> | null | undefined): OrgSettings {
+  const s = stored ?? {};
+  return {
+    ...DEFAULT_SETTINGS,
+    ...s,
+    businessHours: { ...DEFAULT_SETTINGS.businessHours, ...(s.businessHours ?? {}) },
+    quietHours: { ...DEFAULT_SETTINGS.quietHours, ...(s.quietHours ?? {}) },
+    assignment: { ...DEFAULT_SETTINGS.assignment, ...(s.assignment ?? {}) },
+    escalation: {
+      steps:
+        s.escalation?.steps?.length
+          ? s.escalation.steps
+          : [
+              { afterMinutes: 0, to: "assignee" },
+              { afterMinutes: s.escalationMinutes ?? DEFAULT_SETTINGS.escalationMinutes, to: "admins" },
+            ],
+      replies: { ...DEFAULT_SETTINGS.escalation.replies, ...(s.escalation?.replies ?? {}) },
+    },
+    onCall: {
+      useSchedule: s.onCall?.useSchedule ?? false,
+      days: { ...DEFAULT_SETTINGS.onCall.days, ...(s.onCall?.days ?? {}) },
+    },
+    templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates ?? {}) },
+    sequences: {
+      newLead: { ...DEFAULT_SETTINGS.sequences.newLead, ...(s.sequences?.newLead ?? {}) },
+      quoteSent: { ...DEFAULT_SETTINGS.sequences.quoteSent, ...(s.sequences?.quoteSent ?? {}) },
+    },
+  };
+}

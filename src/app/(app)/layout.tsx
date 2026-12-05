@@ -1,0 +1,95 @@
+import { requireMember } from "@/lib/auth";
+import { isSimulated } from "@/lib/env";
+import { adminDb } from "@/lib/supabase/admin";
+import { dateToZonedInput, zonedInputToDate } from "@/lib/workflows/rules";
+import { switchOrg, toggleEmergencyStop } from "./actions";
+import { AppShell } from "@/components/app-shell";
+import { SubmitButton } from "@/components/submit-button";
+
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const { org, orgs, membership, user } = await requireMember();
+  const db = adminDb();
+  const waitingQuery = () =>
+    db
+      .from("leads")
+      .select("id, created_at", { count: "exact" })
+      .eq("org_id", org.id)
+      .eq("status", "new")
+      .is("handed_off_at", null)
+      .is("first_human_contact_at", null);
+  // Follow-ups due by the end of today (business time zone) for me or nobody in particular.
+  const endOfToday = (() => {
+    const local = dateToZonedInput(new Date(), org.timezone).slice(0, 10);
+    return zonedInputToDate(`${local}T23:59`, org.timezone)!.toISOString();
+  })();
+  const startOfToday = (() => {
+    const local = dateToZonedInput(new Date(), org.timezone).slice(0, 10);
+    return zonedInputToDate(`${local}T00:00`, org.timezone)!.toISOString();
+  })();
+  const [{ count: openAlerts }, { count: waiting, data: oldest }, { count: tasksDue }, { count: visitsToday }] = await Promise.all([
+    db.from("alerts").select("id", { count: "exact", head: true }).eq("org_id", org.id).is("resolved_at", null),
+    waitingQuery().order("created_at", { ascending: true }).limit(1),
+    db
+      .from("tasks")
+      .select("id", { count: "exact", head: true })
+      .eq("org_id", org.id)
+      .is("done_at", null)
+      .lte("due_at", endOfToday)
+      .or(`assigned_to.eq.${user.id},assigned_to.is.null`),
+    db
+      .from("appointments")
+      .select("id", { count: "exact", head: true })
+      .eq("org_id", org.id)
+      .eq("status", "scheduled")
+      .eq("technician_id", user.id)
+      .gte("starts_at", startOfToday)
+      .lte("starts_at", endOfToday),
+  ]);
+
+  const banners = (
+    <>
+      {org.automation_paused ? (
+        <div className="border-b border-negative/30 bg-negative-bg">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-6 lg:px-10">
+            <span className="h-2 w-2 flex-none rounded-full bg-negative" aria-hidden />
+            <span className="text-ink" style={{ fontWeight: 500 }}>Emergency stop is on.</span>
+            <span className="text-muted">No automatic customer messages are going out. Staff alerts still work.</span>
+            {membership.role !== "staff" ? (
+              <form action={toggleEmergencyStop} className="ml-auto">
+                <SubmitButton className="btn-primary btn-sm" pending="Resuming…">Resume automation</SubmitButton>
+              </form>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {isSimulated() ? (
+        <div className="border-b border-line bg-paper">
+          <div className="flex items-center gap-2 px-4 py-2 text-[13px] text-muted sm:px-6 lg:px-10">
+            <span className="h-1.5 w-1.5 flex-none rounded-full bg-wait" aria-hidden />
+            <span className="text-ink" style={{ fontWeight: 500 }}>Demo mode</span>
+            <span>Texts and emails are logged on each lead, not sent.</span>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+
+  return (
+    <AppShell
+      banners={banners}
+      orgs={orgs.map((o) => ({ id: o.org_id, name: o.organizations.name }))}
+      currentOrgId={org.id}
+      email={user.email ?? ""}
+      role={membership.role}
+      waiting={waiting ?? 0}
+      oldestWaitingAt={oldest?.[0]?.created_at ?? null}
+      oldestWaitingId={oldest?.[0]?.id ?? null}
+      alerts={openAlerts ?? 0}
+      tasksDue={tasksDue ?? 0}
+      visitsToday={visitsToday ?? 0}
+      switchOrg={switchOrg}
+    >
+      {children}
+    </AppShell>
+  );
+}

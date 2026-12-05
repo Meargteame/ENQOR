@@ -1,0 +1,457 @@
+import Link from "next/link";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { requireMember } from "@/lib/auth";
+import { adminDb } from "@/lib/supabase/admin";
+import { resolveSettings } from "@/lib/settings";
+import { APPT_KINDS, APPT_LABEL, TASK_KINDS, TASK_LABEL, type Appointment, type Lead, type Task } from "@/lib/types";
+import { Badge, Meter, StatusBadge, fmtDuration, fmtPhone, money } from "@/components/ui";
+import { SubmitButton } from "@/components/submit-button";
+import { Select } from "@/components/select";
+import { AssigneeAvatar, toPeople } from "../_components/shared";
+import { TaskRow } from "../../tasks/_components/task-row";
+import { ApptRow } from "../../schedule/_components/appt-row";
+import { ApptForm } from "../../schedule/_components/appt-form";
+import { ApptKindIcon, dayPresets } from "../../schedule/_components/appt-bits";
+import { TaskForm } from "../../tasks/_components/task-form";
+import { TaskKindIcon, duePresets, fmtDue } from "../../tasks/_components/task-bits";
+import {
+  addAppointmentAction,
+  addTaskAction,
+  addNoteAction,
+  assignLeadAction,
+  changeStatusAction,
+  claimLeadAction,
+  deleteLeadAction,
+  logAttemptAction,
+  sendSmsAction,
+  setAutomationAction,
+  updateLeadDetails,
+} from "../../actions";
+import { Conversation, type TimelineItem } from "./_components/conversation";
+import { ReviewPanel } from "./_components/review-panel";
+import { RecoveryTrail } from "./_components/recovery-trail";
+import { CallOutcomePrompt } from "./_components/call-outcome";
+import { CallButton } from "@/components/call-button";
+import { LeadMenu } from "./_components/lead-menu";
+
+export const metadata: Metadata = { title: "Lead" };
+
+const URGENT_TARGET_MS = 10 * 60_000;
+
+export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { org, membership } = await requireMember();
+  const settings = resolveSettings(org.settings);
+  const db = adminDb();
+  const { data } = await db.from("leads").select("*").eq("id", id).eq("org_id", org.id).maybeSingle();
+  if (!data) notFound();
+  const lead = data as Lead;
+
+  const [{ data: events }, { data: messages }, { data: jobs }, { data: members }, { data: calls }] = await Promise.all([
+    db.from("lead_events").select("*").eq("lead_id", id).order("created_at"),
+    db.from("messages").select("*").eq("lead_id", id).order("created_at"),
+    db.from("jobs").select("*").eq("lead_id", id).in("status", ["pending", "running", "failed", "cancelled"]).order("run_at"),
+    db.from("memberships").select("user_id, full_name, email, phone").eq("org_id", org.id),
+    db.from("calls").select("*").eq("lead_id", id).order("created_at"),
+  ]);
+  // The customer this enquiry belongs to, with their other enquiries.
+  const { data: siblingRows } = lead.customer_id
+    ? await db.from("leads").select("id, status, job_value, quote_amount").eq("customer_id", lead.customer_id).eq("org_id", org.id)
+    : { data: null };
+  const siblings = (siblingRows ?? []) as Array<Pick<Lead, "id" | "status" | "job_value" | "quote_amount">>;
+  const customerBooked = siblings.filter((x) => x.status === "booked").reduce((sum, x) => sum + Number(x.job_value ?? x.quote_amount ?? 0), 0);
+
+  const people = toPeople(members ?? []);
+  const { data: taskRows } = await db.from("tasks").select("*").eq("lead_id", lead.id).order("due_at", { ascending: true });
+  const tasks = (taskRows ?? []) as Task[];
+  const openTasks = tasks.filter((t) => !t.done_at);
+  const doneTasks = tasks.filter((t) => t.done_at).slice(-3);
+  const nowDate = new Date();
+  const presets = duePresets(nowDate, org.timezone);
+  // "You called them — how did it go?" for my last tap on Call in the past hour, until I log it.
+  const evs = (events ?? []) as Array<{ type: string; actor_user_id: string | null; created_at: string }>;
+  const myCall = [...evs].reverse().find((e) => e.type === "call_started" && e.actor_user_id === membership.user_id);
+  const showCallPrompt =
+    Boolean(myCall) &&
+    nowDate.getTime() - +new Date(myCall!.created_at) < 60 * 60_000 &&
+    !evs.some((e) => e.type === "contact_attempt" && e.created_at > myCall!.created_at);
+  const openCallback = openTasks.find((t) => t.kind === "call_back");
+  const missedCalls = (calls ?? []).filter((c) => c.missed);
+  const { data: apptRows } = await db.from("appointments").select("*").eq("lead_id", lead.id).order("starts_at", { ascending: true });
+  const appts = (apptRows ?? []) as Appointment[];
+  const upcomingAppts = appts.filter((a) => a.status === "scheduled");
+  const pastAppts = appts.filter((a) => a.status !== "scheduled").slice(-3);
+  const techOptions = [
+    { value: "", label: "No one yet", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
+    ...Object.values(people).map((p) => ({ value: p.id, label: p.name, icon: <AssigneeAvatar person={p} size={20} /> })),
+  ];
+  const canText = Boolean(lead.phone && lead.sms_consent && lead.automation !== "stopped");
+  const cantTextReason = !lead.phone
+    ? "No mobile number on this lead."
+    : lead.automation === "stopped"
+      ? "This customer opted out of texts."
+      : "No SMS consent on record, so we won't text them.";
+  const assigneeOptions = [
+    { value: "", label: "Unassigned", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
+    ...Object.values(people).map((p) => ({ value: p.id, label: p.name, icon: <AssigneeAvatar person={p} size={20} /> })),
+  ];
+
+  const nameOf = (uid: string | null) => {
+    const m = members?.find((x) => x.user_id === uid);
+    return m ? m.full_name || m.email : null;
+  };
+  const memberByAddr = (addr: string) => {
+    const m = members?.find((x) => x.phone === addr || x.email === addr);
+    return m ? m.full_name || m.email : null;
+  };
+
+  const timeline: TimelineItem[] = [
+    ...(events ?? [])
+      .filter((e) => !["auto_message_sent", "manual_sms", "staff_notified"].includes(e.type))
+      .map((e) => ({ at: e.created_at, kind: "event" as const, type: e.type, data: e.data ?? {}, who: nameOf(e.actor_user_id) })),
+    ...(messages ?? []).map((m) =>
+      m.audience === "staff"
+        ? { at: m.created_at, kind: "staff" as const, channel: m.channel, to: m.to_addr, who: memberByAddr(m.to_addr) }
+        : {
+            at: m.created_at,
+            kind: "message" as const,
+            direction: m.direction,
+            channel: m.channel,
+            body: m.body,
+            status: m.status,
+            automated: m.automated,
+            subject: m.subject,
+          },
+    ),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+
+  const created = new Date(lead.created_at).getTime();
+  const since = (iso: string | null) => (iso ? new Date(iso).getTime() - created : null);
+  const bind = <T extends unknown[]>(fn: (id: string, ...a: T) => Promise<void>) => fn.bind(null, lead.id);
+  const title = lead.name || fmtPhone(lead.phone) || lead.email || "Unknown caller";
+  const firstName = lead.name ? lead.name.split(" ")[0] : title;
+  const optedOut = lead.automation === "stopped";
+  const urgent = lead.urgency === "emergency";
+  const claimedBy = lead.handed_off_at ? nameOf(lead.assigned_to) ?? "staff" : null;
+
+  // Who reached them first: the earliest staff action at (or just before) first_human_contact_at.
+  const firstHumanWho = (() => {
+    if (!lead.first_human_contact_at) return null;
+    const t = new Date(lead.first_human_contact_at).getTime();
+    const e = (events ?? []).find(
+      (x) => x.actor_user_id && ["manual_sms", "contact_attempt", "claimed", "status_changed"].includes(x.type) && Math.abs(new Date(x.created_at).getTime() - t) < 60_000,
+    );
+    return e ? nameOf(e.actor_user_id) : null;
+  })();
+
+  // Waiting: nobody has reached them yet.
+  const now = Date.now();
+  const waiting = lead.status === "new" && !lead.handed_off_at && !lead.first_human_contact_at;
+  const target = urgent ? URGENT_TARGET_MS : settings.slaMinutes * 60_000;
+  const waited = now - created;
+  const late = waiting && waited > target;
+
+  const priority = urgent
+    ? { level: "urgent" as const, label: "Urgent", reason: "Marked as an emergency" }
+    : late
+      ? { level: "late" as const, label: "Call now", reason: `Waiting ${fmtDuration(waited)}, past the ${settings.slaMinutes}-minute target` }
+      : waiting
+        ? { level: "normal" as const, label: "Waiting", reason: `Inside the ${settings.slaMinutes}-minute response target` }
+        : lead.status === "booked"
+          ? { level: "done" as const, label: "Booked", reason: "Job is on the calendar" }
+          : { level: "normal" as const, label: "Normal", reason: lead.status === "lost" ? "Closed as lost" : "Someone has been in touch" };
+
+  const menuItems = [
+    { label: "Log a call", target: "log-call" },
+    { label: "Add a note", target: "add-note" },
+    { label: "Edit details", target: "edit-details" },
+    ...(membership.role !== "staff" ? [{ label: "Delete lead…", target: "danger-zone", danger: true }] : []),
+  ];
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <header className="space-y-4">
+        <nav aria-label="Breadcrumb" className="text-[13px] text-faint">
+          <Link href="/leads" className="hover:text-ink">Leads</Link>
+          <span className="px-2" aria-hidden>/</span>
+          <span className="text-muted" aria-current="page">{title}</span>
+        </nav>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="page-title min-w-0 break-words">{title}</h1>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <StatusBadge status={lead.status} />
+                {urgent ? <Badge tone="negative">Urgent</Badge> : null}
+                {missedCalls.length ? (
+                  missedCalls.some((c) => c.recovered_at) ? <Badge tone="positive">Recovered</Badge> : lead.status !== "lost" ? <Badge tone="warning">Missed call</Badge> : null
+                ) : null}
+                <Badge tone={optedOut ? "negative" : lead.automation === "active" ? "info" : "warning"}>
+                  {optedOut ? "Opted out of texts" : lead.automation === "active" ? "Automation on" : "Automation paused"}
+                </Badge>
+              </div>
+            </div>
+            <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-muted">
+              {lead.phone ? (
+                <li><a className="link num" href={`tel:${lead.phone}`}>{fmtPhone(lead.phone)}</a></li>
+              ) : null}
+              {lead.email ? (
+                <li className="min-w-0 break-all"><a className="link" href={`mailto:${lead.email}`}>{lead.email}</a></li>
+              ) : null}
+              {lead.address ? <li>{lead.address}</li> : null}
+              {!lead.phone && !lead.email && !lead.address ? <li className="text-faint">No contact details yet</li> : null}
+            </ul>
+            {lead.customer_id ? (
+              <Link
+                href={`/customers/${lead.customer_id}`}
+                className="inline-flex items-center gap-2 rounded-full bg-surface py-1 pr-3 pl-1.5 text-[13px] text-muted shadow-[0_0_0_1px_var(--color-line)] transition-colors hover:text-ink"
+              >
+                <span aria-hidden className="grid h-5 w-5 place-items-center rounded-full bg-[#dbe6fb] text-data">
+                  <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 9.2 10 3.5l7 5.7V16a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 16Z" />
+                  </svg>
+                </span>
+                {siblings.length > 1 ? (
+                  <>
+                    <span className="text-ink" style={{ fontWeight: 500 }}>Returning customer</span>
+                    <span className="num">· {siblings.length} enquiries{customerBooked ? ` · ${money(customerBooked)} booked` : ""}</span>
+                  </>
+                ) : (
+                  <span>View customer record</span>
+                )}
+                <span aria-hidden>→</span>
+              </Link>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            {lead.phone ? (
+              <CallButton leadId={lead.id} phone={lead.phone} className="btn-primary w-full sm:w-auto">
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+                  <path d="M3.5 1.5h3l1.5 4-2 1.25a8.5 8.5 0 0 0 3.25 3.25L10.5 8l4 1.5v3a1.5 1.5 0 0 1-1.5 1.5A12 12 0 0 1 2 3a1.5 1.5 0 0 1 1.5-1.5Z" fill="currentColor" />
+                </svg>
+                Call <span className="num">{fmtPhone(lead.phone)}</span>
+              </CallButton>
+            ) : null}
+            <div className="flex gap-2">
+              {!lead.handed_off_at ? (
+                <form action={claimLeadAction.bind(null, lead.id)} className="flex-1 sm:flex-none">
+                  <SubmitButton className="btn-secondary w-full" pending="Assigning…">I&apos;ll handle this lead</SubmitButton>
+                </form>
+              ) : (
+                <span className="flex h-9 flex-1 items-center gap-2 rounded-lg border border-line px-3 text-[13px] text-muted sm:flex-none">
+                  <span className="h-1.5 w-1.5 rounded-full bg-data" aria-hidden />
+                  Claimed by <span className="text-ink" style={{ fontWeight: 500 }}>{claimedBy}</span>
+                </span>
+              )}
+              <form action={assignLeadAction.bind(null, lead.id)} className="w-[210px] flex-none">
+                <Select
+                  id="assignee"
+                  name="assignee"
+                  aria-label="Assigned to"
+                  submitOnChange
+                  defaultValue={lead.assigned_to ?? ""}
+                  options={assigneeOptions}
+                />
+              </form>
+              <LeadMenu items={menuItems}>
+                {!optedOut ? (
+                  <form action={setAutomationAction.bind(null, lead.id, lead.automation === "active" ? "paused" : "active")}>
+                    <SubmitButton className="flex h-9 w-full items-center px-3.5 text-left text-[14px] text-ink hover:bg-paper disabled:opacity-50" pending="…">
+                      {lead.automation === "active" ? "Pause automation" : "Resume automation"}
+                    </SubmitButton>
+                  </form>
+                ) : null}
+              </LeadMenu>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {showCallPrompt ? (
+        <CallOutcomePrompt name={title} calledAt={myCall!.created_at} now={nowDate.getTime()} tries={openCallback?.attempts ?? 0} action={bind(logAttemptAction)} />
+      ) : null}
+
+      {/* Waiting strip */}
+      {waiting ? (
+        <section
+          aria-label="Waiting for a call back"
+          className={`panel grid gap-x-6 gap-y-2 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,20rem)] sm:items-center sm:px-5 ${late ? "border-negative/30 bg-negative-bg/40" : "border-wait/40 bg-warning-bg/40"}`}
+        >
+          <p className="flex items-start gap-2.5 text-[14px] text-ink">
+            <span className={`mt-[7px] h-2 w-2 flex-none rounded-full ${late ? "bg-negative" : "bg-wait"}`} aria-hidden />
+            <span>
+              {openCallback?.attempts ? (
+                <>
+                  Not reached yet: <b className="num" style={{ fontWeight: 600 }}>{openCallback.attempts} {openCallback.attempts === 1 ? "try" : "tries"}</b>
+                  {openCallback.last_outcome ? `, last one ${openCallback.last_outcome === "voicemail" ? "went to voicemail" : "got no answer"}` : ""}. Next try{" "}
+                  <span className="num" style={{ fontWeight: 500 }}>{fmtDue(openCallback.due_at, nowDate, org.timezone)}</span>.
+                </>
+              ) : late ? (
+                <>
+                  {firstName} has waited <b className="num" style={{ fontWeight: 600 }}>{fmtDuration(waited)}</b> — that&apos;s{" "}
+                  <span className="num text-negative">{fmtDuration(waited - target)}</span> past the {fmtDuration(target)} target. Nobody has reached them yet.
+                </>
+              ) : (
+                <>
+                  {firstName} has waited <b className="num" style={{ fontWeight: 600 }}>{fmtDuration(waited)}</b> of the {fmtDuration(target)} target
+                  {urgent ? " for urgent jobs" : ""}. Call or claim before it runs out.
+                </>
+              )}
+            </span>
+          </p>
+          <div>
+            <div className="mb-1 flex justify-between text-[12px] text-faint">
+              <span className="num">{fmtDuration(waited)} waited</span>
+              <span className="num">target {fmtDuration(target)}</span>
+            </div>
+            <Meter pct={(waited / target) * 100} tone={late ? "late" : "wait"} />
+          </div>
+        </section>
+      ) : null}
+
+      <RecoveryTrail
+        calls={calls ?? []}
+        messages={(messages ?? []).filter((m) => m.audience !== "staff")}
+        status={lead.status}
+        bookedAt={lead.booked_at}
+        jobValue={lead.job_value ?? lead.quote_amount}
+        tz={org.timezone}
+      />
+
+      {/* Visits */}
+      <section aria-labelledby="visits-h" className="rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3">
+          <h2 id="visits-h" className="h2 flex items-center gap-2">
+            Visits
+            {upcomingAppts.length ? (
+              <span className="num text-faint" style={{ fontWeight: 400 }}>
+                {upcomingAppts.length}
+              </span>
+            ) : null}
+          </h2>
+          {!appts.length ? <span className="text-[13px] text-faint">No visit booked yet.</span> : null}
+        </div>
+        {upcomingAppts.length || pastAppts.length ? (
+          <ul className="divide-y divide-rule border-t border-line">
+            {[...upcomingAppts, ...pastAppts].map((a) => (
+              <ApptRow key={a.id} appt={a} now={nowDate} tz={org.timezone} people={people} techOptions={techOptions} />
+            ))}
+          </ul>
+        ) : null}
+        {lead.status !== "lost" ? (
+          <details key={`book-${appts.length}`} className="group border-t border-line">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-[14px] text-ink hover:bg-paper [&::-webkit-details-marker]:hidden" style={{ fontWeight: 500 }}>
+              <span aria-hidden className="grid h-6 w-6 place-items-center rounded-full bg-[#d9f1ef] text-[#0f6e66]">
+                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                  <path d="M7 2.5v9M2.5 7h9" />
+                </svg>
+              </span>
+              Book a visit
+            </summary>
+            <div className="border-t border-line px-5 py-4">
+              <ApptForm
+                idPrefix="v"
+                action={addAppointmentAction.bind(null, lead.id)}
+                days={dayPresets(nowDate, org.timezone)}
+                defaultTech={lead.assigned_to ?? ""}
+                defaultKind={lead.service_type === "replacement" ? "estimate" : lead.service_type === "maintenance" ? "maintenance" : "service"}
+                canText={canText}
+                cantTextReason={cantTextReason}
+                kinds={APPT_KINDS.map((k) => ({ value: k as string, label: APPT_LABEL[k], icon: <ApptKindIcon kind={k} /> }))}
+                people={techOptions}
+              />
+            </div>
+          </details>
+        ) : null}
+      </section>
+
+      {/* Follow-ups */}
+      <section aria-labelledby="fu-h" className="rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3">
+          <h2 id="fu-h" className="h2 flex items-center gap-2">
+            Follow-ups
+            {openTasks.length ? (
+              <span className="num text-faint" style={{ fontWeight: 400 }}>
+                {openTasks.length}
+              </span>
+            ) : null}
+          </h2>
+          {!openTasks.length && lead.status !== "booked" && lead.status !== "lost" ? (
+            <span className="text-[13px] text-faint">Nothing scheduled. Add the next step so it doesn&apos;t slip.</span>
+          ) : null}
+        </div>
+        {openTasks.length || doneTasks.length ? (
+          <ul className="divide-y divide-rule border-t border-line">
+            {openTasks.map((t) => (
+              <TaskRow key={t.id} task={t} now={nowDate} tz={org.timezone} people={people} presets={presets} />
+            ))}
+            {doneTasks.map((t) => (
+              <TaskRow key={t.id} task={t} now={nowDate} tz={org.timezone} people={people} presets={presets} />
+            ))}
+          </ul>
+        ) : null}
+        <details className="group border-t border-line">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-[14px] text-ink hover:bg-paper [&::-webkit-details-marker]:hidden" style={{ fontWeight: 500 }}>
+            <span aria-hidden className="grid h-6 w-6 place-items-center rounded-full bg-[#dbe6fb] text-data">
+              <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M7 2.5v9M2.5 7h9" />
+              </svg>
+            </span>
+            Add follow-up
+          </summary>
+          <div className="border-t border-line px-5 py-4">
+            <TaskForm
+              action={bind(addTaskAction)}
+              presets={presets}
+              defaultAssignee={lead.assigned_to ?? membership.user_id}
+              kinds={TASK_KINDS.map((k) => ({ value: k as string, label: TASK_LABEL[k], icon: <TaskKindIcon kind={k} /> }))}
+              people={[
+                { value: "", label: "Anyone on the team", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
+                ...Object.values(people).map((p) => ({ value: p.id, label: p.name, icon: <AssigneeAvatar person={p} size={20} /> })),
+              ]}
+            />
+          </div>
+        </details>
+      </section>
+
+      {/* Split board: conversation (7) / review (5) */}
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <Conversation
+          items={timeline}
+          createdAt={lead.created_at}
+          tz={org.timezone}
+          firstName={firstName}
+          customerName={lead.name}
+          orgName={org.name}
+          phone={lead.phone}
+          optedOut={optedOut}
+          sendAction={bind(sendSmsAction)}
+        />
+        <ReviewPanel
+          lead={lead}
+          tz={org.timezone}
+          title={title}
+          priority={priority}
+          firstReplyMs={since(lead.first_response_at)}
+          firstHumanMs={since(lead.first_human_contact_at)}
+          firstHumanWho={firstHumanWho}
+          calls={calls ?? []}
+          jobs={jobs ?? []}
+          orgPaused={org.automation_paused}
+          canDelete={membership.role !== "staff"}
+          actions={{
+            status: bind(changeStatusAction),
+            logCall: bind(logAttemptAction),
+            note: bind(addNoteAction),
+            details: bind(updateLeadDetails),
+            toggleAutomation: setAutomationAction.bind(null, lead.id, lead.automation === "active" ? "paused" : "active"),
+            remove: deleteLeadAction.bind(null, lead.id),
+          }}
+        />
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,143 @@
+# ENQOR product facts (verified against the code, 2026-12-02)
+
+Use only these on marketing pages. Source files: `src/lib/settings.ts`, `src/lib/workflows/engine.ts`,
+`src/lib/workflows/runner.ts`, `src/lib/workflows/rules.ts`, `src/app/api/**`.
+
+## What it is
+Lead capture and follow-up for heating and cooling (HVAC) companies. Every enquiry (missed call, text,
+website form, manual entry) becomes a lead with a reply already sent, the team alerted, and a callback
+clock running. Runs in the browser (desktop and phone). Sign-in is by emailed magic link, no password.
+
+## Calls
+- The business gets an ENQOR (Twilio) phone number. Calls to it ring the office phone for **20 seconds**.
+- If nobody answers (or no office phone is set), it counts as a missed call: the caller gets an instant
+  text (`missed_call_sms`): "Hi, this is {company}. Sorry we missed your call! How can we help? Reply here
+  or we'll call you back {when}. Reply STOP to opt out." `{when}` is "shortly" while open, or the next
+  opening time ("Monday at 8:00 AM") when closed.
+- The team gets a text: "Missed call from {phone}. Text-back sent. Call them back: {link}".
+- Repeat enquiries from the same phone/email within 30 days merge into the open lead (no duplicates).
+- Every missed call gets a "Call back" task (one per lead, however many times they call), owned by the lead's
+  assignee or the whole team, due within the response target (or when the business opens). It's linked to
+  a customer record and auto-assigned like any other lead.
+- Tapping Call in the app notes the call; the lead page then asks "How did it go?" (Reached them / Left
+  voicemail / No answer). No answer or voicemail moves the call-back to the next try: in 1 hour, then
+  3 hours, then the next business morning (always inside business hours), and its owner is reminded then.
+  Reaching them closes the call-back and marks the missed call recovered (a reply by text also counts).
+- Each lead with a missed call shows the recovery trail: missed → texted back → called back (tries) →
+  reached → booked, with the time each step took. Leads are tagged "Missed call" or "Recovered".
+- Reports show missed-call recovery per caller (texted back, called back, reached, booked + value) and the
+  median time to call back.
+
+## Follow-up sequences, replies and urgent words
+- Two editable follow-up sequences in Settings → Follow-ups: "New enquiries nobody has reached" (starts when
+  an enquiry arrives) and "Quotes waiting for an answer" (starts when a lead is marked Quote sent). Each has
+  up to 6 steps: after N hours or days, send a text or an email, with its own message and a live preview.
+  Automated texts always carry "Reply STOP to opt out." Quiet hours, no-Sunday and the daily follow-up text
+  limit still apply (instant replies and visit texts don't count toward that limit).
+- A sequence stops when the customer replies, someone calls or takes the lead, the lead is booked or lost,
+  or they text STOP.
+- Replies by email: the business points its email provider's inbound route (Postmark, SendGrid or Mailgun)
+  at ENQOR. Replies thread onto the customer's open lead (quoted history removed), pause follow-ups and
+  alert the team; emails from someone new become an email enquiry.
+- Any reply (text or email) containing an urgent word flags the lead urgent; if nobody has reached them
+  yet it moves to the 10-minute target. The alert starts with "URGENT".
+- Urgent words are editable in Settings → Urgent words, with a box to test a message against them.
+
+## On call and escalation
+- Settings → On call & escalation. A weekly on-call schedule (one person per day; each shift runs midday to
+  midday). When it's on, it decides who gets urgent enquiries after hours and the "on call" escalation step;
+  when it's off, each person's "On call" switch does.
+- The escalation ladder: up to 4 steps. Step 1 fires when the response target is missed (15 business
+  minutes by default, 10 real minutes for urgent leads); each later step N minutes after that. Each step tells
+  whoever has the lead (everyone if nobody), everyone with alerts on, whoever is on call, owners and admins,
+  or a named person. Default: whoever has it at the target, owners and admins 30 minutes later.
+  It stops as soon as someone calls, texts, takes or updates the lead.
+- Optional: replies nobody answers. If a customer writes back and nobody calls, texts or updates the lead
+  within N minutes (default 30), the same ladder runs ("No answer yet: … replied N min ago").
+
+## Customers
+- Every enquiry is linked to a customer record (one per household), matched by the same phone OR email.
+  A returning customer gets a new lead but the same customer, so their history (enquiries, quotes, booked
+  jobs, lifetime value), equipment and notes stay together.
+
+## Assignment
+- Any teammate can assign a lead to someone on the team (or unassign it). The assignee gets a
+  "you've been assigned" alert, and from then on the reminders and customer replies for that lead go to
+  them instead of the whole team; escalations still go to owners/admins. Assigning does not stop the
+  response clock: claiming ("I'll handle this lead") still does.
+- Optional automatic assignment ("Share evenly", off by default): each new lead goes to the teammate in the
+  rotation with the fewest open leads; after hours, urgent leads go to an on-call teammate in the rotation.
+- Leads can be filtered to Everyone / Mine / Unassigned.
+
+## Follow-up tasks
+- Any lead can get dated follow-ups (Call back, Send quote, Check in, Site visit, Follow up) with an owner and
+  a note. Quick times: in 1 hour, in 3 hours, tomorrow 9 AM, in 2 days, next Monday, or any date/time (in the
+  business's time zone). The owner gets an alert when it falls due (unowned → whole team). Snooze moves it;
+  ticking it completes it; booking or losing the lead closes open follow-ups.
+- A Tasks page lists Overdue / Today / Coming up / Recently done (Mine or Everyone); the sidebar shows how
+  many are due today or overdue.
+
+## Visits (appointments)
+- Any lead can have site visits booked: estimate, repair, installation or maintenance, with a day, an arrival
+  window (8–10, 10–12, 12–2, 2–4, 4–6 or a custom time), a technician and a note.
+- The technician gets an alert. If the customer gave SMS consent, they can get a confirmation text (sent outside
+  quiet hours) and a reminder the day before (only when the visit is more than 12 hours away). Moving a visit
+  sends a new confirmation; cancelled or moved visits never send stale texts.
+- Booking a visit on a new lead marks it contacted. Losing a lead cancels its upcoming visits.
+- A Schedule page lists visits by day, with past visits that still need an outcome (done / no one home /
+  cancelled) at the top.
+
+## Texts and forms
+- Inbound texts and website-form enquiries create leads. Each business has a hosted enquiry page
+  (`/f/{key}`) and a JSON endpoint (`/api/enquiries`) its existing website form can post to.
+- Form leads can tick SMS consent (consent text, time and source are stored).
+- Acknowledgement: text (if consented or they texted) and/or email, chosen by open/closed/urgent.
+- When a customer replies to an open lead, the reply is forwarded to the team, automatic follow-ups are
+  cancelled and automation pauses ("a person should take it from here").
+- NOTE: a reply does not re-run urgency detection. Urgency is decided when the lead is created.
+
+## Urgent sorting
+- Urgent if the message contains any emergency keyword OR the job is no heat / no cooling.
+- Default keywords: no heat, no cool, no ac, not cooling, not heating, gas smell, smell gas, carbon
+  monoxide, co alarm, no hot water, emergency. Editable per business.
+- Urgent leads: callback target **10 real minutes, any hour**; acknowledgement includes the gas safety line
+  ("If you smell gas, leave the home and call 911 or your gas utility.").
+- Job type guessed from words: No heat, No cooling, Repair, New system/replacement, Maintenance, Other.
+
+## Callback clock and alerts
+- Normal leads: callback target **15 business minutes** (counted only during open hours). Configurable.
+- Default hours: Mon–Fri 8:00–17:00, Sat 9:00–13:00, Sun closed. Configurable per day, split shifts.
+- Missed target → team reminder ("Not contacted yet (15 min): …"). **30 minutes** later → escalation.
+- "Claim" (I'll handle this lead) hands the lead to one person and stops reminders for everyone else.
+- Logging a call, texting from the lead, or changing status cancels pending checks/follow-ups.
+
+## Follow-ups
+- New-lead sequence: one follow-up text **24 hours** later if nobody has reached them (only with SMS consent).
+- Quote sequence (off by default): text at 24 h, email at 72 h, text at 7 days after "quote sent".
+- Quiet hours **8 PM – 8 AM** (configurable): follow-ups wait. No follow-ups on **Sundays**. At most
+  **1 automatic follow-up text per day** per lead. Instant replies to someone who just contacted you are
+  allowed even in the evening.
+- STOP (and plain-language "don't text me", "remove me", "unsubscribe"…) opts the customer out at once;
+  they get one confirmation. START resubscribes.
+
+## Controls
+- Emergency stop: one switch pauses all automatic customer messages for the business; staff alerts keep
+  working; nothing is lost (held jobs resume).
+- Per-lead automation pause/resume.
+- Templates for every message are editable. Team roles: owner, admin, staff. Multiple businesses per account.
+- Demo mode: texts/emails are logged on the lead instead of sent.
+
+## Reports
+- 7 / 30 / 90-day ranges. Enquiries, booked (count and value), recovered by follow-up (value), lost,
+  median first reply, median time to first person, automatic messages sent, missed calls (and how many
+  were called back or replied), enquiries by source with booked rate, reasons for lost leads.
+
+## Safety and data
+- Twilio webhook signatures are verified (in live mode). Row-level security in Postgres isolates each
+  business's data. Consent text and timestamp are stored per lead. Every message and event is logged
+  on the lead's history.
+
+## Not facts (do not claim)
+- No customer names, logos, testimonials, ratings, uptime, user counts, revenue figures.
+- No integrations beyond: Twilio (calls/texts), email sending, website forms via the hosted page or API.
+- Pricing is not decided: any prices are SAMPLES and must be labelled as such in the report to the owner.

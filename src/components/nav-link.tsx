@@ -1,0 +1,156 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+/**
+ * Sidebar icons: each page has its own colour tile, matching the colours used on that page
+ * (Leads = waiting orange, Customers = blue, Reports = booked green, Activity = purple, Settings = neutral).
+ * Each icon is a soft filled body under a stroke outline, on a 20px grid.
+ */
+const ICONS: Record<string, { tile: string; body: React.ReactNode; line: React.ReactNode }> = {
+  leads: {
+    tile: "bg-[#fbe5d8] text-[#b4561b]",
+    body: (
+      <>
+        <circle cx="8" cy="6.5" r="3.2" />
+        <path d="M2 17c0-3.3 2.7-5.6 6-5.6s6 2.3 6 5.6Z" />
+      </>
+    ),
+    line: (
+      <>
+        <circle cx="8" cy="6.5" r="3.2" />
+        <path d="M2 17c0-3.3 2.7-5.6 6-5.6s6 2.3 6 5.6Z" />
+        <path d="M14.5 3.2a4.5 4.5 0 0 1 0 6.4M16.8 1.4a7.3 7.3 0 0 1 0 10" />
+      </>
+    ),
+  },
+  customers: {
+    tile: "bg-[#dbe6fb] text-[#1246cc]",
+    body: <path d="M3 9.2 10 3.5l7 5.7V16a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 16Z" />,
+    line: (
+      <>
+        <path d="M3 9.2 10 3.5l7 5.7V16a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 16Z" />
+        <circle cx="10" cy="10.2" r="1.9" />
+        <path d="M6.6 17.4a3.4 3.4 0 0 1 6.8 0" />
+      </>
+    ),
+  },
+  schedule: {
+    tile: "bg-[#d9f1ef] text-[#0f6e66]",
+    body: <rect x="3" y="4" width="14" height="13" rx="2.5" />,
+    line: (
+      <>
+        <rect x="3" y="4" width="14" height="13" rx="2.5" />
+        <path d="M3 8.5h14M7 2v3.5M13 2v3.5" />
+        <circle cx="10" cy="12.6" r="2.3" />
+        <path d="M10 11.6v1.1l.7.5" />
+      </>
+    ),
+  },
+  tasks: {
+    tile: "bg-[#fbf0c9] text-[#8a6100]",
+    body: <rect x="3" y="3.5" width="14" height="14" rx="2.5" />,
+    line: (
+      <>
+        <rect x="3" y="3.5" width="14" height="14" rx="2.5" />
+        <path d="M3 8h14M7 1.8v3.4M13 1.8v3.4" />
+        <path d="m7.2 12.6 2 2 3.8-4.2" />
+      </>
+    ),
+  },
+  reports: {
+    tile: "bg-[#e4f4ea] text-[#0b6b34]",
+    body: (
+      <>
+        <rect x="2.5" y="11" width="4" height="6.5" rx="1" />
+        <rect x="8" y="7.5" width="4" height="10" rx="1" />
+        <rect x="13.5" y="4" width="4" height="13.5" rx="1" />
+      </>
+    ),
+    line: (
+      <>
+        <rect x="2.5" y="11" width="4" height="6.5" rx="1" />
+        <rect x="8" y="7.5" width="4" height="10" rx="1" />
+        <rect x="13.5" y="4" width="4" height="13.5" rx="1" />
+        <path d="M3 7.5 8.5 3.5l3 2 5-3.5" />
+      </>
+    ),
+  },
+  activity: {
+    tile: "bg-[#ebe3fb] text-[#5b3fa8]",
+    body: <path d="M4.5 14.2V9a5.5 5.5 0 0 1 11 0v5.2l1.3 1.3H3.2Z" />,
+    line: (
+      <>
+        <path d="M4.5 14.2V9a5.5 5.5 0 0 1 11 0v5.2l1.3 1.3H3.2Z" />
+        <path d="M8.2 17.6a2 2 0 0 0 3.6 0" />
+        <path d="M1.6 6.2a8 8 0 0 1 1.9-3.4M18.4 6.2a8 8 0 0 0-1.9-3.4" />
+      </>
+    ),
+  },
+  settings: {
+    tile: "bg-[#efebe3] text-[#4a4545]",
+    body: <path d="M8.6 1.8h2.8l.5 2.3 1.6.9 2.2-.8 1.4 2.4-1.7 1.6v1.6l1.7 1.6-1.4 2.4-2.2-.8-1.6.9-.5 2.3H8.6l-.5-2.3-1.6-.9-2.2.8-1.4-2.4 1.7-1.6V8.2L2.9 6.6l1.4-2.4 2.2.8 1.6-.9Z" />,
+    line: (
+      <>
+        <path d="M8.6 1.8h2.8l.5 2.3 1.6.9 2.2-.8 1.4 2.4-1.7 1.6v1.6l1.7 1.6-1.4 2.4-2.2-.8-1.6.9-.5 2.3H8.6l-.5-2.3-1.6-.9-2.2.8-1.4-2.4 1.7-1.6V8.2L2.9 6.6l1.4-2.4 2.2.8 1.6-.9Z" />
+        <circle cx="10" cy="9" r="2.6" />
+      </>
+    ),
+  },
+};
+
+/** Sidebar item: soft rounded pill with a colour icon tile; active = light grey fill and a pressed-in tile edge. */
+export function NavLink({
+  href,
+  children,
+  icon,
+  count,
+  countTone = "neutral",
+  onNavigate,
+}: {
+  href: string;
+  children: React.ReactNode;
+  icon?: keyof typeof ICONS | string;
+  count?: number;
+  countTone?: "neutral" | "wait" | "alert";
+  onNavigate?: () => void;
+}) {
+  const active = usePathname().startsWith(href);
+  const tone =
+    countTone === "alert" ? "bg-negative-bg text-negative" : countTone === "wait" ? "bg-warning-bg text-warning" : "bg-raised text-muted";
+  return (
+    <Link
+      href={href}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={`group flex h-10 items-center gap-3 rounded-[12px] px-1.5 text-[14px] transition-colors ${
+        active ? "bg-[#efebe3] text-ink" : "text-muted hover:bg-[#f5f2ea] hover:text-ink"
+      }`}
+      style={{ fontWeight: active ? 500 : 400 }}
+    >
+      {icon && ICONS[icon] ? (
+        <span
+          aria-hidden
+          className={`grid h-7 w-7 flex-none place-items-center rounded-[9px] ${ICONS[icon].tile} ${
+            active ? "shadow-[inset_0_0_0_1px_rgb(0_0_0/0.06),inset_0_2px_0_rgb(0_0_0/0.16)]" : ""
+          }`}
+        >
+          <svg width="18" height="18" viewBox="0 0 20 20" strokeLinecap="round" strokeLinejoin="round">
+            <g fill="currentColor" opacity="0.22" stroke="none">
+              {ICONS[icon].body}
+            </g>
+            <g fill="none" stroke="currentColor" strokeWidth="1.7">
+              {ICONS[icon].line}
+            </g>
+          </svg>
+        </span>
+      ) : null}
+      <span className="flex-1">{children}</span>
+      {count ? (
+        <span className={`num min-w-6 rounded-full px-2 text-center text-[12px] leading-5 ${tone}`} style={{ fontWeight: 600 }}>
+          {count}
+        </span>
+      ) : null}
+    </Link>
+  );
+}

@@ -1,0 +1,476 @@
+import "server-only";
+import { adminDb } from "@/lib/supabase/admin";
+import { env } from "@/lib/env";
+import { sendSms, ProviderError } from "@/lib/integrations/sms";
+import { sendEmail } from "@/lib/integrations/email";
+import { APPT_LABEL, SERVICE_LABEL, SOURCE_LABEL, TASK_LABEL, type Appointment, type Job, type Lead, type Membership, type Organization, type Task } from "@/lib/types";
+import type { OrgSettings } from "@/lib/settings";
+import { enqueue, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
+import { describeTime, firstName, fmtVisitWindow, isBusinessOpen, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
+
+const MINUTE = 60_000;
+const BACKOFF_MIN = [1, 5, 25, 60];
+
+type Outcome =
+  | { kind: "done"; result: string }
+  | { kind: "skipped"; result: string }
+  | { kind: "reschedule"; at: Date; result: string };
+
+/** Claims and runs every due job. Safe to call concurrently (jobs are locked). */
+export async function runDueJobs(limit = 25): Promise<{ processed: number; failed: number }> {
+  const { data, error } = await adminDb().rpc("claim_jobs", { p_limit: limit });
+  if (error) throw new Error(`claim_jobs failed: ${error.message}`);
+  const jobs = (data ?? []) as Job[];
+  let failed = 0;
+  for (const job of jobs) {
+    const ok = await runJob(job);
+    if (!ok) failed++;
+  }
+  return { processed: jobs.length, failed };
+}
+
+async function finish(job: Job, status: Job["status"], patch: Record<string, unknown> = {}) {
+  await adminDb()
+    .from("jobs")
+    .update({ status, locked_at: null, ...patch })
+    .eq("id", job.id);
+}
+
+export async function runJob(job: Job): Promise<boolean> {
+  try {
+    const org = await loadOrg(job.org_id);
+    const outcome = await processJob(job, org);
+    if (outcome.kind === "reschedule") {
+      // Holding (quiet hours, emergency stop) doesn't use up a retry attempt.
+      await finish(job, "pending", { run_at: outcome.at.toISOString(), attempts: job.attempts - 1, result: outcome.result });
+    } else {
+      await finish(job, outcome.kind, { result: outcome.result, last_error: null });
+    }
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const retryable = !(err instanceof ProviderError) || err.retryable;
+    if (retryable && job.attempts < job.max_attempts) {
+      const wait = BACKOFF_MIN[Math.min(job.attempts - 1, BACKOFF_MIN.length - 1)] * MINUTE;
+      await finish(job, "pending", { run_at: new Date(Date.now() + wait).toISOString(), last_error: message });
+      return false;
+    }
+    await finish(job, "failed", { last_error: message });
+    await raiseAlert({
+      orgId: job.org_id,
+      leadId: job.lead_id,
+      jobId: job.id,
+      kind: `${job.kind}_failed`,
+      message: `${describeJob(job)} failed after ${job.attempts} attempt(s): ${message}`,
+    });
+    if (job.kind === "customer_message" && job.lead_id) {
+      // Manual fallback: tell a person so they can contact the customer themselves.
+      await enqueue({
+        orgId: job.org_id,
+        leadId: job.lead_id,
+        kind: "staff_notify",
+        payload: { reason: "automation_failed" },
+        dedupeKey: `notify:failed:${job.id}`,
+      }).catch(() => undefined);
+    }
+    return false;
+  }
+}
+
+export function describeJob(job: Pick<Job, "kind" | "payload">): string {
+  if (job.kind === "customer_message") return `Customer ${job.payload.channel ?? ""} (${job.payload.purpose ?? "message"})`;
+  if (job.kind === "staff_notify") return `Staff alert (${job.payload.reason ?? "notice"})`;
+  return `Response-time check (level ${job.payload.level ?? 1})`;
+}
+
+async function processJob(job: Job, org: Organization): Promise<Outcome> {
+  const settings = settingsOf(org);
+  const lead = job.lead_id ? await loadLead(job.lead_id) : null;
+  switch (job.kind) {
+    case "customer_message":
+      if (org.automation_paused) {
+        return { kind: "reschedule", at: new Date(Date.now() + 15 * MINUTE), result: "held: emergency stop is on" };
+      }
+      if (!lead) return { kind: "skipped", result: "lead deleted" };
+      return customerMessage(job, org, settings, lead);
+    case "staff_notify":
+      if (!lead) return { kind: "skipped", result: "lead deleted" };
+      return staffNotify(job, org, settings, lead);
+    case "sla_check":
+      if (!lead) return { kind: "skipped", result: "lead deleted" };
+      return slaCheck(job, org, settings, lead);
+    default:
+      return { kind: "skipped", result: `unknown job kind ${job.kind}` };
+  }
+}
+
+// ---------------------------------------------------------------------------
+/** Loads the visit a job refers to; null when it was cancelled, finished or moved since the job was queued. */
+async function liveAppointment(job: Job): Promise<Appointment | null> {
+  const { data } = await adminDb().from("appointments").select("*").eq("id", job.payload.appointmentId ?? "").maybeSingle();
+  const appt = (data as Appointment) ?? null;
+  if (!appt || appt.status !== "scheduled") return null;
+  if (job.payload.startsAt && new Date(appt.starts_at).getTime() !== new Date(job.payload.startsAt).getTime()) return null;
+  return appt;
+}
+
+function visitVars(appt: Appointment | null, tz: string): Record<string, string> {
+  return appt ? { visit: fmtVisitWindow(appt.starts_at, appt.ends_at, tz), visit_kind: APPT_LABEL[appt.kind] } : {};
+}
+
+// ---------------------------------------------------------------------------
+function templateVars(org: Organization, settings: OrgSettings, lead: Lead, extra: Record<string, string | number> = {}) {
+  const now = new Date();
+  const open = isBusinessOpen(now, org.timezone, settings.businessHours);
+  const next = open ? now : nextOpenTime(now, org.timezone, settings.businessHours);
+  const nextOpen = next ? describeTime(next, now, org.timezone) : "as soon as we can";
+  return {
+    company: org.name,
+    first_name: firstName(lead.name),
+    name: lead.name || lead.phone || lead.email || "Unknown caller",
+    name_suffix: lead.name ? ` (${lead.name})` : "",
+    phone: lead.phone ?? "",
+    service: SERVICE_LABEL[lead.service_type] ?? lead.service_type,
+    source: SOURCE_LABEL[lead.source] ?? lead.source,
+    urgency_word: lead.urgency === "emergency" ? "URGENT " : "",
+    next_open: nextOpen,
+    when: open ? "shortly" : nextOpen,
+    link: `${env.baseUrl()}/leads/${lead.id}`,
+    ...extra,
+  };
+}
+
+/**
+ * Follow-up texts (new-lead and quote sequences) sent to this lead in the last 24 hours.
+ * Instant replies, missed-call text-backs and visit confirmations don't count toward the daily limit.
+ */
+async function automatedSmsInLast24h(leadId: string): Promise<number> {
+  const since = new Date(Date.now() - 24 * 60 * MINUTE).toISOString();
+  const { data: sent } = await adminDb()
+    .from("messages")
+    .select("job_id")
+    .eq("lead_id", leadId)
+    .eq("direction", "outbound")
+    .eq("channel", "sms")
+    .eq("audience", "customer")
+    .eq("automated", true)
+    .gte("created_at", since);
+  const ids = (sent ?? []).map((m) => m.job_id as string | null).filter((x): x is string => Boolean(x));
+  if (!ids.length) return 0;
+  const { data: js } = await adminDb().from("jobs").select("id, payload").in("id", ids);
+  return (js ?? []).filter((j) => ["followup", "quote_followup"].includes((j.payload as { purpose?: string } | null)?.purpose ?? "")).length;
+}
+
+async function customerMessage(job: Job, org: Organization, settings: OrgSettings, lead: Lead): Promise<Outcome> {
+  const { channel = "sms", purpose = "followup" } = job.payload;
+  const isFollowup = purpose === "followup" || purpose === "quote_followup";
+
+  // --- stop conditions -----------------------------------------------------
+  if (lead.automation === "stopped") return { kind: "skipped", result: "contact opted out" };
+  // Visit confirmations/reminders are for booked work; everything else stops once a lead is booked or lost.
+  let appt: Appointment | null = null;
+  if (purpose === "appointment") {
+    if (lead.status === "lost") return { kind: "skipped", result: "lead lost" };
+    appt = await liveAppointment(job);
+    if (!appt) return { kind: "skipped", result: "visit cancelled or moved" };
+  } else if (lead.status === "booked" || lead.status === "lost") return { kind: "skipped", result: `lead ${lead.status}` };
+  if (isFollowup && lead.automation !== "active") return { kind: "skipped", result: "automation paused (handed off)" };
+  if (purpose === "followup") {
+    const engaged =
+      lead.status !== "new" ||
+      lead.first_human_contact_at ||
+      (lead.last_inbound_at && lead.last_inbound_at > lead.created_at);
+    if (engaged) return { kind: "skipped", result: "lead already engaged" };
+  }
+  if (purpose === "quote_followup") {
+    if (lead.status !== "quote_sent") return { kind: "skipped", result: "lead no longer at quote stage" };
+    if (lead.last_inbound_at && lead.quote_sent_at && lead.last_inbound_at > lead.quote_sent_at) {
+      return { kind: "skipped", result: "customer replied after quote" };
+    }
+  }
+
+  // --- channel checks --------------------------------------------------------
+  if (channel === "sms") {
+    if (!lead.phone) return { kind: "skipped", result: "no phone number" };
+    if (await isOptedOut(org.id, lead.phone)) return { kind: "skipped", result: "phone opted out" };
+    // Replies to someone who just called or texted us are allowed; everything else needs consent.
+    const customerInitiated = purpose === "missed_call" || (purpose === "ack" && lead.source === "sms");
+    if (!customerInitiated && !lead.sms_consent) return { kind: "skipped", result: "no SMS consent on record" };
+  } else if (!lead.email) {
+    return { kind: "skipped", result: "no email address" };
+  }
+
+  // --- timing: quiet hours, Sundays, daily cap -------------------------------
+  const now = new Date();
+  if (channel === "sms") {
+    // An instant reply to someone who contacted us minutes ago is expected even late
+    // in the evening; anything else waits for the quiet-hours window to end.
+    const instantReply = (purpose === "ack" || purpose === "missed_call") && now.getTime() - new Date(job.created_at).getTime() < 15 * MINUTE;
+    const allowedAt = instantReply ? now : nextAllowedSendTime(now, org.timezone, settings, { followup: isFollowup });
+    if (allowedAt.getTime() - now.getTime() > MINUTE) {
+      return { kind: "reschedule", at: allowedAt, result: "held for quiet hours" };
+    }
+    if (isFollowup && (await automatedSmsInLast24h(lead.id)) >= settings.maxFollowupSmsPerDay) {
+      return { kind: "reschedule", at: new Date(now.getTime() + 24 * 60 * MINUTE), result: "held: daily SMS cap reached" };
+    }
+  }
+
+  // --- render and send -------------------------------------------------------
+  const vars = templateVars(org, settings, lead, visitVars(appt, org.timezone));
+  let templateKey = job.payload.template;
+  if (!templateKey && purpose === "ack") {
+    templateKey =
+      lead.urgency === "emergency"
+        ? "ack_sms_emergency"
+        : isBusinessOpen(now, org.timezone, settings.businessHours)
+          ? "ack_sms_open"
+          : "ack_sms_closed";
+  }
+  if (!templateKey) return { kind: "skipped", result: "no template" };
+
+  let subject: string | null = null;
+  let body: string;
+  let res;
+  if (channel === "sms") {
+    body = renderTemplate(settings.templates[templateKey] ?? "", vars);
+    if (!body) return { kind: "skipped", result: `template ${templateKey} is empty` };
+    res = await sendSms({ to: lead.phone!, from: org.sms_number, body });
+  } else {
+    subject = renderTemplate(settings.templates[`${templateKey}_subject`] ?? `Message from ${org.name}`, vars);
+    body = renderTemplate(settings.templates[`${templateKey}_body`] ?? "", vars);
+    if (!body) return { kind: "skipped", result: `template ${templateKey}_body is empty` };
+    res = await sendEmail({ to: lead.email!, from: org.email_from, subject, text: body });
+  }
+
+  await adminDb().from("messages").insert({
+    org_id: org.id,
+    lead_id: lead.id,
+    direction: "outbound",
+    channel,
+    audience: "customer",
+    to_addr: channel === "sms" ? lead.phone : lead.email,
+    from_addr: channel === "sms" ? org.sms_number : org.email_from,
+    subject,
+    body,
+    status: res.status,
+    provider_id: res.providerId,
+    automated: true,
+    job_id: job.id,
+  });
+  if (!lead.first_response_at) {
+    await adminDb().from("leads").update({ first_response_at: now.toISOString() }).eq("id", lead.id);
+  }
+  await logEvent(lead, "auto_message_sent", { channel, purpose, template: templateKey });
+  return { kind: "done", result: `${channel} ${res.status}` };
+}
+
+// ---------------------------------------------------------------------------
+async function recipients(org: Organization, opts: { adminsOnly?: boolean; onCallOnly?: boolean }) {
+  let q = adminDb().from("memberships").select("*").eq("org_id", org.id);
+  if (opts.adminsOnly) q = q.in("role", ["owner", "admin"]);
+  const { data } = await q;
+  let people = (data ?? []) as Membership[];
+  if (opts.onCallOnly) {
+    // The weekly schedule wins when it's on; otherwise the per-person "on call" switch.
+    const scheduled = scheduledOnCall(new Date(), org.timezone, settingsOf(org).onCall);
+    people = scheduled === undefined ? people.filter((m) => m.on_call) : people.filter((m) => m.user_id === scheduled);
+  }
+  return people;
+}
+
+/** Who an escalation step means, for this lead, right now. */
+async function resolveTarget(org: Organization, lead: Lead, to: string, open: boolean): Promise<Membership[]> {
+  const all = await recipients(org, {});
+  if (to === "assignee") {
+    if (lead.assigned_to) return all.filter((m) => m.user_id === lead.assigned_to);
+    if (!open && lead.urgency === "emergency") return recipients(org, { onCallOnly: true });
+    return all;
+  }
+  if (to === "on_call") return recipients(org, { onCallOnly: true });
+  if (to === "admins") return recipients(org, { adminsOnly: true });
+  if (to.startsWith("person:")) return all.filter((m) => m.user_id === to.slice("person:".length));
+  return all;
+}
+
+/** Did someone on the team act on this lead after `since` (called, texted, changed status, took it, booked a visit)? */
+async function staffActedSince(leadId: string, since: string): Promise<boolean> {
+  const { data } = await adminDb()
+    .from("lead_events")
+    .select("type")
+    .eq("lead_id", leadId)
+    .eq("actor", "user")
+    .gte("created_at", since)
+    .in("type", ["contact_attempt", "manual_sms", "status_changed", "claimed", "appointment_booked"])
+    .limit(1);
+  return Boolean(data?.length);
+}
+
+async function staffNotify(job: Job, org: Organization, settings: OrgSettings, lead: Lead): Promise<Outcome> {
+  const reason = job.payload.reason ?? "new_lead";
+  const minutes = Math.round((Date.now() - new Date(lead.created_at).getTime()) / MINUTE);
+  const { data: lastReply } = await adminDb()
+    .from("messages")
+    .select("body")
+    .eq("lead_id", lead.id)
+    .eq("direction", "inbound")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const { data: lastFail } = await adminDb()
+    .from("jobs")
+    .select("last_error")
+    .eq("lead_id", lead.id)
+    .eq("status", "failed")
+    .order("updated_at", { ascending: false })
+    .limit(1);
+  // Task reminders: skip if the task was done, deleted or moved since this reminder was scheduled.
+  let task: Task | null = null;
+  if (reason === "task_due") {
+    const { data: t } = await adminDb().from("tasks").select("*").eq("id", job.payload.taskId ?? "").maybeSingle();
+    task = (t as Task) ?? null;
+    if (!task || task.done_at) return { kind: "skipped", result: "task already done" };
+    // A brand-new missed call is already on the response clock (new-lead + "not contacted yet" alerts).
+    if (task.source === "missed_call" && !task.attempts && lead.status === "new" && !lead.first_human_contact_at) {
+      return { kind: "skipped", result: "response clock is chasing this call back" };
+    }
+    if (job.payload.dueAt && task.due_at !== job.payload.dueAt && new Date(task.due_at).getTime() !== new Date(job.payload.dueAt).getTime()) {
+      return { kind: "skipped", result: "task was rescheduled" };
+    }
+  }
+  let appt: Appointment | null = null;
+  if (reason === "appointment") {
+    appt = await liveAppointment(job);
+    if (!appt) return { kind: "skipped", result: "visit cancelled or moved" };
+  }
+  let assigner = "Someone";
+  if (job.payload.assigner) {
+    const { data: a } = await adminDb().from("memberships").select("full_name, email").eq("org_id", org.id).eq("user_id", job.payload.assigner).maybeSingle();
+    assigner = (a as { full_name: string | null; email: string | null } | null)?.full_name || (a as { email: string | null } | null)?.email || assigner;
+  }
+  const vars = templateVars(org, settings, lead, {
+    task: task ? (task.note ? `${TASK_LABEL[task.kind]}: ${task.note}` : TASK_LABEL[task.kind]) : "",
+    attempt: task?.attempts ? ` (try ${task.attempts + 1}, last: ${task.last_outcome === "voicemail" ? "voicemail" : "no answer"})` : "",
+    assigner,
+    minutes,
+    reply: (lastReply?.[0]?.body ?? "").slice(0, 140),
+    error: lastFail?.[0]?.last_error ?? "provider error",
+    waited: job.payload.since ? Math.max(1, Math.round((Date.now() - new Date(job.payload.since).getTime()) / MINUTE)) : minutes,
+    ...visitVars(appt, org.timezone),
+  });
+  const templateKey = {
+    new_lead: "staff_new_lead",
+    missed_call: "staff_missed_call",
+    unanswered: "staff_unanswered",
+    escalation: "staff_escalation",
+    customer_reply: "staff_customer_reply",
+    automation_failed: "staff_automation_failed",
+    assigned: "staff_assigned",
+    task_due: "staff_task_due",
+    appointment: "staff_appointment",
+    reply_unanswered: "staff_reply_unanswered",
+  }[reason];
+  const body = renderTemplate(settings.templates[templateKey] ?? "", vars);
+
+  // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
+  // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
+  const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned"].includes(reason);
+  let people: Membership[];
+  const taskOwner = task?.assigned_to ?? lead.assigned_to;
+  if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);
+  else if (reason === "appointment" && appt?.technician_id) people = (await recipients(org, {})).filter((m) => m.user_id === appt.technician_id);
+  else if (reason === "task_due" && taskOwner) people = (await recipients(org, {})).filter((m) => m.user_id === taskOwner);
+  else if (toAssignee) people = (await recipients(org, {})).filter((m) => m.user_id === lead.assigned_to);
+  else if (reason === "escalation") people = await recipients(org, { adminsOnly: true });
+  else if (!open && lead.urgency === "emergency") people = await recipients(org, { onCallOnly: true });
+  else people = await recipients(org, {});
+  if (!people.length) people = await recipients(org, { adminsOnly: true });
+  if (!people.length) {
+    await raiseAlert({ orgId: org.id, leadId: lead.id, jobId: job.id, severity: "warning", kind: "no_recipients", message: "No staff are set up to receive alerts." });
+    return { kind: "skipped", result: "no recipients" };
+  }
+
+  let sent = 0;
+  const errors: string[] = [];
+  for (const p of people) {
+    const sends: Array<Promise<void>> = [];
+    if (p.notify_sms && p.phone) {
+      sends.push(
+        sendSms({ to: p.phone, from: org.sms_number, body }).then(async (r) => {
+          await adminDb().from("messages").insert({
+            org_id: org.id, lead_id: lead.id, direction: "outbound", channel: "sms", audience: "staff",
+            to_addr: p.phone, from_addr: org.sms_number, body, status: r.status, provider_id: r.providerId, automated: true, job_id: job.id,
+          });
+          sent++;
+        }),
+      );
+    }
+    if (p.notify_email && p.email) {
+      const subject = body.length > 80 ? `${body.slice(0, 77)}...` : body;
+      sends.push(
+        sendEmail({ to: p.email, subject: `[ENQOR] ${subject}`, text: body }).then(async (r) => {
+          await adminDb().from("messages").insert({
+            org_id: org.id, lead_id: lead.id, direction: "outbound", channel: "email", audience: "staff",
+            to_addr: p.email, subject, body, status: r.status, provider_id: r.providerId, automated: true, job_id: job.id,
+          });
+          sent++;
+        }),
+      );
+    }
+    const results = await Promise.allSettled(sends);
+    results.forEach((r) => r.status === "rejected" && errors.push(String((r.reason as Error)?.message ?? r.reason)));
+  }
+  if (!sent && errors.length) throw new Error(`All staff alerts failed: ${errors[0]}`);
+  if (errors.length) {
+    await raiseAlert({ orgId: org.id, leadId: lead.id, jobId: job.id, severity: "warning", kind: "partial_notify", message: `Some staff alerts failed: ${errors[0]}` });
+  }
+  await logEvent(lead, "staff_notified", { reason, recipients: sent });
+  return { kind: "done", result: `notified ${sent}` };
+}
+
+// ---------------------------------------------------------------------------
+async function slaCheck(job: Job, org: Organization, settings: OrgSettings, lead: Lead): Promise<Outcome> {
+  const chain = job.payload.chain ?? "new";
+  const since = job.payload.since;
+  if (chain === "new") {
+    const handled = lead.status !== "new" || lead.handed_off_at || lead.first_human_contact_at;
+    if (handled) return { kind: "skipped", result: "lead already handled" };
+  } else {
+    if (lead.status === "booked" || lead.status === "lost") return { kind: "skipped", result: `lead ${lead.status}` };
+    if (since && (await staffActedSince(lead.id, since))) return { kind: "skipped", result: "someone answered" };
+  }
+  const steps = settings.escalation.steps.length ? settings.escalation.steps : [{ afterMinutes: 0, to: "assignee" as const }];
+  const level = job.payload.level ?? 1;
+  const step = steps[level - 1];
+  if (!step) return { kind: "skipped", result: "end of the escalation ladder" };
+
+  const reason = chain === "reply" ? "reply_unanswered" : level === 1 ? "unanswered" : "escalation";
+  await enqueue({
+    orgId: org.id,
+    leadId: lead.id,
+    kind: "staff_notify",
+    payload: { reason, to: step.to, since },
+    dedupeKey: chain === "new" ? (level === 1 ? `notify:unanswered:${lead.id}` : `notify:escalation:${level}:${lead.id}`) : `notify:reply:${level}:${lead.id}:${since}`,
+  });
+  const next = steps[level];
+  if (next) {
+    await enqueue({
+      orgId: org.id,
+      leadId: lead.id,
+      kind: "sla_check",
+      payload: { level: level + 1, chain, since },
+      runAt: new Date(Date.now() + Math.max(1, next.afterMinutes - step.afterMinutes) * MINUTE),
+      dedupeKey: chain === "new" ? `sla:${level + 1}:${lead.id}` : `sla:reply:${level + 1}:${lead.id}:${since}`,
+    });
+  }
+  if (level > 1) {
+    await raiseAlert({
+      orgId: org.id,
+      leadId: lead.id,
+      severity: "warning",
+      kind: chain === "reply" ? "reply_escalation" : "sla_escalation",
+      message: chain === "reply" ? `${lead.name || lead.phone || "A customer"} replied and hasn't had an answer.` : `${lead.name || lead.phone || "A lead"} has not been contacted.`,
+    });
+  }
+  await logEvent(lead, chain === "reply" ? "reply_unanswered" : level === 1 ? "sla_missed" : "sla_escalated", { level, to: step.to });
+  return { kind: "done", result: `step ${level}: told ${step.to}` };
+}

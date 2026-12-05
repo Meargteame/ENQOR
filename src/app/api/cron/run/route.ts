@@ -1,0 +1,26 @@
+import { NextResponse } from "next/server";
+import { env } from "@/lib/env";
+import { runDueJobs } from "@/lib/workflows/runner";
+
+export const maxDuration = 60;
+
+/** Runs due jobs. Call every minute (Vercel Cron, Supabase pg_cron, or any scheduler). */
+async function handle(req: Request) {
+  if (req.headers.get("authorization") !== `Bearer ${env.cronSecret()}`) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const started = Date.now();
+  let processed = 0;
+  let failed = 0;
+  // Drain the queue for up to ~45s.
+  while (Date.now() - started < 45_000) {
+    const r = await runDueJobs(25);
+    processed += r.processed;
+    failed += r.failed;
+    if (r.processed === 0) break;
+  }
+  return NextResponse.json({ processed, failed, ms: Date.now() - started });
+}
+
+export const GET = handle;
+export const POST = handle;

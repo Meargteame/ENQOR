@@ -1,0 +1,1112 @@
+import "server-only";
+import { adminDb } from "@/lib/supabase/admin";
+import { resolveSettings, type OrgSettings } from "@/lib/settings";
+import type { Appointment, ApptKind, ApptStatus, Customer, Job, JobPayload, Lead, LeadSource, LeadStatus, Organization, ServiceType, Task, TaskKind } from "@/lib/types";
+import {
+  addBusinessMinutes,
+  isBusinessOpen,
+  nextOpenTime,
+  detectEmergency,
+  guessServiceType,
+  normalizeEmail,
+  normalizePhone,
+  matchEmergency,
+  parseEmailAddress,
+  parseOptOut,
+  scheduledOnCall,
+  stripQuotedReply,
+} from "./rules";
+import { sendSms } from "@/lib/integrations/sms";
+
+const HOUR = 3_600_000;
+const DUPLICATE_WINDOW_DAYS = 30;
+
+// ---------------------------------------------------------------------------
+// Loading and logging
+// ---------------------------------------------------------------------------
+export async function loadOrg(orgId: string): Promise<Organization> {
+  const { data, error } = await adminDb().from("organizations").select("*").eq("id", orgId).single();
+  if (error || !data) throw new Error(`Organization ${orgId} not found`);
+  return data as Organization;
+}
+
+export async function loadOrgByNumber(number: string): Promise<Organization | null> {
+  const { data } = await adminDb().from("organizations").select("*").eq("sms_number", number).maybeSingle();
+  return (data as Organization) ?? null;
+}
+
+export async function loadOrgByKey(publicKey: string): Promise<Organization | null> {
+  const { data } = await adminDb().from("organizations").select("*").eq("public_key", publicKey).maybeSingle();
+  return (data as Organization) ?? null;
+}
+
+export async function loadLead(leadId: string): Promise<Lead | null> {
+  const { data } = await adminDb().from("leads").select("*").eq("id", leadId).maybeSingle();
+  return (data as Lead) ?? null;
+}
+
+export function settingsOf(org: Organization): OrgSettings {
+  return resolveSettings(org.settings);
+}
+
+export async function logEvent(
+  lead: Pick<Lead, "id" | "org_id">,
+  type: string,
+  data: Record<string, unknown> = {},
+  actor: "system" | "user" | "customer" = "system",
+  actorUserId: string | null = null,
+) {
+  const { error } = await adminDb().from("lead_events").insert({
+    org_id: lead.org_id,
+    lead_id: lead.id,
+    type,
+    actor,
+    actor_user_id: actorUserId,
+    data,
+  });
+  if (error) console.error("logEvent failed", error);
+}
+
+export async function raiseAlert(a: {
+  orgId: string;
+  leadId?: string | null;
+  jobId?: string | null;
+  severity?: "info" | "warning" | "error";
+  kind: string;
+  message: string;
+}) {
+  await adminDb().from("alerts").insert({
+    org_id: a.orgId,
+    lead_id: a.leadId ?? null,
+    job_id: a.jobId ?? null,
+    severity: a.severity ?? "error",
+    kind: a.kind,
+    message: a.message,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Job queue
+// ---------------------------------------------------------------------------
+export async function enqueue(j: {
+  orgId: string;
+  leadId?: string | null;
+  kind: Job["kind"];
+  payload: JobPayload;
+  runAt?: Date;
+  dedupeKey?: string;
+}) {
+  const row = {
+    org_id: j.orgId,
+    lead_id: j.leadId ?? null,
+    kind: j.kind,
+    payload: j.payload,
+    run_at: (j.runAt ?? new Date()).toISOString(),
+    dedupe_key: j.dedupeKey ?? null,
+  };
+  // Duplicate webhook deliveries produce the same dedupe key and are ignored.
+  const { error } = j.dedupeKey
+    ? await adminDb().from("jobs").upsert(row, { onConflict: "dedupe_key", ignoreDuplicates: true })
+    : await adminDb().from("jobs").insert(row);
+  if (error) throw new Error(`enqueue failed: ${error.message}`);
+}
+
+type Purpose = NonNullable<JobPayload["purpose"]>;
+
+/** Cancels pending automated jobs for a lead. */
+export async function cancelPendingJobs(
+  leadId: string,
+  filter: { purposes?: Purpose[]; kinds?: Job["kind"][] },
+  reason: string,
+) {
+  let q = adminDb().from("jobs").select("id, kind, payload").eq("lead_id", leadId).eq("status", "pending");
+  if (filter.kinds) q = q.in("kind", filter.kinds);
+  const { data } = await q;
+  const ids = (data ?? [])
+    .filter((j) => !filter.purposes || (j.kind === "customer_message" && filter.purposes.includes(j.payload?.purpose)))
+    .map((j) => j.id);
+  if (ids.length) {
+    await adminDb().from("jobs").update({ status: "cancelled", result: reason }).in("id", ids).eq("status", "pending");
+  }
+  return ids.length;
+}
+
+const FOLLOWUP_PURPOSES: Purpose[] = ["followup", "quote_followup"];
+
+// ---------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------
+export interface EnquiryInput {
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  message?: string | null;
+  serviceType?: ServiceType | null;
+  source: LeadSource;
+  smsConsent?: boolean;
+  consentText?: string | null;
+  consentSource?: string | null;
+}
+
+async function findRecentOpenLead(orgId: string, phone: string | null, email: string | null): Promise<Lead | null> {
+  if (!phone && !email) return null;
+  const since = new Date(Date.now() - DUPLICATE_WINDOW_DAYS * 24 * HOUR).toISOString();
+  const ors = [phone ? `phone.eq.${phone}` : null, email ? `email.eq.${email}` : null].filter(Boolean).join(",");
+  const { data } = await adminDb()
+    .from("leads")
+    .select("*")
+    .eq("org_id", orgId)
+    .gte("created_at", since)
+    .not("status", "in", "(booked,lost)")
+    .or(ors)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  return (data?.[0] as Lead) ?? null;
+}
+
+/**
+ * Finds the customer this contact belongs to (same phone or email in the business), filling in any
+ * details the customer record is missing, or creates a new customer. Returns the customer id.
+ */
+export async function resolveCustomer(
+  orgId: string,
+  contact: { name?: string | null; phone: string | null; email: string | null; address?: string | null },
+): Promise<string> {
+  const db = adminDb();
+  let match: Customer | null = null;
+  if (contact.phone || contact.email) {
+    const ors = [contact.phone ? `phone.eq.${contact.phone}` : null, contact.email ? `email.eq.${contact.email}` : null].filter(Boolean).join(",");
+    const { data } = await db.from("customers").select("*").eq("org_id", orgId).or(ors).order("created_at", { ascending: true }).limit(1);
+    match = (data?.[0] as Customer) ?? null;
+  }
+  if (match) {
+    const patch: Partial<Customer> = {};
+    if (!match.name && contact.name?.trim()) patch.name = contact.name.trim();
+    if (!match.phone && contact.phone) patch.phone = contact.phone;
+    if (!match.email && contact.email) patch.email = contact.email;
+    if (!match.address && contact.address?.trim()) patch.address = contact.address.trim();
+    if (Object.keys(patch).length) await db.from("customers").update(patch).eq("id", match.id);
+    return match.id;
+  }
+  const { data, error } = await db
+    .from("customers")
+    .insert({ org_id: orgId, name: contact.name?.trim() || null, phone: contact.phone, email: contact.email, address: contact.address?.trim() || null })
+    .select("id")
+    .single();
+  if (error || !data) throw new Error(`Could not create customer: ${error?.message}`);
+  return (data as { id: string }).id;
+}
+
+/**
+ * Records an enquiry. A repeat enquiry from the same phone/email within 30 days
+ * (while the lead is still open) is merged into the existing lead instead of
+ * creating a duplicate, and staff are re-notified.
+ */
+export async function captureEnquiry(org: Organization, input: EnquiryInput): Promise<{ lead: Lead; isNew: boolean }> {
+  const settings = settingsOf(org);
+  const phone = normalizePhone(input.phone);
+  const email = normalizeEmail(input.email);
+  const text = [input.message, input.serviceType].filter(Boolean).join(" ");
+  const serviceType = input.serviceType ?? guessServiceType(input.message);
+  const emergency =
+    detectEmergency(text, settings.emergencyKeywords) || serviceType === "no_heat" || serviceType === "no_cool";
+  const now = new Date().toISOString();
+
+  const existing = await findRecentOpenLead(org.id, phone, email);
+  if (existing) {
+    const patch: Partial<Lead> = {};
+    if (!existing.name && input.name) patch.name = input.name;
+    if (!existing.phone && phone) patch.phone = phone;
+    if (!existing.email && email) patch.email = email;
+    if (!existing.address && input.address) patch.address = input.address;
+    if (input.message) patch.message = existing.message ? `${existing.message}\n---\n${input.message}` : input.message;
+    if (emergency && existing.urgency !== "emergency") patch.urgency = "emergency";
+    if (!existing.customer_id) {
+      patch.customer_id = await resolveCustomer(org.id, { name: input.name ?? existing.name, phone: phone ?? existing.phone, email: email ?? existing.email, address: input.address ?? existing.address });
+    }
+    if (input.smsConsent && !existing.sms_consent) {
+      Object.assign(patch, {
+        sms_consent: true,
+        sms_consent_at: now,
+        consent_text: input.consentText ?? null,
+        consent_source: input.consentSource ?? input.source,
+      });
+    }
+    const { data } = await adminDb().from("leads").update(patch).eq("id", existing.id).select("*").single();
+    const lead = (data as Lead) ?? existing;
+    await logEvent(lead, "duplicate_enquiry", { source: input.source, message: input.message ?? null }, "customer");
+    await enqueue({
+      orgId: org.id,
+      leadId: lead.id,
+      kind: "staff_notify",
+      payload: { reason: "new_lead" },
+      dedupeKey: `notify:repeat:${lead.id}:${Math.floor(Date.now() / (10 * 60_000))}`,
+    });
+    return { lead, isNew: false };
+  }
+
+  const customerId = await resolveCustomer(org.id, { name: input.name, phone, email, address: input.address });
+  const assignee =
+    settings.assignment.mode === "balanced"
+      ? await pickAssignee(org, { urgent: emergency, open: isBusinessOpen(new Date(), org.timezone, settings.businessHours) })
+      : null;
+  const { data, error } = await adminDb()
+    .from("leads")
+    .insert({
+      org_id: org.id,
+      customer_id: customerId,
+      assigned_to: assignee,
+      assigned_at: assignee ? now : null,
+      name: input.name?.trim() || null,
+      phone,
+      email,
+      address: input.address?.trim() || null,
+      message: input.message?.trim() || null,
+      source: input.source,
+      service_type: serviceType,
+      urgency: emergency ? "emergency" : "normal",
+      sms_consent: Boolean(input.smsConsent),
+      sms_consent_at: input.smsConsent ? now : null,
+      consent_text: input.smsConsent ? input.consentText ?? null : null,
+      consent_source: input.smsConsent ? input.consentSource ?? input.source : null,
+    })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(`Could not create lead: ${error?.message}`);
+  const lead = data as Lead;
+  await logEvent(lead, "created", { source: input.source, urgency: lead.urgency }, "customer");
+  if (assignee) await logEvent(lead, "assigned", { to: assignee, auto: true }, "system");
+  await scheduleNewLeadWorkflow(org, lead);
+  return { lead, isNew: true };
+}
+
+/** Acknowledgement, staff alert, SLA timer and the follow-up sequence for a new lead. */
+export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opts: { skipAck?: boolean } = {}) {
+  const settings = settingsOf(org);
+  const created = new Date(lead.created_at);
+
+  await enqueue({
+    orgId: org.id,
+    leadId: lead.id,
+    kind: "staff_notify",
+    payload: { reason: lead.source === "missed_call" ? "missed_call" : "new_lead" },
+    dedupeKey: `notify:new:${lead.id}`,
+  });
+
+  if (!opts.skipAck) {
+    // SMS acknowledgement: customer texted us, or ticked the SMS consent box.
+    if (lead.phone && (lead.sms_consent || lead.source === "sms")) {
+      await enqueue({
+        orgId: org.id,
+        leadId: lead.id,
+        kind: "customer_message",
+        payload: { channel: "sms", purpose: "ack" },
+        dedupeKey: `ack:sms:${lead.id}`,
+      });
+    }
+    if (lead.email) {
+      await enqueue({
+        orgId: org.id,
+        leadId: lead.id,
+        kind: "customer_message",
+        payload: { channel: "email", purpose: "ack", template: "ack_email" },
+        dedupeKey: `ack:email:${lead.id}`,
+      });
+    }
+  }
+
+  // SLA timer only counts business-open minutes; emergencies always get 10 real minutes.
+  const slaAt =
+    lead.urgency === "emergency"
+      ? new Date(created.getTime() + 10 * 60_000)
+      : addBusinessMinutes(created, org.timezone, settings.businessHours, settings.slaMinutes);
+  await enqueue({
+    orgId: org.id,
+    leadId: lead.id,
+    kind: "sla_check",
+    payload: { level: 1 },
+    runAt: slaAt,
+    dedupeKey: `sla:1:${lead.id}`,
+  });
+
+  if (settings.sequences.newLead.enabled) {
+    for (const [i, step] of settings.sequences.newLead.steps.entries()) {
+      await enqueue({
+        orgId: org.id,
+        leadId: lead.id,
+        kind: "customer_message",
+        payload: { channel: step.channel, purpose: "followup", template: step.template, sequence: "newLead", step: i },
+        runAt: new Date(created.getTime() + step.afterHours * HOUR),
+        dedupeKey: `seq:newLead:${lead.id}:${i}`,
+      });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Phone events
+// ---------------------------------------------------------------------------
+export async function recordMissedCall(
+  org: Organization,
+  call: { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean },
+): Promise<{ lead: Lead | null; duplicate: boolean }> {
+  const from = normalizePhone(call.from) ?? call.from;
+  const { data: inserted, error } = await adminDb()
+    .from("calls")
+    .upsert(
+      {
+        org_id: org.id,
+        call_sid: call.callSid,
+        from_number: from,
+        to_number: call.to,
+        dial_status: call.dialStatus,
+        duration_s: call.durationS ?? null,
+        missed: true,
+        simulated: Boolean(call.simulated),
+      },
+      { onConflict: "call_sid", ignoreDuplicates: true },
+    )
+    .select("id");
+  if (error) throw new Error(`Could not record call: ${error.message}`);
+  if (!inserted?.length) return { lead: null, duplicate: true }; // Twilio retry
+
+  let lead = await findRecentOpenLead(org.id, from, null);
+  let isNew = false;
+  if (!lead) {
+    const settings = settingsOf(org);
+    const customerId = await resolveCustomer(org.id, { phone: from, email: null });
+    const assignee =
+      settings.assignment.mode === "balanced"
+        ? await pickAssignee(org, { urgent: false, open: isBusinessOpen(new Date(), org.timezone, settings.businessHours) })
+        : null;
+    const stamp = new Date().toISOString();
+    const { data } = await adminDb()
+      .from("leads")
+      .insert({
+        org_id: org.id,
+        phone: from,
+        source: "missed_call",
+        service_type: "other",
+        customer_id: customerId,
+        assigned_to: assignee,
+        assigned_at: assignee ? stamp : null,
+      })
+      .select("*")
+      .single();
+    lead = data as Lead;
+    isNew = true;
+    await logEvent(lead, "created", { source: "missed_call" }, "customer");
+    if (assignee) await logEvent(lead, "assigned", { to: assignee, auto: true }, "system");
+  } else if (!lead.customer_id) {
+    const customerId = await resolveCustomer(org.id, { phone: from, name: lead.name, email: lead.email });
+    if (customerId) {
+      await adminDb().from("leads").update({ customer_id: customerId }).eq("id", lead.id);
+      lead = { ...lead, customer_id: customerId };
+    }
+  }
+  await adminDb().from("calls").update({ lead_id: lead.id }).eq("call_sid", call.callSid);
+  await ensureCallbackTask(org, lead, inserted[0].id as string);
+  await logEvent(lead, "missed_call", { dial_status: call.dialStatus, simulated: Boolean(call.simulated) }, "customer");
+
+  // One text-back per number per 2 hours, however many times they call.
+  const bucket = Math.floor(Date.now() / (2 * HOUR));
+  const blocked = await isOptedOut(org.id, from);
+  if (!blocked) {
+    await enqueue({
+      orgId: org.id,
+      leadId: lead.id,
+      kind: "customer_message",
+      payload: { channel: "sms", purpose: "missed_call", template: "missed_call_sms" },
+      dedupeKey: `missed:${org.id}:${from}:${bucket}`,
+    });
+  }
+  if (isNew) {
+    await scheduleNewLeadWorkflow(org, lead, { skipAck: true });
+  } else {
+    await enqueue({
+      orgId: org.id,
+      leadId: lead.id,
+      kind: "staff_notify",
+      payload: { reason: "missed_call" },
+      dedupeKey: `notify:missed:${call.callSid}`,
+    });
+  }
+  return { lead, duplicate: false };
+}
+
+// ---------------------------------------------------------------------------
+// Inbound SMS and opt-outs
+// ---------------------------------------------------------------------------
+export async function isOptedOut(orgId: string, phone: string): Promise<boolean> {
+  const { data } = await adminDb()
+    .from("opt_outs")
+    .select("phone")
+    .eq("org_id", orgId)
+    .eq("phone", phone)
+    .eq("channel", "sms")
+    .maybeSingle();
+  return Boolean(data);
+}
+
+export async function handleInboundSms(
+  org: Organization,
+  msg: { from: string; to: string; body: string; sid: string },
+): Promise<{ reply: string | null }> {
+  const from = normalizePhone(msg.from) ?? msg.from;
+
+  // Idempotency: Twilio may deliver the same webhook twice.
+  const { data: inserted } = await adminDb()
+    .from("messages")
+    .upsert(
+      {
+        org_id: org.id,
+        direction: "inbound",
+        channel: "sms",
+        to_addr: msg.to,
+        from_addr: from,
+        body: msg.body,
+        status: "received",
+        provider_id: msg.sid,
+      },
+      { onConflict: "provider_id", ignoreDuplicates: true },
+    )
+    .select("id");
+  if (!inserted?.length) return { reply: null };
+  const messageId = inserted[0].id as string;
+
+  const { data: leads } = await adminDb()
+    .from("leads")
+    .select("*")
+    .eq("org_id", org.id)
+    .eq("phone", from)
+    .order("created_at", { ascending: false });
+  let lead = (leads?.[0] as Lead) ?? null;
+
+  const optOut = parseOptOut(msg.body);
+  if (optOut === "stop") {
+    await adminDb()
+      .from("opt_outs")
+      .upsert({ org_id: org.id, phone: from, channel: "sms", source: msg.body.slice(0, 160) }, { onConflict: "org_id,phone,channel" });
+    for (const l of (leads ?? []) as Lead[]) {
+      await adminDb().from("leads").update({ automation: "stopped" }).eq("id", l.id);
+      await cancelPendingJobs(l.id, { kinds: ["customer_message"] }, "customer opted out");
+      await logEvent(l, "opted_out", { text: msg.body }, "customer");
+    }
+    if (lead) await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
+    // Carrier-level STOP replies are sent by Twilio itself for standard keywords;
+    // for plain-language opt-outs we confirm once.
+    const keyword = /^\s*(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout)\s*$/i.test(msg.body);
+    return { reply: keyword ? null : `You've been unsubscribed from ${org.name} texts. No more messages will be sent.` };
+  }
+  if (optOut === "start") {
+    await adminDb().from("opt_outs").delete().eq("org_id", org.id).eq("phone", from).eq("channel", "sms");
+    if (lead) await logEvent(lead, "opted_in", { text: msg.body }, "customer");
+    return { reply: null };
+  }
+
+  if (!lead || lead.status === "booked" || lead.status === "lost") {
+    const { lead: created } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
+    lead = created;
+  } else {
+    await onCustomerReply(org, lead, msg.body, "sms", msg.sid);
+  }
+  await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
+  // Mark a missed call as recovered once the caller engages.
+  await adminDb().from("calls").update({ recovered_at: new Date().toISOString() }).eq("lead_id", lead.id).is("recovered_at", null);
+  return { reply: null };
+}
+
+/**
+ * A customer on an open lead wrote back (text or email): a person should take it from here.
+ * Follow-ups stop, the team (or the assignee) is told, and if the reply sounds urgent the lead is
+ * flagged urgent and, if nobody has reached them yet, put on the 10-minute clock.
+ */
+async function onCustomerReply(org: Organization, lead: Lead, text: string, channel: "sms" | "email", replyId: string) {
+  const now = new Date();
+  const settings = settingsOf(org);
+  const word = lead.urgency === "emergency" ? null : matchEmergency(text, settings.emergencyKeywords);
+  await adminDb()
+    .from("leads")
+    .update({
+      last_inbound_at: now.toISOString(),
+      automation: lead.automation === "stopped" ? "stopped" : "paused",
+      ...(word ? { urgency: "emergency" } : {}),
+    })
+    .eq("id", lead.id);
+  await cancelPendingJobs(lead.id, { purposes: FOLLOWUP_PURPOSES }, "customer replied");
+  await logEvent(lead, "customer_replied", { text: text.slice(0, 2000), channel }, "customer");
+  if (word) {
+    await logEvent(lead, "flagged_urgent", { word, channel }, "system");
+    const waiting = lead.status === "new" && !lead.first_human_contact_at && !lead.handed_off_at;
+    if (waiting) {
+      await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "now urgent: 10-minute target");
+      await enqueue({
+        orgId: org.id,
+        leadId: lead.id,
+        kind: "sla_check",
+        payload: { level: 1 },
+        runAt: new Date(now.getTime() + 10 * 60_000),
+        dedupeKey: `sla:urgent:1:${lead.id}`,
+      });
+    }
+  }
+  await enqueue({
+    orgId: org.id,
+    leadId: lead.id,
+    kind: "staff_notify",
+    payload: { reason: "customer_reply" },
+    dedupeKey: `notify:reply:${replyId}`,
+  });
+  // Important conversations: if nobody answers the reply in time, walk the escalation ladder.
+  if (settings.escalation.replies.enabled) {
+    await enqueue({
+      orgId: org.id,
+      leadId: lead.id,
+      kind: "sla_check",
+      payload: { level: 1, chain: "reply", since: now.toISOString() },
+      runAt: new Date(now.getTime() + settings.escalation.replies.minutes * 60_000),
+      dedupeKey: `sla:reply:1:${lead.id}:${now.toISOString()}`,
+    });
+  }
+}
+
+/**
+ * An email arrived (from the inbound email webhook). Replies from a known customer thread onto their
+ * open lead; anything else becomes a new enquiry. Quoted earlier conversation is stripped.
+ */
+export async function handleInboundEmail(
+  org: Organization,
+  mail: { from: string; to?: string | null; subject?: string | null; text: string; messageId: string },
+): Promise<{ lead: Lead | null; duplicate: boolean }> {
+  const { email, name } = parseEmailAddress(mail.from);
+  if (!email) return { lead: null, duplicate: false };
+  const body = stripQuotedReply(mail.text) || (mail.subject ?? "").trim();
+  const { data: inserted } = await adminDb()
+    .from("messages")
+    .upsert(
+      {
+        org_id: org.id,
+        direction: "inbound",
+        channel: "email",
+        audience: "customer",
+        to_addr: mail.to ?? org.email_from,
+        from_addr: email,
+        subject: mail.subject?.slice(0, 300) ?? null,
+        body: body.slice(0, 10_000),
+        status: "received",
+        provider_id: mail.messageId,
+      },
+      { onConflict: "provider_id", ignoreDuplicates: true },
+    )
+    .select("id");
+  if (!inserted?.length) return { lead: null, duplicate: true }; // provider retry
+  const messageId = inserted[0].id as string;
+
+  const { data: leads } = await adminDb().from("leads").select("*").eq("org_id", org.id).eq("email", email).order("created_at", { ascending: false });
+  let lead = (leads?.[0] as Lead) ?? null;
+  if (!lead || lead.status === "booked" || lead.status === "lost") {
+    const { lead: created } = await captureEnquiry(org, { email, name, message: body, source: "email" });
+    lead = created;
+  } else {
+    await onCustomerReply(org, lead, body, "email", mail.messageId);
+  }
+  await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
+  return { lead, duplicate: false };
+}
+
+// ---------------------------------------------------------------------------
+// Staff actions (handoff, status, contact attempts)
+// ---------------------------------------------------------------------------
+export async function claimLead(lead: Lead, userId: string) {
+  const now = new Date().toISOString();
+  await adminDb()
+    .from("leads")
+    .update({
+      assigned_to: userId,
+      assigned_at: lead.assigned_to === userId ? lead.assigned_at ?? now : now,
+      handed_off_at: lead.handed_off_at ?? now,
+      automation: lead.automation === "stopped" ? "stopped" : "paused",
+    })
+    .eq("id", lead.id);
+  const n = await cancelPendingJobs(lead.id, { purposes: FOLLOWUP_PURPOSES }, "handed off to staff");
+  await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "handed off to staff");
+  await logEvent(lead, "claimed", { cancelled_jobs: n }, "user", userId);
+}
+
+/**
+ * Makes a teammate responsible for a lead (or clears it with null). Unlike claiming, this does not
+ * stop the response clock: the assignee still has to reach the customer, and from now on reminders
+ * and customer replies go to them instead of the whole team. They get a "you've been assigned" alert
+ * unless they assigned themselves.
+ */
+export async function assignLead(lead: Lead, assigneeId: string | null, byUserId: string) {
+  if ((lead.assigned_to ?? null) === assigneeId) return;
+  if (assigneeId) {
+    const { data: m } = await adminDb().from("memberships").select("user_id").eq("org_id", lead.org_id).eq("user_id", assigneeId).maybeSingle();
+    if (!m) throw new Error("That person isn't on this team.");
+  }
+  const now = new Date().toISOString();
+  await adminDb()
+    .from("leads")
+    .update({ assigned_to: assigneeId, assigned_at: assigneeId ? now : null })
+    .eq("id", lead.id);
+  await logEvent(lead, assigneeId ? "assigned" : "unassigned", { to: assigneeId, from: lead.assigned_to }, "user", byUserId);
+  if (assigneeId && assigneeId !== byUserId) {
+    await enqueue({
+      orgId: lead.org_id,
+      leadId: lead.id,
+      kind: "staff_notify",
+      payload: { reason: "assigned", assigner: byUserId },
+      dedupeKey: `notify:assigned:${lead.id}:${assigneeId}:${now}`,
+    });
+  }
+}
+
+/**
+ * Picks who gets a new lead when automatic assignment is on: the teammate in the rotation with the
+ * fewest open leads (ties go to whoever was assigned least recently). After hours, urgent leads go
+ * to an on-call teammate in the rotation when there is one.
+ */
+export async function pickAssignee(org: Organization, opts: { urgent: boolean; open: boolean }): Promise<string | null> {
+  const { data: members } = await adminDb().from("memberships").select("user_id, on_call, in_rotation").eq("org_id", org.id);
+  let pool = ((members ?? []) as Array<{ user_id: string; on_call: boolean; in_rotation: boolean }>).filter((m) => m.in_rotation);
+  if (!pool.length) return null;
+  if (opts.urgent && !opts.open) {
+    const scheduled = scheduledOnCall(new Date(), org.timezone, settingsOf(org).onCall);
+    const onCall = scheduled === undefined ? pool.filter((m) => m.on_call) : pool.filter((m) => m.user_id === scheduled);
+    if (onCall.length) pool = onCall;
+  }
+  const { data: openLeads } = await adminDb()
+    .from("leads")
+    .select("assigned_to, assigned_at")
+    .eq("org_id", org.id)
+    .not("status", "in", "(booked,lost)")
+    .not("assigned_to", "is", null);
+  const load = new Map<string, { n: number; last: string }>();
+  for (const l of (openLeads ?? []) as Array<{ assigned_to: string; assigned_at: string | null }>) {
+    const cur = load.get(l.assigned_to) ?? { n: 0, last: "" };
+    cur.n += 1;
+    if ((l.assigned_at ?? "") > cur.last) cur.last = l.assigned_at ?? "";
+    load.set(l.assigned_to, cur);
+  }
+  pool.sort((a, b) => {
+    const la = load.get(a.user_id) ?? { n: 0, last: "" };
+    const lb = load.get(b.user_id) ?? { n: 0, last: "" };
+    return la.n - lb.n || la.last.localeCompare(lb.last) || a.user_id.localeCompare(b.user_id);
+  });
+  return pool[0]!.user_id;
+}
+
+export async function setAutomation(lead: Lead, state: "active" | "paused", userId: string) {
+  if (lead.automation === "stopped") throw new Error("This contact opted out; automation can't be resumed.");
+  await adminDb().from("leads").update({ automation: state }).eq("id", lead.id);
+  if (state === "paused") await cancelPendingJobs(lead.id, { purposes: FOLLOWUP_PURPOSES }, "paused by staff");
+  await logEvent(lead, state === "active" ? "automation_resumed" : "automation_paused", {}, "user", userId);
+}
+
+export async function changeStatus(
+  org: Organization,
+  lead: Lead,
+  status: LeadStatus,
+  userId: string,
+  extra: { lostReason?: string | null; quoteAmount?: number | null; jobValue?: number | null } = {},
+) {
+  const now = new Date();
+  const patch: Record<string, unknown> = { status };
+  if (status !== "new") {
+    patch.first_human_contact_at = lead.first_human_contact_at ?? now.toISOString();
+    patch.first_response_at = lead.first_response_at ?? now.toISOString();
+  }
+  if (status === "quote_sent") {
+    patch.quote_sent_at = now.toISOString();
+    if (extra.quoteAmount != null) patch.quote_amount = extra.quoteAmount;
+    if (lead.automation !== "stopped") patch.automation = "active";
+  }
+  if (status === "booked") {
+    patch.booked_at = now.toISOString();
+    if (extra.jobValue != null) patch.job_value = extra.jobValue;
+  }
+  if (status === "lost") patch.lost_reason = extra.lostReason ?? "other";
+
+  await adminDb().from("leads").update(patch).eq("id", lead.id);
+  await logEvent(lead, "status_changed", { from: lead.status, to: status, ...extra }, "user", userId);
+
+  if (status !== "new") await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "lead contacted");
+  if (status !== "new") await cancelPendingJobs(lead.id, { purposes: ["followup"] }, `status ${status}`);
+  if (status === "booked" || status === "lost") {
+    await cancelPendingJobs(lead.id, { purposes: ["ack", "missed_call", "followup", "quote_followup"] }, `status ${status}`);
+    await closeTasksForLead(lead, userId);
+    if (status === "lost") await cancelAppointmentsForLead(lead, userId);
+    if (status === "booked") {
+      await adminDb().from("calls").update({ recovered_at: now.toISOString() }).eq("lead_id", lead.id).is("recovered_at", null);
+    }
+  }
+
+  const settings = settingsOf(org);
+  if (status === "quote_sent" && settings.sequences.quoteSent.enabled && lead.automation !== "stopped") {
+    const stamp = now.getTime();
+    for (const [i, step] of settings.sequences.quoteSent.steps.entries()) {
+      await enqueue({
+        orgId: org.id,
+        leadId: lead.id,
+        kind: "customer_message",
+        payload: { channel: step.channel, purpose: "quote_followup", template: step.template, sequence: "quoteSent", step: i },
+        runAt: new Date(stamp + step.afterHours * HOUR),
+        dedupeKey: `seq:quote:${lead.id}:${stamp}:${i}`,
+      });
+    }
+  }
+}
+
+export async function logContactAttempt(lead: Lead, userId: string, outcome: "reached" | "voicemail" | "no_answer", note?: string) {
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = { first_response_at: lead.first_response_at ?? now };
+  if (outcome === "reached") {
+    patch.first_human_contact_at = lead.first_human_contact_at ?? now;
+    if (lead.status === "new") patch.status = "contacted";
+  }
+  await adminDb().from("leads").update(patch).eq("id", lead.id);
+  await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "staff attempted contact");
+  if (outcome === "reached") {
+    await cancelPendingJobs(lead.id, { purposes: ["followup"] }, "customer reached");
+    await adminDb().from("calls").update({ recovered_at: now }).eq("lead_id", lead.id).is("recovered_at", null);
+  }
+  await logEvent(lead, "contact_attempt", { outcome, note: note ?? null }, "user", userId);
+  await trackCallback(lead, userId, outcome);
+}
+
+export async function addNote(lead: Lead, userId: string, note: string) {
+  await logEvent(lead, "note", { note }, "user", userId);
+}
+
+/** A staff member texts the customer from the dashboard. */
+export async function sendManualSms(org: Organization, lead: Lead, userId: string, body: string) {
+  if (!lead.phone) throw new Error("This lead has no phone number.");
+  if (await isOptedOut(org.id, lead.phone)) throw new Error("This contact has opted out of texts.");
+  const res = await sendSms({ to: lead.phone, from: org.sms_number, body });
+  const now = new Date().toISOString();
+  await adminDb().from("messages").insert({
+    org_id: org.id,
+    lead_id: lead.id,
+    direction: "outbound",
+    channel: "sms",
+    to_addr: lead.phone,
+    from_addr: org.sms_number,
+    body,
+    status: res.status,
+    provider_id: res.providerId,
+    automated: false,
+  });
+  await adminDb()
+    .from("leads")
+    .update({
+      first_response_at: lead.first_response_at ?? now,
+      first_human_contact_at: lead.first_human_contact_at ?? now,
+      status: lead.status === "new" ? "contacted" : lead.status,
+    })
+    .eq("id", lead.id);
+  await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "staff texted customer");
+  await cancelPendingJobs(lead.id, { purposes: ["followup"] }, "staff texted customer");
+  await logEvent(lead, "manual_sms", {}, "user", userId);
+}
+
+// ---------------------------------------------------------------------------
+// Follow-up tasks
+// ---------------------------------------------------------------------------
+async function scheduleTaskReminder(task: Task) {
+  await enqueue({
+    orgId: task.org_id,
+    leadId: task.lead_id,
+    kind: "staff_notify",
+    payload: { reason: "task_due", taskId: task.id, dueAt: task.due_at },
+    runAt: new Date(task.due_at),
+    dedupeKey: `notify:task:${task.id}:${task.due_at}`,
+  });
+}
+
+/**
+ * Adds a dated follow-up to a lead. Defaults to the lead's assignee, else the person creating it.
+ * Whoever it's for gets an alert when it falls due.
+ */
+export async function createTask(
+  lead: Lead,
+  input: { kind: TaskKind; dueAt: Date; note?: string | null; assignedTo?: string | null },
+  byUserId: string,
+): Promise<Task> {
+  const assignee = input.assignedTo === undefined ? (lead.assigned_to ?? byUserId) : input.assignedTo;
+  const { data, error } = await adminDb()
+    .from("tasks")
+    .insert({
+      org_id: lead.org_id,
+      lead_id: lead.id,
+      kind: input.kind,
+      note: input.note?.trim() || null,
+      due_at: input.dueAt.toISOString(),
+      assigned_to: assignee,
+      created_by: byUserId,
+    })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(`Could not add follow-up: ${error?.message}`);
+  const task = data as Task;
+  await logEvent(lead, "task_added", { task: task.id, kind: task.kind, due_at: task.due_at, to: assignee }, "user", byUserId);
+  await scheduleTaskReminder(task);
+  return task;
+}
+
+/** Moves a follow-up to a new time. The old reminder becomes stale and a new one is scheduled. */
+export async function rescheduleTask(task: Task, dueAt: Date, byUserId: string) {
+  if (task.done_at) return;
+  const due = dueAt.toISOString();
+  await adminDb().from("tasks").update({ due_at: due }).eq("id", task.id);
+  await logEvent({ id: task.lead_id, org_id: task.org_id }, "task_rescheduled", { task: task.id, from: task.due_at, to: due }, "user", byUserId);
+  await scheduleTaskReminder({ ...task, due_at: due });
+}
+
+export async function completeTask(task: Task, byUserId: string) {
+  if (task.done_at) return;
+  await adminDb().from("tasks").update({ done_at: new Date().toISOString(), done_by: byUserId, outcome: "done" }).eq("id", task.id);
+  await logEvent({ id: task.lead_id, org_id: task.org_id }, "task_done", { task: task.id, kind: task.kind }, "user", byUserId);
+}
+
+/** Booked or lost: any open follow-ups on the lead are closed so nobody gets chased for them. */
+export async function closeTasksForLead(lead: Pick<Lead, "id" | "org_id">, byUserId: string | null) {
+  const { data } = await adminDb().from("tasks").select("id").eq("lead_id", lead.id).is("done_at", null);
+  if (!data?.length) return;
+  await adminDb()
+    .from("tasks")
+    .update({ done_at: new Date().toISOString(), done_by: byUserId, outcome: "cancelled" })
+    .eq("lead_id", lead.id)
+    .is("done_at", null);
+  await logEvent(lead, "tasks_closed", { count: data.length }, byUserId ? "user" : "system", byUserId);
+}
+
+// ---------------------------------------------------------------------------
+// Appointments (site visits)
+// ---------------------------------------------------------------------------
+const DAY_BEFORE_MS = 24 * HOUR;
+
+/** Customer texts for a visit: a confirmation now and a reminder the day before (if that's still ahead). */
+async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: boolean }) {
+  if (!appt.notify_customer || appt.status !== "scheduled") return;
+  const now = Date.now();
+  const start = new Date(appt.starts_at).getTime();
+  if (opts.confirm) {
+    await enqueue({
+      orgId: appt.org_id,
+      leadId: appt.lead_id,
+      kind: "customer_message",
+      payload: { channel: "sms", purpose: "appointment", template: "appt_confirm_sms", appointmentId: appt.id, startsAt: appt.starts_at },
+      runAt: new Date(now),
+      dedupeKey: `appt:${appt.id}:confirm:${appt.starts_at}`,
+    });
+  }
+  const remindAt = start - DAY_BEFORE_MS;
+  // Booked for tomorrow morning? The confirmation is enough; a reminder hours later is noise.
+  if (remindAt > now + 12 * HOUR) {
+    await enqueue({
+      orgId: appt.org_id,
+      leadId: appt.lead_id,
+      kind: "customer_message",
+      payload: { channel: "sms", purpose: "appointment", template: "appt_reminder_sms", appointmentId: appt.id, startsAt: appt.starts_at },
+      runAt: new Date(remindAt),
+      dedupeKey: `appt:${appt.id}:remind:${appt.starts_at}`,
+    });
+  }
+}
+
+async function notifyTechnician(appt: Appointment, byUserId: string) {
+  if (!appt.technician_id || appt.technician_id === byUserId) return;
+  await enqueue({
+    orgId: appt.org_id,
+    leadId: appt.lead_id,
+    kind: "staff_notify",
+    payload: { reason: "appointment", appointmentId: appt.id, startsAt: appt.starts_at, assigner: byUserId },
+    runAt: new Date(),
+    dedupeKey: `notify:appt:${appt.id}:${appt.technician_id}:${appt.starts_at}`,
+  });
+}
+
+/**
+ * Puts a visit on the calendar for a lead. The technician gets an alert (unless they booked it
+ * themselves); with notifyCustomer the customer gets a confirmation and a day-before reminder.
+ */
+export async function scheduleAppointment(
+  lead: Lead,
+  input: { kind: ApptKind; startsAt: Date; endsAt: Date; technicianId?: string | null; note?: string | null; notifyCustomer?: boolean },
+  byUserId: string,
+): Promise<Appointment> {
+  if (input.endsAt.getTime() <= input.startsAt.getTime()) throw new Error("The window must end after it starts.");
+  if (input.technicianId) {
+    const { data: m } = await adminDb().from("memberships").select("user_id").eq("org_id", lead.org_id).eq("user_id", input.technicianId).maybeSingle();
+    if (!m) throw new Error("That person isn't on this team.");
+  }
+  const { data, error } = await adminDb()
+    .from("appointments")
+    .insert({
+      org_id: lead.org_id,
+      lead_id: lead.id,
+      customer_id: lead.customer_id ?? null,
+      kind: input.kind,
+      starts_at: input.startsAt.toISOString(),
+      ends_at: input.endsAt.toISOString(),
+      technician_id: input.technicianId ?? null,
+      note: input.note?.trim() || null,
+      notify_customer: Boolean(input.notifyCustomer && lead.phone && lead.sms_consent && lead.automation !== "stopped"),
+      created_by: byUserId,
+    })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(`Could not book the visit: ${error?.message}`);
+  const appt = data as Appointment;
+  // Booking a visit means someone spoke to the customer: a new lead counts as contacted (stops the response clock).
+  if (lead.status === "new") {
+    const org = await loadOrg(lead.org_id);
+    if (org) await changeStatus(org, lead, "contacted", byUserId);
+  }
+  await logEvent(lead, "appointment_booked", { appointment: appt.id, kind: appt.kind, starts_at: appt.starts_at, technician: appt.technician_id }, "user", byUserId);
+  await notifyTechnician(appt, byUserId);
+  await scheduleAppointmentMessages(appt, { confirm: true });
+  return appt;
+}
+
+/** Moves a visit. Old texts/alerts become stale (they carry the old start time) and new ones are queued. */
+export async function rescheduleAppointment(appt: Appointment, startsAt: Date, endsAt: Date, byUserId: string) {
+  if (appt.status !== "scheduled") return;
+  if (endsAt.getTime() <= startsAt.getTime()) throw new Error("The window must end after it starts.");
+  const next = { ...appt, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString() };
+  await adminDb().from("appointments").update({ starts_at: next.starts_at, ends_at: next.ends_at }).eq("id", appt.id);
+  await logEvent({ id: appt.lead_id, org_id: appt.org_id }, "appointment_moved", { appointment: appt.id, from: appt.starts_at, to: next.starts_at }, "user", byUserId);
+  await notifyTechnician(next, byUserId);
+  await scheduleAppointmentMessages(next, { confirm: true });
+}
+
+/** Changes who's going. The new technician gets an alert. */
+export async function reassignAppointment(appt: Appointment, technicianId: string | null, byUserId: string) {
+  if (appt.status !== "scheduled" || appt.technician_id === technicianId) return;
+  if (technicianId) {
+    const { data: m } = await adminDb().from("memberships").select("user_id").eq("org_id", appt.org_id).eq("user_id", technicianId).maybeSingle();
+    if (!m) throw new Error("That person isn't on this team.");
+  }
+  await adminDb().from("appointments").update({ technician_id: technicianId }).eq("id", appt.id);
+  await logEvent({ id: appt.lead_id, org_id: appt.org_id }, "appointment_reassigned", { appointment: appt.id, from: appt.technician_id, to: technicianId }, "user", byUserId);
+  await notifyTechnician({ ...appt, technician_id: technicianId }, byUserId);
+}
+
+/** Done / cancelled / no one home. Pending texts for the visit are skipped by the runner. */
+export async function setAppointmentStatus(appt: Appointment, status: Exclude<ApptStatus, "scheduled">, byUserId: string) {
+  if (appt.status === status) return;
+  await adminDb().from("appointments").update({ status }).eq("id", appt.id);
+  await logEvent({ id: appt.lead_id, org_id: appt.org_id }, `appointment_${status}`, { appointment: appt.id, kind: appt.kind }, "user", byUserId);
+}
+
+/** A lost lead's upcoming visits are cancelled so nobody drives out. */
+export async function cancelAppointmentsForLead(lead: Pick<Lead, "id" | "org_id">, byUserId: string | null) {
+  const { data } = await adminDb().from("appointments").select("id").eq("lead_id", lead.id).eq("status", "scheduled");
+  if (!data?.length) return;
+  await adminDb().from("appointments").update({ status: "cancelled" }).eq("lead_id", lead.id).eq("status", "scheduled");
+  await logEvent(lead, "appointments_cancelled", { count: data.length }, byUserId ? "user" : "system", byUserId);
+}
+
+// ---------------------------------------------------------------------------
+// Missed-call recovery: callback tasks
+// ---------------------------------------------------------------------------
+const RETRY_AFTER_HOURS = [1, 3]; // after the 1st and 2nd failed attempt; then next business morning
+
+/** When a callback should happen: within the response target if open, else when the business next opens. */
+function callbackDue(org: Organization, from: Date, afterMs: number): Date {
+  const settings = settingsOf(org);
+  const at = new Date(from.getTime() + afterMs);
+  if (isBusinessOpen(at, org.timezone, settings.businessHours)) return at;
+  return nextOpenTime(at, org.timezone, settings.businessHours) ?? at;
+}
+
+/**
+ * Every missed call needs a call back. Creates one "Call back" task per lead (a second missed call
+ * from the same person doesn't add another), owned by the lead's assignee or the whole team.
+ */
+export async function ensureCallbackTask(org: Organization, lead: Lead, callId: string): Promise<Task | null> {
+  const { data: open } = await adminDb().from("tasks").select("*").eq("lead_id", lead.id).eq("kind", "call_back").is("done_at", null).limit(1);
+  if (open?.length) {
+    const t = open[0] as Task;
+    if (!t.call_id) await adminDb().from("tasks").update({ call_id: callId }).eq("id", t.id);
+    await logEvent(lead, "callback_task_kept", { task: t.id }, "system");
+    return t;
+  }
+  const settings = settingsOf(org);
+  const due = callbackDue(org, new Date(), settings.slaMinutes * 60_000);
+  const { data, error } = await adminDb()
+    .from("tasks")
+    .insert({
+      org_id: org.id,
+      lead_id: lead.id,
+      kind: "call_back",
+      note: "Missed call",
+      due_at: due.toISOString(),
+      assigned_to: lead.assigned_to ?? null,
+      created_by: null,
+      source: "missed_call",
+      call_id: callId,
+    })
+    .select("*")
+    .single();
+  if (error || !data) return null;
+  const task = data as Task;
+  await logEvent(lead, "task_added", { task: task.id, kind: "call_back", due_at: task.due_at, to: task.assigned_to, auto: true }, "system");
+  await scheduleTaskReminder(task);
+  return task;
+}
+
+/**
+ * A call attempt was logged. Reached: open call-backs are done and the missed calls count as recovered.
+ * Voicemail / no answer: the call-back moves to the next try (in 1 hour, then 3 hours, then the next
+ * business morning) and its owner is reminded then.
+ */
+async function trackCallback(lead: Lead, userId: string, outcome: "reached" | "voicemail" | "no_answer") {
+  const now = new Date();
+  const iso = now.toISOString();
+  const { data: calls } = await adminDb().from("calls").select("id, first_callback_at, callback_attempts").eq("lead_id", lead.id).eq("missed", true);
+  for (const c of (calls ?? []) as Array<{ id: string; first_callback_at: string | null; callback_attempts: number }>) {
+    await adminDb()
+      .from("calls")
+      .update({ first_callback_at: c.first_callback_at ?? iso, callback_attempts: (c.callback_attempts ?? 0) + 1 })
+      .eq("id", c.id);
+  }
+
+  const { data: open } = await adminDb().from("tasks").select("*").eq("lead_id", lead.id).eq("kind", "call_back").is("done_at", null);
+  for (const t of (open ?? []) as Task[]) {
+    const attempts = (t.attempts ?? 0) + 1;
+    if (outcome === "reached") {
+      await adminDb()
+        .from("tasks")
+        .update({ attempts, last_attempt_at: iso, last_outcome: outcome, done_at: iso, done_by: userId, outcome: "done" })
+        .eq("id", t.id);
+      await logEvent(lead, "task_done", { task: t.id, kind: t.kind, attempts }, "user", userId);
+      continue;
+    }
+    const org = await loadOrg(lead.org_id);
+    const wait = RETRY_AFTER_HOURS[attempts - 1];
+    let due: Date;
+    if (wait != null) {
+      due = callbackDue(org, now, wait * HOUR);
+    } else {
+      // Third miss: try again first thing next business morning.
+      const tomorrow = new Date(now.getTime() + 12 * HOUR);
+      const settings = settingsOf(org);
+      due = nextOpenTime(isBusinessOpen(tomorrow, org.timezone, settings.businessHours) ? new Date(now.getTime() + 18 * HOUR) : tomorrow, org.timezone, settings.businessHours) ?? new Date(now.getTime() + 24 * HOUR);
+    }
+    const dueIso = due.toISOString();
+    await adminDb()
+      .from("tasks")
+      .update({ attempts, last_attempt_at: iso, last_outcome: outcome, due_at: dueIso, assigned_to: t.assigned_to ?? userId })
+      .eq("id", t.id);
+    await logEvent(lead, "callback_retry", { task: t.id, attempts, outcome, next: dueIso }, "user", userId);
+    await scheduleTaskReminder({ ...t, due_at: dueIso });
+  }
+}
+
+/** Someone tapped "Call" in the app. Logged so we can ask how it went. */
+export async function recordCallStarted(lead: Lead, userId: string) {
+  await logEvent(lead, "call_started", {}, "user", userId);
+}
