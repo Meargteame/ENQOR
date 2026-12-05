@@ -708,6 +708,12 @@ export function SignupForm() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Landing-only deploy (no Supabase keys yet): say so instead of failing.
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+      setError("Sign-ups open soon. Please check back shortly.");
+      setState("error");
+      return;
+    }
     setState("sending");
     const { error } = await browserDb().auth.signInWithOtp({
       email,

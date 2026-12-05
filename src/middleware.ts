@@ -3,7 +3,23 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const PUBLIC_PREFIXES = ["/features", "/pricing", "/trust", "/login", "/auth", "/api", "/f/", "/_next", "/favicon", "/icon"];
 
+/** Marketing pages served while the app isn't connected to Supabase yet. */
+const LANDING_PATHS = ["/", "/features", "/pricing", "/trust"];
+
 export async function middleware(request: NextRequest) {
+  // Landing-only mode: with no Supabase keys configured (e.g. the first Vercel deploy), serve the
+  // marketing site only and send every app route back to the home page. Adding
+  // NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY switches the full app back on.
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    const path = request.nextUrl.pathname;
+    const isAsset = path.startsWith("/_next") || path.startsWith("/icon") || path.startsWith("/favicon") || /\.[a-z0-9]+$/i.test(path);
+    if (isAsset || LANDING_PATHS.includes(path.replace(/\/$/, "") || "/")) return NextResponse.next();
+    const url = request.nextUrl.clone();
+    url.pathname = "/";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
   let response = NextResponse.next({ request });
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
