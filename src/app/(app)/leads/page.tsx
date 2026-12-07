@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
+import { leadScope } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
 import { resolveSettings } from "@/lib/settings";
 import { LEAD_STATUSES, STATUS_LABEL, type Lead, type LeadStatus, type TaskKind } from "@/lib/types";
@@ -37,8 +38,9 @@ function dayAndWeekStart(now: number, tz: string) {
 }
 
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; add?: string; view?: string; who?: string }> }) {
-  const { org, user } = await requireMember();
+  const { org, user, perms } = await requireMember();
   const settings = resolveSettings(org.settings);
+  const scope = leadScope(perms, user.id);
   const { status, q, add, view: viewParam, who: whoParam } = await searchParams;
   const who = whoParam === "mine" || whoParam === "none" ? whoParam : undefined;
   const view = viewParam === "board" ? "board" : "list";
@@ -57,6 +59,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   }
   if (who === "mine") query = query.eq("assigned_to", user.id);
   else if (who === "none") query = query.is("assigned_to", null);
+  if (scope) query = query.or(scope);
   if (q) {
     const term = q.replace(/[%,()]/g, "");
     query = query.or(`name.ilike.%${term}%,phone.ilike.%${term}%,email.ilike.%${term}%`);
@@ -70,9 +73,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     .is("first_human_contact_at", null);
   if (who === "mine") waitingQuery = waitingQuery.eq("assigned_to", user.id);
   else if (who === "none") waitingQuery = waitingQuery.is("assigned_to", null);
+  if (scope) waitingQuery = waitingQuery.or(scope);
+  let statusQuery = db.from("leads").select("status, created_at, booked_at, job_value, quote_amount").eq("org_id", org.id);
+  if (scope) statusQuery = statusQuery.or(scope);
   const [{ data }, { data: statusRows }, { data: waitingRows, count: waitingCount }, { data: memberRows }] = await Promise.all([
     query,
-    db.from("leads").select("status, created_at, booked_at, job_value, quote_amount").eq("org_id", org.id).limit(5000),
+    statusQuery.limit(5000),
     waitingQuery.order("created_at", { ascending: true }).limit(50),
     db.from("memberships").select("user_id, full_name, email").eq("org_id", org.id),
   ]);
@@ -207,8 +213,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               label: "Booked this week",
               tone: "money",
               icon: <TileIcon d="m3.5 8.5 3 3 6-7" />,
-              value: money(bookedWeekValue),
-              hint: `${bookedWeekCount} ${bookedWeekCount === 1 ? "job" : "jobs"} since Monday`,
+              value: perms.reports ? money(bookedWeekValue) : bookedWeekCount,
+              hint: perms.reports ? `${bookedWeekCount} ${bookedWeekCount === 1 ? "job" : "jobs"} since Monday` : `${bookedWeekCount === 1 ? "Job" : "Jobs"} since Monday`,
             },
           ]}
         />

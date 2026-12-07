@@ -2,9 +2,10 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { verifyTwilioRequest } from "@/lib/integrations/sms";
 
-/** Reads a Twilio webhook (form-encoded) and verifies its signature. */
+/** Reads a Twilio webhook (form-encoded) and verifies its signature. Anything else is rejected, not a crash. */
 export async function readTwilio(req: Request): Promise<Record<string, string> | null> {
-  const form = await req.formData();
+  const form = await req.formData().catch(() => null);
+  if (!form) return null;
   const params: Record<string, string> = {};
   form.forEach((v, k) => (params[k] = String(v)));
   const url = new URL(req.url);

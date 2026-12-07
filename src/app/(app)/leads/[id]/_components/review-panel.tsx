@@ -1,6 +1,5 @@
 import { SERVICE_LABEL, SERVICE_TYPES, SOURCE_LABEL, type Job, type Lead } from "@/lib/types";
 import { Badge, fmtDateTime, fmtDuration, money } from "@/components/ui";
-import { StatusForm } from "@/components/status-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Select } from "@/components/select";
 import { ServiceIcon } from "../../_components/shared";
@@ -37,9 +36,6 @@ export function ReviewPanel({
   orgPaused: boolean;
   canDelete: boolean;
   actions: {
-    status: Action;
-    logCall: Action;
-    note: Action;
     details: Action;
     toggleAutomation: () => Promise<void>;
     remove: () => Promise<void>;
@@ -55,7 +51,7 @@ export function ReviewPanel({
       {/* Review: findings */}
       <section aria-labelledby="review-h" className="panel">
         <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
-          <h2 id="review-h" className="h2">Review</h2>
+          <h2 id="review-h" className="h2">Details</h2>
           <Badge tone={priorityTone}>{priority.label}</Badge>
         </header>
 
@@ -181,49 +177,6 @@ export function ReviewPanel({
           <p className="px-4 pt-1 pb-4 text-[13px] text-faint sm:px-5">Nothing scheduled.</p>
         )}
         {open.length || cancelled.length ? <div className="h-1" /> : null}
-      </section>
-
-      {/* Status */}
-      <section aria-labelledby="status-h" className="panel p-4 sm:p-5">
-        <h2 id="status-h" className="h2 mb-3">Status</h2>
-        <StatusForm action={actions.status} current={lead.status} primary={Boolean(lead.handed_off_at)} />
-      </section>
-
-      {/* Log a call + note */}
-      <section className="panel divide-y divide-line">
-        <form id="log-call" action={actions.logCall} className="scroll-mt-20 space-y-3 p-4 sm:p-5" aria-labelledby="call-h">
-          <h2 id="call-h" className="h2">Log a call</h2>
-          <fieldset>
-            <legend className="sr-only">Outcome</legend>
-            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-line bg-line">
-              {[
-                ["reached", "Reached"],
-                ["voicemail", "Voicemail"],
-                ["no_answer", "No answer"],
-              ].map(([v, l]) => (
-                <label
-                  key={v}
-                  className="flex h-9 cursor-pointer items-center justify-center bg-white text-[13px] text-muted hover:bg-paper has-[:checked]:bg-ink has-[:checked]:text-white has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-[-2px] has-[:focus-visible]:outline-data"
-                >
-                  <input type="radio" name="outcome" value={v} defaultChecked={v === "reached"} className="sr-only" />
-                  {l}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <label className="sr-only" htmlFor="call-note">Note</label>
-          <div className="flex gap-2">
-            <input id="call-note" name="note" className="input" placeholder="Note (optional)" />
-            <SubmitButton className="btn-secondary">Save call</SubmitButton>
-          </div>
-        </form>
-
-        <form id="add-note" action={actions.note} className="scroll-mt-20 space-y-3 p-4 sm:p-5" aria-labelledby="note-h">
-          <h2 id="note-h" className="h2">Add a note</h2>
-          <label className="sr-only" htmlFor="note">Note</label>
-          <textarea id="note" name="note" rows={2} required className="textarea" placeholder="Only your team sees notes" />
-          <SubmitButton className="btn-secondary w-full sm:w-auto">Save note</SubmitButton>
-        </form>
       </section>
 
       {/* Edit details */}

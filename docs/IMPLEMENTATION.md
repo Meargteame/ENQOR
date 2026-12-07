@@ -147,9 +147,9 @@ We work **one item at a time**, and each item ends with screenshots or a demo fo
 | Lost reasons | ✅ | Price, went elsewhere, no response, timing, not a fit, spam, other |
 
 **To build:**
-- **5.1 Quotes:** a `quotes` table (lead, options and amounts, sent at, expires at, status, decline reason) and a quote panel on the lead.
-- **5.2 Quote pipeline view:** open quotes by age, total value at stake, and "needs a nudge" highlights.
-- **5.3 Turn on quote sequences:** editable via 3.1, stopping automatically on reply, accept or decline.
+- **5.1 Quotes ✅ (built, awaiting approval):** `quotes` table (title, up to 3 options with price and note, sent / expires / responded / decided dates, status draft → sent → accepted / declined / expired, decline reason) and a Quotes panel on the lead: add or revise a quote (Good / Better / Best in one click, valid 14 / 30 / 60 days), save as draft, mark as sent, "They said yes" (pick the option → lead booked at that price) and "They said no" (reason, optionally close the lead as lost). Marking a lead "Quote sent" from the status picker still creates a quote record; leads already at Quote sent were backfilled. Quotes expire automatically on their date. A customer reply marks the quote answered. **Not built: "viewed"**, which needs a customer-facing quote page (owner decision).
+- **5.2 Quote pipeline ✅ (built, awaiting approval):** new Quotes page (sidebar, olive tile): value waiting on an answer, needs a nudge (no reply and no call or text for N days, default 3), expiring this week, won in 30 days; open quotes in lanes by age (this week / last week / older / expired), nudges first; decided in the last 30 days. Everyone / Mine.
+- **5.3 Quote sequences ✅ (built, awaiting approval):** on by default for new businesses (businesses that already saved Follow-ups keep their choice; the test business has it off). Each nudge is tied to its quote and stops on reply, yes, no, expiry, a revised quote, or STOP. Settings → Follow-ups also sets the default validity and the nudge threshold.
 
 ---
 
@@ -168,11 +168,11 @@ We work **one item at a time**, and each item ends with screenshots or a demo fo
 | ROI | ❌ | Revenue recovered vs ENQOR cost |
 
 **To build:**
-- **6.1** Funnel and trend charts.
-- **6.2** A per-employee table.
-- **6.3** Quote win rate and pipeline value (after 5.1).
-- **6.4** An ROI card.
-- **6.5** A weekly email summary to the owner.
+- **6.1 Funnel and trends ✅ (built, awaiting approval):** the funnel already existed; added "Week by week" (last 12 weeks, Monday to Sunday, booked part highlighted, weekly average and booked rate).
+- **6.2 Per-employee table ✅ (built, awaiting approval):** "By teammate" on Reports: leads assigned, median time to reach (amber when slower than the target), calls & texts, quotes sent, booked count and value, follow-ups done and overdue, plus a "Not assigned" row.
+- **6.3 Quote win rate and pipeline ✅ (built, awaiting approval):** win rate of decided quotes, value won and average, value waiting on an answer today, what happened to quotes sent in the period, which option people pick when given a choice, and why they said no.
+- **6.4 ROI card ✅ (built, awaiting approval):** recovered value (same conservative rule as before) against what the business pays, which an owner or admin types in on the card (no price is assumed). Shows "N×" once something has been recovered.
+- **6.5 Weekly email ✅ (built, awaiting approval):** every Monday from 8 AM local time (Tuesday as a catch-up) to owners and admins with email alerts on: enquiries, booked and value, median time to reach, still waiting, missed calls, open quotes and nudges, quotes won, overdue follow-ups, link to Reports. Sent once per week (`weekly_summaries` table); on by default; turn off or "Email me a preview" on the Reports page.
 
 ---
 
@@ -191,7 +191,7 @@ We work **one item at a time**, and each item ends with screenshots or a demo fo
 
 **To build:**
 - **7.1 Outgoing webhooks:** pick events, set the URL, signed payloads, delivery log and retries.
-- **7.2 API keys** per business (create / revoke) for the enquiries endpoint and future API.
+- **7.2 API keys** per business (create / revoke) for the enquiries endpoint and future API. Built by Session B; live: `POST /api/enquiries` accepts `Authorization: Bearer enq_live_…` (the org comes from the key; `key` optional), checked end to end (valid 200, bad or revoked 401, last used stamped). CORS still doesn't allow `Authorization`: keys are for servers only.
 - **7.3 First CRM connector:** the owner picks which one; push booked jobs and customers.
 - **7.4 Integrations page** in Settings: one card per connection with its status.
 
@@ -204,18 +204,24 @@ We work **one item at a time**, and each item ends with screenshots or a demo fo
 | Workflow execution logs | ✅ | Every job with attempts, errors and results; every lead event; Activity page |
 | Failed automation alerts | ✅ | See Module 4 |
 | Retry handling | ✅ | See Module 4 |
-| Client-specific permissions | 🟡 | Owner / admin / staff roles plus database row-level security per business. Missing: finer rights (e.g. staff can't delete leads or see revenue) |
+| Client-specific permissions | ✅ | Owner / admin / staff roles, row-level security per business, and per-business staff rights (Settings → What staff can do): see every lead or only their own, Reports and revenue, mark booked or lost, edit customers, delete leads. Checked on the server. The database policies still allow any member to read every lead in their business; the app enforces "own leads only" |
 | Credential management | ❌ | Twilio and email keys are global server settings. Missing: per-business numbers or sub-accounts and a safe way to store each client's credentials |
-| Audit log of user actions | 🟡 | Lead actions are logged. Settings changes, team changes and deletions are not |
+| Audit log of user actions | ✅ | Lead actions on each lead's history. Settings, team, customer edits and lead deletions in an append-only `audit_log` (who, what, before → after), shown to owners and admins at Settings → Change history |
 | Operator console | ❌ | No admin view across all client businesses (health, failed jobs, usage) for whoever runs ENQOR |
-| Monitoring | ❌ | No error tracking or uptime alerts |
+| Monitoring | ✅ | Built in, no outside service: unexpected server, browser, job and runner errors grouped in `error_groups` with counts; alerts to `OPS_ALERT_EMAIL` / `OPS_ALERT_WEBHOOK` when an error is new, comes back, or hits 10/100/1000; `/api/health` for an uptime monitor (503 when the database is down, the job runner has stopped, or jobs are more than 10 min late). Needs an uptime service (e.g. any free pinger) pointed at `/api/health` in production |
 
 **To build:**
-- **R.1** An audit log for settings, team and deletions.
-- **R.2** Finer permissions.
+- ~~**R.1** An audit log for settings, team and deletions.~~ Done: `audit_log` table (no update/delete policies), `src/lib/audit.ts` (`logAudit`, `diff`, `actorOf`; never throws), `/settings/history` with filters.
+- ~~**R.2** Finer permissions.~~ Done: `settings.staff` + `src/lib/permissions.ts` (`permsFor`, `assertCan`, `canSeeLead`, `leadScope`); `requireMember` returns `perms` and accepts `{ can }`; `requireLead` hides leads a limited member can't see. Leads, lead page, Quotes, Tasks, Schedule, Customers, Activity, Reports and the sidebar all follow it. Changes are recorded in the change history.
 - **R.3** Credential storage per business.
 - **R.4** Operator console.
-- **R.5** Error monitoring.
+- ~~**R.5** Error monitoring.~~ Done:
+  - `src/instrumentation.ts` (`onRequestError`) catches every uncaught server error (pages, server actions, API routes).
+  - `src/components/error-reporter.tsx` + `/api/errors` catch browser errors (capped at 300 an hour per server; server errors that reach the browser are skipped because the server already recorded them).
+  - The job runner records crashes (provider refusals stay as the business's own alerts) and writes a heartbeat.
+  - `src/lib/monitoring.ts`: `captureError` (never throws), grouping by kind + message without ids/numbers + route pattern, alert rules (max one per group per 15 min, 20 an hour overall), `healthReport`, and `listErrorGroups` / `resolveErrorGroup` for the operator console (R.4).
+  - Messages meant for the user are now `UserError` (`src/lib/errors.ts`) and aren't treated as bugs.
+  - Found and fixed while testing: the four Twilio webhooks crashed (500) on non-form bodies, and `/api/enquiries` did on `text/plain`; they now answer 403 / 400.
 
 ---
 
@@ -233,10 +239,10 @@ We work **one item at a time**, and each item ends with screenshots or a demo fo
 | # | Screen | Status |
 |---|---|---|
 | D.1 | Leads: final approval | 🟡 awaiting OK |
-| D.2 | Lead detail (conversation as chat, visual timeline, actions) | ❌ |
-| D.3 | Reports | ❌ |
+| D.2 | Lead detail: journey strip with the status control, sticky chat on the right (customer's first message as a bubble, events as icon pills, Messages/Everything filter, one composer for text / note / call log), work cards on the left; phones: journey, chat, then the rest | 🟡 awaiting OK |
+| D.3 | Reports: coloured headline tiles (enquiries, booked value, recovered by follow-up, time to reach them; orange when past the target) over a slim strip of the other figures; funnel as four stage columns in the journey colours with step-to-step pills, beside the return card; one "Enquiries over time" panel with a Per day / Per week switch | 🟡 awaiting OK |
 | D.4 | Activity | ❌ |
-| D.5 | Settings | ❌ |
+| D.5 | Settings: nav grouped into Your business / Automation / People / Connect, with the sections reordered to match; a coloured icon tile on each section heading (journey colours); a live "Your week" chart above the hours editor (open shifts, hatched quiet hours, a now marker, hours open a week, open or closed now) | 🟡 awaiting OK |
 | D.6 | Dark login and sign-up | ❌ |
 | D.7 | Onboarding | ❌ |
 | D.8 | Public enquiry form | ❌ |
@@ -264,8 +270,8 @@ Following the owner's priority list:
 2. **Module 2:** callback tasks, recovered status.
 3. **Module 3:** sequence builder, urgent replies, email replies, urgent-word editor.
 4. **Module 4:** escalation chain, on-call schedule.
-5. **Module 5:** quotes, quote pipeline, quote sequences.
-6. **Module 6:** analytics additions.
+5. **Module 5:** quotes, quote pipeline, quote sequences. ✅ built, awaiting approval.
+6. **Module 6:** analytics additions. ✅ built, awaiting approval.
 7. **Module 7:** webhooks, API keys, CRM connector.
 8. **Reliability R.1–R.5**, then the **Launch track**.
 

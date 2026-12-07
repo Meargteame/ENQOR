@@ -14,8 +14,12 @@ vi.mock("@/lib/integrations/sms", async (importOriginal) => {
 
 import { sendSms, ProviderError } from "@/lib/integrations/sms";
 import {
+  acceptQuote,
   captureEnquiry,
   changeStatus,
+  declineQuote,
+  deleteDraftQuote,
+  saveQuote,
   assignLead,
   claimLead,
   completeTask,
@@ -33,7 +37,8 @@ import {
   sendManualSms,
 } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
-import type { Appointment, Lead, Task } from "@/lib/types";
+import { sendWeeklySummaries, summaryWeek } from "@/lib/workflows/summary";
+import type { Appointment, Lead, Quote, Task } from "@/lib/types";
 
 const ORG_ID = "org-1";
 const OWNER = "user-owner";
@@ -806,6 +811,185 @@ describe("outcomes and quotes", () => {
     advance(7 * 24 * 60);
     await drain();
     expect(customerSms(l.id).filter((m) => m.body.includes("openings next week"))).toHaveLength(0);
+  });
+});
+
+describe("quotes", () => {
+  const quotes = (leadId: string) => db.rows("quotes").filter((q) => q.lead_id === leadId) as Quote[];
+  const quoteJobs = (leadId: string) => jobs(leadId).filter((j) => j.payload.purpose === "quote_followup");
+  const gbb = [
+    { label: "Good", amount: 6400 },
+    { label: "Better", amount: 8900 },
+    { label: "Best", amount: 11200 },
+  ];
+  const sendGbb = async (leadId: string, title = "Furnace replacement") =>
+    saveQuote(await org(), await lead(leadId), OWNER, { title, options: gbb, send: true });
+
+  it("marking 'Quote sent' from the status picker still records a quote", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    await changeStatus(await org(), await lead(l.id), "quote_sent", OWNER, { quoteAmount: 8900 });
+    const [q] = quotes(l.id);
+    expect(q.status).toBe("sent");
+    expect(q.options).toEqual([{ label: "Quote", amount: 8900 }]);
+    expect(Date.parse(q.expires_at!) - Date.parse(q.sent_at!)).toBe(30 * 86_400_000);
+    expect(quoteJobs(l.id).every((j) => j.payload.quoteId === q.id)).toBe(true);
+    expect(quoteJobs(l.id)).toHaveLength(3); // on by default now
+  });
+
+  it("good / better / best: accepting an option books the lead at that price and stops the nudges", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    const q = await sendGbb(l.id);
+    let after = await lead(l.id);
+    expect(after.status).toBe("quote_sent");
+    expect(Number(after.quote_amount)).toBe(6400); // "from" price
+    expect(events(l.id)).toContain("quote_sent");
+    await acceptQuote(await org(), after, (await quotes(l.id))[0], 1, OWNER);
+    after = await lead(l.id);
+    expect(after.status).toBe("booked");
+    expect(Number(after.job_value)).toBe(8900);
+    expect(quotes(l.id)[0]).toMatchObject({ id: q.id, status: "accepted", chosen_option: 1 });
+    expect(quoteJobs(l.id).filter((j) => j.status === "pending")).toHaveLength(0);
+  });
+
+  it("a customer reply marks the quote answered and its nudges stop", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    await sendGbb(l.id);
+    advance(60);
+    await handleInboundSms(await org(), { from: CUSTOMER, to: "+15125550199", body: "What's the warranty on the Better one?", sid: "SMQ1" });
+    expect(quotes(l.id)[0].responded_at).not.toBeNull();
+    advance(8 * 24 * 60);
+    await drain();
+    expect(customerSms(l.id).filter((m) => m.body.includes("quote"))).toHaveLength(0);
+  });
+
+  it("a revised quote replaces the first one's nudges, and winning it closes the first as replaced", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    const a = await sendGbb(l.id, "First quote");
+    advance(60);
+    const b = await sendGbb(l.id, "Revised quote");
+    const pending = quoteJobs(l.id).filter((j) => j.status === "pending");
+    expect(pending).toHaveLength(3);
+    expect(pending.every((j) => j.payload.quoteId === b.id)).toBe(true);
+    await acceptQuote(await org(), await lead(l.id), quotes(l.id).find((q) => q.id === b.id)!, 0, OWNER);
+    expect(quotes(l.id).find((q) => q.id === a.id)).toMatchObject({ status: "declined", decline_reason: "replaced" });
+  });
+
+  it("declining with 'mark lost' closes the lead with the same reason", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    await sendGbb(l.id);
+    await declineQuote(await org(), await lead(l.id), quotes(l.id)[0], "price", true, OWNER);
+    const after = await lead(l.id);
+    expect(after.status).toBe("lost");
+    expect(after.lost_reason).toBe("price");
+    expect(quotes(l.id)[0]).toMatchObject({ status: "declined", decline_reason: "price" });
+    expect(quoteJobs(l.id).filter((j) => j.status === "pending")).toHaveLength(0);
+  });
+
+  it("declining without 'mark lost' leaves the lead open for a revised quote", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    await sendGbb(l.id);
+    await declineQuote(await org(), await lead(l.id), quotes(l.id)[0], "timing", false, OWNER);
+    expect((await lead(l.id)).status).toBe("quote_sent");
+  });
+
+  it("quotes expire on their date and stop nudging", async () => {
+    db.rows("organizations")[0].settings = { quotes: { validDays: 2 } };
+    const { lead: l } = await webEnquiry();
+    await drain();
+    await sendGbb(l.id);
+    advance(24 * 60 + 1);
+    await drain();
+    expect(customerSms(l.id).at(-1)!.body).toContain("Any questions about the quote"); // day 1 nudge
+    advance(24 * 60);
+    await drain();
+    expect(quotes(l.id)[0].status).toBe("expired");
+    expect(events(l.id)).toContain("quote_expired");
+    advance(6 * 24 * 60);
+    await drain();
+    expect(quoteJobs(l.id).filter((j) => j.status === "done")).toHaveLength(1);
+    expect(quoteJobs(l.id).some((j) => j.result === "quote expired")).toBe(true);
+  });
+
+  it("booking from the status picker accepts the latest quote at the matching option", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    await sendGbb(l.id);
+    await changeStatus(await org(), await lead(l.id), "booked", OWNER, { jobValue: 11200 });
+    expect(quotes(l.id)[0]).toMatchObject({ status: "accepted", chosen_option: 2 });
+  });
+
+  it("drafts don't move the lead or schedule anything, and can be edited or deleted", async () => {
+    const { lead: l } = await webEnquiry();
+    await drain();
+    const d = await saveQuote(await org(), await lead(l.id), OWNER, { title: "Draft", options: [{ label: "", amount: 5000 }], send: false });
+    expect(d.status).toBe("draft");
+    expect(d.options[0].label).toBe("Option 1");
+    expect((await lead(l.id)).status).toBe("new");
+    expect(quoteJobs(l.id)).toHaveLength(0);
+    await saveQuote(await org(), await lead(l.id), OWNER, { quoteId: d.id, title: "Heat pump", options: gbb, send: false });
+    expect(quotes(l.id)[0].options).toHaveLength(3);
+    await deleteDraftQuote(await lead(l.id), quotes(l.id)[0], OWNER);
+    expect(quotes(l.id)).toHaveLength(0);
+    await expect(saveQuote(await org(), await lead(l.id), OWNER, { title: "x", options: [{ label: "", amount: null }], send: false })).rejects.toThrow(
+      "Add at least one option",
+    );
+  });
+});
+
+describe("weekly summary email", () => {
+  const MON_9AM = new Date("2026-12-07T15:00:00Z"); // Mon 9:00 America/Chicago
+  const summaries = () => db.rows("messages").filter((m) => m.audience === "staff" && m.lead_id === null);
+
+  async function lastWeek() {
+    // Wed: three enquiries. One reached in 5 min and booked at $450, one never reached, one quoted.
+    const a = await webEnquiry();
+    await drain();
+    advance(5);
+    await logContactAttempt(await lead(a.lead.id), OWNER, "reached");
+    await changeStatus(await org(), await lead(a.lead.id), "booked", OWNER, { jobValue: 450 });
+    await webEnquiry({ name: "Ray Moss", phone: "(512) 555-0177", email: "ray@example.com" });
+    const c = await webEnquiry({ name: "Lena Ortiz", phone: "(512) 555-0188", email: "lena@example.com" });
+    await saveQuote(await org(), await lead(c.lead.id), OWNER, { title: "Heat pump", options: [{ label: "Good", amount: 6400 }], send: true });
+  }
+
+  it("goes out Monday morning to owners and admins with email alerts on, once", async () => {
+    await lastWeek();
+    setNow(MON_9AM);
+    await sendWeeklySummaries(new Date());
+    const sent = summaries();
+    expect(sent).toHaveLength(1); // owner only: the tech is staff with email alerts off
+    expect(sent[0].to_addr).toBe("owner@rivera.test");
+    expect(sent[0].subject).toBe("Your week: 3 enquiries, 1 booked ($450)");
+    expect(sent[0].body).toContain("Booked: 1 job, $450");
+    expect(sent[0].body).toContain("Median time to reach a new enquiry: 3 min"); // 5 min and 0 min (quoted on arrival)
+    expect(sent[0].body).toContain("Still waiting for a first call: 1");
+    expect(sent[0].body).toContain("Quotes waiting on an answer: 1, $6,400");
+    expect(sent[0].body).toContain("1 quote needs a nudge");
+    advance(30);
+    await sendWeeklySummaries(new Date());
+    expect(summaries()).toHaveLength(1);
+    expect(db.rows("weekly_summaries")).toHaveLength(1);
+  });
+
+  it("can be turned off", async () => {
+    db.rows("organizations")[0].settings = { weeklySummary: { enabled: false } };
+    setNow(MON_9AM);
+    await sendWeeklySummaries(new Date());
+    expect(summaries()).toHaveLength(0);
+  });
+
+  it("is due from 8 AM Monday, with Tuesday as a catch-up", () => {
+    const tz = "America/Chicago";
+    expect(summaryWeek(new Date("2026-12-07T13:59:00Z"), tz)).toBeNull(); // Mon 7:59
+    expect(summaryWeek(new Date("2026-12-07T14:00:00Z"), tz)).toBe("2026-12-07");
+    expect(summaryWeek(new Date("2026-12-08T20:00:00Z"), tz)).toBe("2026-12-07"); // Tue
+    expect(summaryWeek(new Date("2026-12-09T15:00:00Z"), tz)).toBeNull(); // Wed
   });
 });
 

@@ -1,7 +1,24 @@
 import "server-only";
 import { adminDb } from "@/lib/supabase/admin";
 import { resolveSettings, type OrgSettings } from "@/lib/settings";
-import type { Appointment, ApptKind, ApptStatus, Customer, Job, JobPayload, Lead, LeadSource, LeadStatus, Organization, ServiceType, Task, TaskKind } from "@/lib/types";
+import type {
+  Appointment,
+  ApptKind,
+  ApptStatus,
+  Customer,
+  DeclineReason,
+  Job,
+  JobPayload,
+  Lead,
+  LeadSource,
+  LeadStatus,
+  Organization,
+  Quote,
+  QuoteOption,
+  ServiceType,
+  Task,
+  TaskKind,
+} from "@/lib/types";
 import {
   addBusinessMinutes,
   isBusinessOpen,
@@ -13,12 +30,16 @@ import {
   matchEmergency,
   parseEmailAddress,
   parseOptOut,
+  quoteHigh,
+  quoteLow,
   scheduledOnCall,
   stripQuotedReply,
 } from "./rules";
 import { sendSms } from "@/lib/integrations/sms";
+import { UserError } from "@/lib/errors";
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const DUPLICATE_WINDOW_DAYS = 30;
 
 // ---------------------------------------------------------------------------
@@ -535,6 +556,7 @@ async function onCustomerReply(org: Organization, lead: Lead, text: string, chan
     })
     .eq("id", lead.id);
   await cancelPendingJobs(lead.id, { purposes: FOLLOWUP_PURPOSES }, "customer replied");
+  await adminDb().from("quotes").update({ responded_at: now.toISOString() }).eq("lead_id", lead.id).eq("status", "sent").is("responded_at", null);
   await logEvent(lead, "customer_replied", { text: text.slice(0, 2000), channel }, "customer");
   if (word) {
     await logEvent(lead, "flagged_urgent", { word, channel }, "system");
@@ -644,7 +666,7 @@ export async function assignLead(lead: Lead, assigneeId: string | null, byUserId
   if ((lead.assigned_to ?? null) === assigneeId) return;
   if (assigneeId) {
     const { data: m } = await adminDb().from("memberships").select("user_id").eq("org_id", lead.org_id).eq("user_id", assigneeId).maybeSingle();
-    if (!m) throw new Error("That person isn't on this team.");
+    if (!m) throw new UserError("That person isn't on this team.");
   }
   const now = new Date().toISOString();
   await adminDb()
@@ -699,7 +721,7 @@ export async function pickAssignee(org: Organization, opts: { urgent: boolean; o
 }
 
 export async function setAutomation(lead: Lead, state: "active" | "paused", userId: string) {
-  if (lead.automation === "stopped") throw new Error("This contact opted out; automation can't be resumed.");
+  if (lead.automation === "stopped") throw new UserError("This contact opted out; automation can't be resumed.");
   await adminDb().from("leads").update({ automation: state }).eq("id", lead.id);
   if (state === "paused") await cancelPendingJobs(lead.id, { purposes: FOLLOWUP_PURPOSES }, "paused by staff");
   await logEvent(lead, state === "active" ? "automation_resumed" : "automation_paused", {}, "user", userId);
@@ -710,8 +732,9 @@ export async function changeStatus(
   lead: Lead,
   status: LeadStatus,
   userId: string,
-  extra: { lostReason?: string | null; quoteAmount?: number | null; jobValue?: number | null } = {},
+  extra: { lostReason?: string | null; quoteAmount?: number | null; jobValue?: number | null; quote?: Quote } = {},
 ) {
+  const { quote: fromQuote, ...info } = extra;
   const now = new Date();
   const patch: Record<string, unknown> = { status };
   if (status !== "new") {
@@ -730,7 +753,7 @@ export async function changeStatus(
   if (status === "lost") patch.lost_reason = extra.lostReason ?? "other";
 
   await adminDb().from("leads").update(patch).eq("id", lead.id);
-  await logEvent(lead, "status_changed", { from: lead.status, to: status, ...extra }, "user", userId);
+  await logEvent(lead, "status_changed", { from: lead.status, to: status, ...info }, "user", userId);
 
   if (status !== "new") await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "lead contacted");
   if (status !== "new") await cancelPendingJobs(lead.id, { purposes: ["followup"] }, `status ${status}`);
@@ -743,20 +766,205 @@ export async function changeStatus(
     }
   }
 
-  const settings = settingsOf(org);
-  if (status === "quote_sent" && settings.sequences.quoteSent.enabled && lead.automation !== "stopped") {
-    const stamp = now.getTime();
-    for (const [i, step] of settings.sequences.quoteSent.steps.entries()) {
-      await enqueue({
-        orgId: org.id,
-        leadId: lead.id,
-        kind: "customer_message",
-        payload: { channel: step.channel, purpose: "quote_followup", template: step.template, sequence: "quoteSent", step: i },
-        runAt: new Date(stamp + step.afterHours * HOUR),
-        dedupeKey: `seq:quote:${lead.id}:${stamp}:${i}`,
-      });
-    }
+  if (status === "quote_sent") {
+    // Marking "Quote sent" without building a quote still creates a record, so every quote is tracked.
+    const quote = fromQuote ?? (await insertQuickQuote(org, lead, userId, extra.quoteAmount ?? null, now));
+    await startQuoteFollowups(org, lead, quote);
   }
+  if (status === "booked" || status === "lost") await closeOpenQuotes(lead, status, userId, extra);
+}
+
+// ---------------------------------------------------------------------------
+// Quotes (Module 5)
+// ---------------------------------------------------------------------------
+const CLOSABLE_QUOTE: Quote["status"][] = ["draft", "sent", "expired"];
+
+async function insertQuickQuote(org: Organization, lead: Lead, userId: string, amount: number | null, now: Date): Promise<Quote> {
+  const { data, error } = await adminDb()
+    .from("quotes")
+    .insert({
+      org_id: lead.org_id,
+      lead_id: lead.id,
+      customer_id: lead.customer_id,
+      title: "Quote",
+      options: [{ label: "Quote", amount }],
+      status: "sent",
+      sent_at: now.toISOString(),
+      expires_at: new Date(now.getTime() + settingsOf(org).quotes.validDays * DAY).toISOString(),
+      created_by: userId,
+    })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(`Could not record the quote: ${error?.message}`);
+  const quote = data as Quote;
+  await logEvent(lead, "quote_sent", { quoteId: quote.id, title: quote.title, low: amount, high: amount, options: 1 }, "user", userId);
+  return quote;
+}
+
+/** Schedules the quote follow-up sequence for this quote (replacing any earlier quote's nudges). */
+async function startQuoteFollowups(org: Organization, lead: Lead, quote: Quote) {
+  await cancelPendingJobs(lead.id, { purposes: ["quote_followup"] }, "a newer quote went out");
+  const seq = settingsOf(org).sequences.quoteSent;
+  if (!seq.enabled || lead.automation === "stopped" || !quote.sent_at) return;
+  const from = new Date(quote.sent_at).getTime();
+  for (const [i, step] of seq.steps.entries()) {
+    await enqueue({
+      orgId: org.id,
+      leadId: lead.id,
+      kind: "customer_message",
+      payload: { channel: step.channel, purpose: "quote_followup", template: step.template, sequence: "quoteSent", step: i, quoteId: quote.id },
+      runAt: new Date(from + step.afterHours * HOUR),
+      dedupeKey: `seq:quote:${quote.id}:${i}`,
+    });
+  }
+}
+
+/**
+ * The lead was booked or lost some other way (status picker): settle its open quotes. Booked: if no
+ * quote was accepted yet, the latest one sent is the one they took; the rest were replaced. Lost:
+ * open quotes are declined with the lost reason.
+ */
+async function closeOpenQuotes(lead: Lead, status: "booked" | "lost", userId: string, extra: { lostReason?: string | null; jobValue?: number | null }) {
+  const { data } = await adminDb().from("quotes").select("*").eq("lead_id", lead.id).order("sent_at", { ascending: false });
+  const all = (data ?? []) as Quote[];
+  const open = all.filter((q) => q.status === "sent" || q.status === "expired");
+  if (!open.length) return;
+  const now = new Date().toISOString();
+  let rest = open;
+  if (status === "booked" && !all.some((q) => q.status === "accepted")) {
+    const won = open[0]!;
+    const pick = won.options.findIndex((o) => extra.jobValue != null && o.amount === extra.jobValue);
+    const chosen = pick >= 0 ? pick : won.options.length === 1 ? 0 : null;
+    await adminDb().from("quotes").update({ status: "accepted", chosen_option: chosen, decided_at: now }).eq("id", won.id);
+    await logEvent(lead, "quote_accepted", { quoteId: won.id, title: won.title, option: chosen != null ? won.options[chosen]?.label : null, amount: chosen != null ? won.options[chosen]?.amount : null }, "user", userId);
+    rest = open.slice(1);
+  }
+  const reason: DeclineReason = status === "booked" ? "replaced" : declineReasonOf(extra.lostReason);
+  for (const q of rest) {
+    await adminDb().from("quotes").update({ status: "declined", decline_reason: reason, decided_at: now }).eq("id", q.id);
+  }
+}
+
+function declineReasonOf(lost: string | null | undefined): DeclineReason {
+  return (["price", "went_elsewhere", "timing", "not_a_fit", "no_response"] as const).find((r) => r === lost) ?? "other";
+}
+
+function cleanOptions(options: QuoteOption[]): QuoteOption[] {
+  return options
+    .map((o) => ({
+      label: (o.label ?? "").trim().slice(0, 40),
+      amount: o.amount != null && Number.isFinite(Number(o.amount)) && Number(o.amount) >= 0 ? Math.round(Number(o.amount) * 100) / 100 : null,
+      note: o.note?.trim().slice(0, 200) || null,
+    }))
+    .filter((o) => o.label || o.amount != null)
+    .map((o, i) => ({ ...o, label: o.label || `Option ${i + 1}` }))
+    .slice(0, 3);
+}
+
+/** Creates or edits a quote (drafts only), and optionally marks it sent. */
+export async function saveQuote(
+  org: Organization,
+  lead: Lead,
+  userId: string,
+  input: { quoteId?: string | null; title: string; options: QuoteOption[]; send: boolean; validDays?: number | null },
+): Promise<Quote> {
+  const options = cleanOptions(input.options);
+  if (!options.length) throw new UserError("Add at least one option.");
+  const title = input.title.trim().slice(0, 80) || "Quote";
+  let quote: Quote;
+  if (input.quoteId) {
+    const { data } = await adminDb().from("quotes").select("*").eq("id", input.quoteId).eq("lead_id", lead.id).maybeSingle();
+    if (!data) throw new UserError("That quote no longer exists.");
+    if ((data as Quote).status !== "draft") throw new UserError("Only drafts can be edited. Send a revised quote instead.");
+    await adminDb().from("quotes").update({ title, options }).eq("id", input.quoteId);
+    quote = { ...(data as Quote), title, options };
+  } else {
+    const { data, error } = await adminDb()
+      .from("quotes")
+      .insert({ org_id: lead.org_id, lead_id: lead.id, customer_id: lead.customer_id, title, options, status: "draft", created_by: userId })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(`Could not save the quote: ${error?.message}`);
+    quote = data as Quote;
+    if (!input.send) await logEvent(lead, "quote_drafted", { quoteId: quote.id, title }, "user", userId);
+  }
+  if (input.send) quote = await sendQuote(org, lead, quote, userId, input.validDays ?? null);
+  return quote;
+}
+
+/** Marks a draft as sent: starts its expiry clock and its follow-up nudges, and moves the lead to "Quote sent". */
+export async function sendQuote(org: Organization, lead: Lead, quote: Quote, userId: string, validDays: number | null = null): Promise<Quote> {
+  if (quote.status !== "draft") throw new UserError("This quote has already gone out.");
+  const now = new Date();
+  const days = Math.min(365, Math.max(1, Math.round(validDays ?? settingsOf(org).quotes.validDays)));
+  const patch = { status: "sent" as const, sent_at: now.toISOString(), expires_at: new Date(now.getTime() + days * DAY).toISOString(), responded_at: null };
+  await adminDb().from("quotes").update(patch).eq("id", quote.id);
+  const sent: Quote = { ...quote, ...patch };
+  const low = quoteLow(sent.options);
+  await logEvent(lead, "quote_sent", { quoteId: sent.id, title: sent.title, low, high: quoteHigh(sent.options), options: sent.options.length }, "user", userId);
+  if (lead.status !== "quote_sent") {
+    await changeStatus(org, lead, "quote_sent", userId, { quoteAmount: low, quote: sent });
+  } else {
+    // A revised quote on a lead that's already at the quote stage: restart the clock on the new one.
+    const automation = lead.automation === "stopped" ? "stopped" : "active";
+    await adminDb().from("leads").update({ quote_sent_at: sent.sent_at, quote_amount: low, automation }).eq("id", lead.id);
+    await startQuoteFollowups(org, { ...lead, automation }, sent);
+  }
+  return sent;
+}
+
+/** The customer said yes to one of the options: the quote is won and the lead is booked at that price. */
+export async function acceptQuote(org: Organization, lead: Lead, quote: Quote, option: number, userId: string) {
+  if (!CLOSABLE_QUOTE.includes(quote.status)) throw new UserError("This quote is already closed.");
+  const opt = quote.options[option];
+  if (!opt) throw new UserError("Pick the option they chose.");
+  const now = new Date().toISOString();
+  await adminDb()
+    .from("quotes")
+    .update({ status: "accepted", chosen_option: option, decided_at: now, sent_at: quote.sent_at ?? now })
+    .eq("id", quote.id);
+  await logEvent(lead, "quote_accepted", { quoteId: quote.id, title: quote.title, option: opt.label, amount: opt.amount }, "user", userId);
+  if (lead.status !== "booked") {
+    await changeStatus(org, lead, "booked", userId, { jobValue: opt.amount });
+  } else {
+    await adminDb().from("leads").update({ job_value: opt.amount ?? lead.job_value }).eq("id", lead.id);
+    await closeOpenQuotes(lead, "booked", userId, {});
+  }
+}
+
+/**
+ * The customer said no. Their nudges stop; if this was the last open quote and `markLost` is set,
+ * the lead is closed as lost with the same reason.
+ */
+export async function declineQuote(org: Organization, lead: Lead, quote: Quote, reason: DeclineReason, markLost: boolean, userId: string) {
+  if (!CLOSABLE_QUOTE.includes(quote.status)) throw new UserError("This quote is already closed.");
+  const now = new Date().toISOString();
+  await adminDb().from("quotes").update({ status: "declined", decline_reason: reason, decided_at: now }).eq("id", quote.id);
+  await logEvent(lead, "quote_declined", { quoteId: quote.id, title: quote.title, reason }, "user", userId);
+  const { data: open } = await adminDb().from("quotes").select("id").eq("lead_id", lead.id).eq("status", "sent");
+  if ((open ?? []).length) return;
+  await cancelPendingJobs(lead.id, { purposes: ["quote_followup"] }, "quote declined");
+  if (markLost && lead.status !== "lost" && lead.status !== "booked") {
+    await changeStatus(org, lead, "lost", userId, { lostReason: reason === "replaced" ? "other" : reason });
+  }
+}
+
+/** Deletes a draft that never went out. */
+export async function deleteDraftQuote(lead: Lead, quote: Quote, userId: string) {
+  if (quote.status !== "draft") throw new UserError("Only drafts can be deleted.");
+  await adminDb().from("quotes").delete().eq("id", quote.id);
+  await logEvent(lead, "quote_deleted", { quoteId: quote.id, title: quote.title }, "user", userId);
+}
+
+/** Sent quotes past their expiry date become "expired" (runs with the job queue). Their nudges stop. */
+export async function expireQuotes(now = new Date()): Promise<number> {
+  const { data } = await adminDb().from("quotes").select("*").eq("status", "sent").lte("expires_at", now.toISOString()).limit(200);
+  const due = (data ?? []) as Quote[];
+  for (const q of due) {
+    await adminDb().from("quotes").update({ status: "expired", decided_at: now.toISOString() }).eq("id", q.id).eq("status", "sent");
+    await logEvent({ id: q.lead_id, org_id: q.org_id }, "quote_expired", { quoteId: q.id, title: q.title });
+  }
+  return due.length;
 }
 
 export async function logContactAttempt(lead: Lead, userId: string, outcome: "reached" | "voicemail" | "no_answer", note?: string) {
@@ -782,8 +990,8 @@ export async function addNote(lead: Lead, userId: string, note: string) {
 
 /** A staff member texts the customer from the dashboard. */
 export async function sendManualSms(org: Organization, lead: Lead, userId: string, body: string) {
-  if (!lead.phone) throw new Error("This lead has no phone number.");
-  if (await isOptedOut(org.id, lead.phone)) throw new Error("This contact has opted out of texts.");
+  if (!lead.phone) throw new UserError("This lead has no phone number.");
+  if (await isOptedOut(org.id, lead.phone)) throw new UserError("This contact has opted out of texts.");
   const res = await sendSms({ to: lead.phone, from: org.sms_number, body });
   const now = new Date().toISOString();
   await adminDb().from("messages").insert({
@@ -937,10 +1145,10 @@ export async function scheduleAppointment(
   input: { kind: ApptKind; startsAt: Date; endsAt: Date; technicianId?: string | null; note?: string | null; notifyCustomer?: boolean },
   byUserId: string,
 ): Promise<Appointment> {
-  if (input.endsAt.getTime() <= input.startsAt.getTime()) throw new Error("The window must end after it starts.");
+  if (input.endsAt.getTime() <= input.startsAt.getTime()) throw new UserError("The window must end after it starts.");
   if (input.technicianId) {
     const { data: m } = await adminDb().from("memberships").select("user_id").eq("org_id", lead.org_id).eq("user_id", input.technicianId).maybeSingle();
-    if (!m) throw new Error("That person isn't on this team.");
+    if (!m) throw new UserError("That person isn't on this team.");
   }
   const { data, error } = await adminDb()
     .from("appointments")
@@ -974,7 +1182,7 @@ export async function scheduleAppointment(
 /** Moves a visit. Old texts/alerts become stale (they carry the old start time) and new ones are queued. */
 export async function rescheduleAppointment(appt: Appointment, startsAt: Date, endsAt: Date, byUserId: string) {
   if (appt.status !== "scheduled") return;
-  if (endsAt.getTime() <= startsAt.getTime()) throw new Error("The window must end after it starts.");
+  if (endsAt.getTime() <= startsAt.getTime()) throw new UserError("The window must end after it starts.");
   const next = { ...appt, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString() };
   await adminDb().from("appointments").update({ starts_at: next.starts_at, ends_at: next.ends_at }).eq("id", appt.id);
   await logEvent({ id: appt.lead_id, org_id: appt.org_id }, "appointment_moved", { appointment: appt.id, from: appt.starts_at, to: next.starts_at }, "user", byUserId);
@@ -987,7 +1195,7 @@ export async function reassignAppointment(appt: Appointment, technicianId: strin
   if (appt.status !== "scheduled" || appt.technician_id === technicianId) return;
   if (technicianId) {
     const { data: m } = await adminDb().from("memberships").select("user_id").eq("org_id", appt.org_id).eq("user_id", technicianId).maybeSingle();
-    if (!m) throw new Error("That person isn't on this team.");
+    if (!m) throw new UserError("That person isn't on this team.");
   }
   await adminDb().from("appointments").update({ technician_id: technicianId }).eq("id", appt.id);
   await logEvent({ id: appt.lead_id, org_id: appt.org_id }, "appointment_reassigned", { appointment: appt.id, from: appt.technician_id, to: technicianId }, "user", byUserId);

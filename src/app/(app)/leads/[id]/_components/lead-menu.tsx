@@ -28,6 +28,8 @@ export function LeadMenu({ items, children }: { items: Array<{ label: string; ta
     const el = document.getElementById(id);
     if (!el) return;
     if (el instanceof HTMLDetailsElement) el.open = true;
+    // Composer tabs (Note, Log a call) open by being clicked.
+    if (el.dataset.activate !== undefined) el.click();
     el.scrollIntoView({ behavior: "smooth", block: "start" });
     const field = el.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select, button");
     field?.focus({ preventScroll: true });

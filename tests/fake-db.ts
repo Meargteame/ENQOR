@@ -17,6 +17,11 @@ const DEFAULTS: Record<string, () => Row> = {
     quote_sent_at: null, quote_amount: null, booked_at: null, job_value: null, lost_reason: null,
   }),
   customers: () => ({ id: randomUUID(), name: null, phone: null, email: null, address: null, equipment: null, notes: null }),
+  weekly_summaries: () => ({ id: randomUUID(), recipients: 0, stats: {} }),
+  quotes: () => ({
+    id: randomUUID(), title: "Quote", options: [], chosen_option: null, status: "draft", sent_at: null, expires_at: null,
+    responded_at: null, decided_at: null, decline_reason: null, customer_id: null, created_by: null,
+  }),
   appointments: () => ({ id: randomUUID(), kind: "service", note: null, technician_id: null, customer_id: null, status: "scheduled", notify_customer: false, created_by: null }),
   tasks: () => ({
     id: randomUUID(), kind: "call_back", note: null, assigned_to: null, created_by: null, done_at: null, done_by: null, outcome: null,
@@ -32,6 +37,7 @@ const DEFAULTS: Record<string, () => Row> = {
 
 const UNIQUE: Record<string, string[][]> = {
   jobs: [["dedupe_key"]],
+  weekly_summaries: [["org_id", "week"]],
   messages: [["provider_id"]],
   calls: [["call_sid"]],
   opt_outs: [["org_id", "phone", "channel"]],
@@ -108,6 +114,8 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
   is(c: string, v: null) { this.filters.push((r) => (r[c] ?? null) === v); return this; }
   gte(c: string, v: string) { this.filters.push((r) => r[c] >= v); return this; }
+  lte(c: string, v: string) { this.filters.push((r) => r[c] != null && r[c] <= v); return this; }
+  lt(c: string, v: string) { this.filters.push((r) => r[c] != null && r[c] < v); return this; }
   not(c: string, op: string, v: string | null) {
     if (op === "is" && v === null) {
       this.filters.push((r) => (r[c] ?? null) !== null);

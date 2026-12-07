@@ -1,4 +1,3 @@
-import { SubmitButton } from "@/components/submit-button";
 import { fmtDateTime } from "@/components/ui";
 import { TimeChip } from "./timecode";
 
@@ -21,6 +20,12 @@ const EVENT_TEXT: Record<string, string> = {
   sla_missed: "Not contacted within the response target",
   sla_escalated: "Escalated to the next person on the ladder",
   reply_unanswered: "Reply not answered in time: escalated",
+  quote_drafted: "Quote drafted",
+  quote_sent: "Quote sent",
+  quote_accepted: "Quote accepted",
+  quote_declined: "Quote declined",
+  quote_expired: "Quote expired: follow-ups stopped",
+  quote_deleted: "Draft quote deleted",
   flagged_urgent: "Reply sounded urgent: flagged urgent",
   customer_replied: "Customer replied — follow-ups stopped",
   opted_out: "Opted out of texts",
@@ -47,28 +52,103 @@ const EVENT_TEXT: Record<string, string> = {
 };
 
 const ALERT_EVENTS = new Set(["sla_missed", "sla_escalated", "reply_unanswered", "flagged_urgent", "opted_out"]);
+/** Shown under "Messages": what was said plus the milestones. Everything else needs "Everything". */
+const KEY_EVENTS = new Set([
+  "created",
+  "duplicate_enquiry",
+  "missed_call",
+  "status_changed",
+  "note",
+  "contact_attempt",
+  "quote_sent",
+  "quote_accepted",
+  "quote_declined",
+  "quote_expired",
+  "appointment_booked",
+  "appointment_moved",
+  "appointment_completed",
+  "appointment_cancelled",
+  "appointment_no_show",
+  "customer_replied",
+  "opted_out",
+  "opted_in",
+  "flagged_urgent",
+]);
 const label = (s: unknown) => String(s).replace(/_/g, " ");
+
+type Cat = "enquiry" | "status" | "quote" | "visit" | "call" | "alert" | "auto" | "person" | "task" | "edit";
+const catOf = (type: string): Cat =>
+  type.startsWith("quote_")
+    ? "quote"
+    : type.startsWith("appointment")
+      ? "visit"
+      : ALERT_EVENTS.has(type)
+        ? "alert"
+        : ["contact_attempt", "call_started", "missed_call", "callback_task_kept", "callback_retry"].includes(type)
+          ? "call"
+          : ["automation_paused", "automation_resumed", "opted_in", "customer_replied"].includes(type)
+            ? "auto"
+            : ["assigned", "unassigned", "claimed"].includes(type)
+              ? "person"
+              : type.startsWith("task") || type === "tasks_closed"
+                ? "task"
+                : type === "details_updated"
+                  ? "edit"
+                  : type === "status_changed"
+                    ? "status"
+                    : "enquiry";
+
+const CAT_TILE: Record<Cat, string> = {
+  enquiry: "bg-[#fbeedd] text-[#9a5b00]",
+  status: "bg-[#dbe6fb] text-[#1246cc]",
+  quote: "bg-[#ecf3d2] text-[#557200]",
+  visit: "bg-[#d9f1ef] text-[#0f6e66]",
+  call: "bg-[#dbe6fb] text-[#1246cc]",
+  alert: "bg-negative-bg text-negative",
+  auto: "bg-[#efe9fb] text-[#5b3cc4]",
+  person: "bg-paper text-muted",
+  task: "bg-paper text-muted",
+  edit: "bg-paper text-muted",
+};
+
+const CAT_PATH: Record<Cat, string> = {
+  enquiry: "M2 9.5h3.2l1 1.8h3.6l1-1.8H14M2.6 9.5 4.3 3.6c.1-.4.5-.6.9-.6h5.6c.4 0 .8.2.9.6l1.7 5.9V12a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1Z",
+  status: "M3.5 14V2.5M3.5 3h8l-1.8 2.8 1.8 2.7h-8",
+  quote: "M4 1.8h5.5L12.5 5v8.2a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1ZM9.3 1.8V5h3.2",
+  visit: "M3.6 3h8.8A1.6 1.6 0 0 1 14 4.6v7.8a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 12.4V4.6A1.6 1.6 0 0 1 3.6 3ZM2 6.5h12M5.2 1.8v2.4M10.8 1.8v2.4",
+  call: "M3.5 1.8h2.6l1.3 3.4-1.7 1.1a7.3 7.3 0 0 0 2.9 2.9l1.1-1.7 3.4 1.3v2.6a1.3 1.3 0 0 1-1.3 1.3A10.9 10.9 0 0 1 2.2 3.1 1.3 1.3 0 0 1 3.5 1.8Z",
+  alert: "M8 2.2a3.6 3.6 0 0 1 3.6 3.6c0 3.4 1.4 4.6 1.4 4.6H3s1.4-1.2 1.4-4.6A3.6 3.6 0 0 1 8 2.2ZM6.6 12.8a1.5 1.5 0 0 0 2.8 0",
+  auto: "M9 1.8 3.5 9h4L7 14.2 12.5 7h-4Z",
+  person: "M8 2.7a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2ZM2.8 13.8c.6-2.6 2.7-4.2 5.2-4.2s4.6 1.6 5.2 4.2",
+  task: "m3.5 8.5 3 3 6-7",
+  edit: "m10.5 2.5 3 3-7.5 7.5H3v-3Z",
+};
+
+function CatIcon({ cat }: { cat: Cat }) {
+  return (
+    <span aria-hidden className={`grid h-5 w-5 flex-none place-items-center rounded-full ${CAT_TILE[cat]}`}>
+      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d={CAT_PATH[cat]} />
+      </svg>
+    </span>
+  );
+}
 
 export function Conversation({
   items,
   createdAt,
   tz,
   firstName,
-  customerName,
-  orgName,
-  phone,
-  optedOut,
-  sendAction,
+  enquiry,
+  composer,
 }: {
   items: TimelineItem[];
   createdAt: string;
   tz: string;
   firstName: string;
-  customerName: string | null;
-  orgName: string;
-  phone: string | null;
-  optedOut: boolean;
-  sendAction: (fd: FormData) => Promise<void>;
+  /** What they wrote when they first got in touch, shown as their first message. */
+  enquiry: { message: string | null; source: string };
+  composer: React.ReactNode;
 }) {
   const start = new Date(createdAt).getTime();
   const off = (iso: string) => new Date(iso).getTime() - start;
@@ -82,81 +162,87 @@ export function Conversation({
       else rows.push({ at: it.at, kind: "alerts", items: [it] });
     } else rows.push(it);
   }
+  const minor = (r: Row) => r.kind === "alerts" || (r.kind === "event" && !KEY_EVENTS.has(r.type));
+  const hidden = rows.filter(minor).length;
 
-  const messageCount = items.filter((i) => i.kind === "message").length;
+  const messageCount = items.filter((i) => i.kind === "message").length + (enquiry.message ? 1 : 0);
   let lastDay = "";
 
   return (
-    <section aria-labelledby="conv-h" className="panel flex min-w-0 flex-col xl:sticky xl:top-4 xl:h-[calc(100dvh-2rem)] xl:max-h-[56rem]">
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3.5 sm:px-5">
+    <section
+      aria-labelledby="conv-h"
+      className="flex min-w-0 flex-col rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)] xl:sticky xl:top-4 xl:h-[calc(100dvh-2rem)] xl:max-h-[60rem] [&:has(#cv-msg:checked)_[data-minor]]:hidden"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
         <div className="flex items-baseline gap-2.5">
           <h2 id="conv-h" className="h2">Conversation</h2>
           <span className="num text-[13px] text-faint">
             {messageCount} {messageCount === 1 ? "message" : "messages"}
           </span>
         </div>
-        <ul className="flex items-center gap-3.5 text-[12px] text-faint" aria-label="Legend">
-          <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm border border-control bg-paper" />Customer</li>
-          <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-dusk ring-1 ring-seafoam ring-inset" />Automatic</li>
-          <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-ink" />Staff</li>
-        </ul>
+        {hidden ? (
+          <fieldset className="flex rounded-full bg-paper p-[3px]">
+            <legend className="sr-only">Show</legend>
+            {[
+              { id: "cv-msg", label: "Messages", checked: true },
+              { id: "cv-all", label: "Everything", checked: false },
+            ].map((o) => (
+              <label
+                key={o.id}
+                className="inline-flex h-7 cursor-pointer items-center rounded-full px-3 text-[12px] text-muted has-[:checked]:bg-white has-[:checked]:text-ink has-[:checked]:shadow-[0_0_0_1px_var(--color-line)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-data"
+              >
+                <input type="radio" name="cv-show" id={o.id} defaultChecked={o.checked} className="sr-only" />
+                {o.label}
+                {o.id === "cv-all" ? <span className="num ml-1 text-faint">{rows.length}</span> : null}
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
       </header>
 
       {/* column-reverse keeps the newest message in view when the thread scrolls (desktop) */}
-      <div className="flex min-h-0 flex-1 flex-col-reverse xl:overflow-y-auto">
-      <ol className="flex flex-col gap-3 px-3 py-5 sm:px-5">
-        {rows.map((r, i) => {
-          const day = dayFmt.format(new Date(r.at));
-          const showDay = day !== lastDay;
-          lastDay = day;
-          return (
-            <li key={i} className="contents">
-              {showDay ? (
-                <div className="flex items-center gap-3 py-1 text-[12px] text-faint" role="separator">
-                  <span className="h-px flex-1 bg-rule" />
-                  {day}
-                  <span className="h-px flex-1 bg-rule" />
+      <div className="flex min-h-[18rem] flex-1 flex-col-reverse xl:min-h-0 xl:overflow-y-auto">
+        <ol className="flex flex-col gap-3 px-3 py-5 sm:px-5">
+          {rows.map((r, i) => {
+            const day = dayFmt.format(new Date(r.at));
+            const showDay = day !== lastDay;
+            lastDay = day;
+            return (
+              <li key={i} className="contents">
+                {showDay ? (
+                  <div className="flex items-center gap-3 py-1 text-[12px] text-faint" role="separator">
+                    <span className="h-px flex-1 bg-rule" />
+                    {day}
+                    <span className="h-px flex-1 bg-rule" />
+                  </div>
+                ) : null}
+                <div className="contents" {...(minor(r) ? { "data-minor": "" } : {})}>
+                  <ThreadRow row={r} tz={tz} off={off} firstName={firstName} enquiry={enquiry} />
                 </div>
-              ) : null}
-              <ThreadRow row={r} tz={tz} off={off} firstName={firstName} />
-            </li>
-          );
-        })}
-      </ol>
+              </li>
+            );
+          })}
+        </ol>
       </div>
 
-      {phone ? (
-
-        <div className="border-t border-line bg-white lg:sticky lg:bottom-0 lg:rounded-b-xl xl:static">
-          {optedOut ? (
-            <p className="flex items-center gap-2 px-4 py-4 text-sm text-negative sm:px-5">
-              <span className="h-2 w-2 flex-none rounded-full bg-negative" aria-hidden />
-              This person opted out of texts. Call or email them instead.
-            </p>
-          ) : (
-            <form action={sendAction} className="px-4 py-3.5 sm:px-5">
-              <label htmlFor="sms-body" className="label">Text {firstName}</label>
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
-                <textarea
-                  id="sms-body"
-                  name="body"
-                  rows={2}
-                  required
-                  className="textarea min-h-[64px] flex-1 resize-y"
-                  placeholder={`Hi ${customerName?.split(" ")[0] ?? "there"}, this is ${orgName}…`}
-                />
-                <SubmitButton className="btn-primary w-full sm:w-auto" pending="Sending…">Send text</SubmitButton>
-              </div>
-              <p className="mt-2 text-[12px] text-faint">Sends from your business number and stops automatic follow-ups.</p>
-            </form>
-          )}
-        </div>
-      ) : null}
+      {composer}
     </section>
   );
 }
 
-function ThreadRow({ row, tz, off, firstName }: { row: Row; tz: string; off: (iso: string) => number; firstName: string }) {
+function ThreadRow({
+  row,
+  tz,
+  off,
+  firstName,
+  enquiry,
+}: {
+  row: Row;
+  tz: string;
+  off: (iso: string) => number;
+  firstName: string;
+  enquiry: { message: string | null; source: string };
+}) {
   const time = fmtDateTime(row.at, tz);
 
   if (row.kind === "alerts") {
@@ -165,20 +251,30 @@ function ThreadRow({ row, tz, off, firstName }: { row: Row; tz: string; off: (is
     const who = [...new Set(row.items.map((x) => x.who ?? x.to))].join(", ");
     const parts = [sms ? `${sms} ${sms === 1 ? "text" : "texts"}` : null, email ? `${email} ${email === 1 ? "email" : "emails"}` : null].filter(Boolean);
     return (
-      <SystemRow time={time} chip={<TimeChip ms={off(row.at)} title={time} />}>
-        <span className="text-faint">
-          Team alerted · {parts.join(", ")} · <span className="text-muted">{who}</span>
-        </span>
-      </SystemRow>
+      <EventPill cat="alert" quiet time={time} chip={<TimeChip ms={off(row.at)} title={time} />}>
+        Team alerted · {parts.join(", ")} · <span className="text-muted">{who}</span>
+      </EventPill>
     );
   }
 
   if (row.kind === "event") {
+    if (row.type === "created" && enquiry.message) {
+      return (
+        <Bubble side="left" tone="customer" meta={<>{firstName} · {enquiry.source}</>} time={time} chip={<TimeChip ms={0} title={time} />}>
+          {enquiry.message}
+        </Bubble>
+      );
+    }
     if (row.type === "note") {
       return (
-        <div className="mx-auto w-full max-w-[34rem] rounded-xl border border-line bg-paper px-4 py-3">
-          <div className="mb-1 flex items-center justify-between gap-3 text-[12px] text-faint">
-            <span>Note{row.who ? ` · ${row.who}` : ""}</span>
+        <div className="mx-auto w-full max-w-[30rem] rounded-[14px] bg-[#fffbea] px-4 py-3 shadow-[inset_0_0_0_1px_#f1e7b8]">
+          <div className="mb-1 flex items-center justify-between gap-3 text-[12px] text-[#7a6a1f]">
+            <span className="flex items-center gap-1.5">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M3 2.5h7l3 3V13a.5.5 0 0 1-.5.5h-9.5A.5.5 0 0 1 2.5 13V3a.5.5 0 0 1 .5-.5ZM5.5 7h5M5.5 9.8h3.5" />
+              </svg>
+              Team note{row.who ? ` · ${row.who}` : ""}
+            </span>
             <TimeChip ms={off(row.at)} title={time} />
           </div>
           <p className="text-[14px] leading-6 whitespace-pre-wrap text-ink">{String(row.data.note ?? "")}</p>
@@ -194,11 +290,11 @@ function ThreadRow({ row, tz, off, firstName }: { row: Row; tz: string; off: (is
     }
     const alert = ALERT_EVENTS.has(row.type);
     return (
-      <SystemRow time={time} chip={<TimeChip ms={off(row.at)} title={time} tone={alert ? "late" : "plain"} />}>
-        <span className={alert ? "text-negative" : "text-muted"}>{EVENT_TEXT[row.type] ?? label(row.type)}</span>
+      <EventPill cat={catOf(row.type)} quiet={!KEY_EVENTS.has(row.type)} time={time} chip={<TimeChip ms={off(row.at)} title={time} tone={alert ? "late" : "plain"} />}>
+        <span className={alert ? "text-negative" : "text-ink"}>{EVENT_TEXT[row.type] ?? label(row.type)}</span>
         <EventDetail type={row.type} data={row.data} />
         {row.who ? <span className="text-faint"> · {row.who}</span> : null}
-      </SystemRow>
+      </EventPill>
     );
   }
 
@@ -213,7 +309,7 @@ function ThreadRow({ row, tz, off, firstName }: { row: Row; tz: string; off: (is
       tone={inbound ? "customer" : row.automated ? "auto" : "staff"}
       meta={
         <>
-          {inbound ? `${firstName} · ${channel}` : `${row.automated ? "Automatic" : "Staff"} ${channel}`}
+          {inbound ? `${firstName} · ${channel}` : `${row.automated ? "Automatic" : "You"} · ${channel}`}
           {!inbound ? (
             <>
               {" · "}
@@ -231,14 +327,18 @@ function ThreadRow({ row, tz, off, firstName }: { row: Row; tz: string; off: (is
   );
 }
 
-function SystemRow({ children, chip, time }: { children: React.ReactNode; chip: React.ReactNode; time: string }) {
+/** A thing that happened (not a message): small icon, one line, centred. */
+function EventPill({ children, chip, time, cat, quiet }: { children: React.ReactNode; chip: React.ReactNode; time: string; cat: Cat; quiet?: boolean }) {
   return (
-    <div className="flex items-start justify-center gap-2 px-2 text-center text-[13px] leading-5">
-      <span className="pt-px">{chip}</span>
-      <span className="min-w-0">
-        {children}
-        <span className="sr-only"> at {time}</span>
-      </span>
+    <div className="flex justify-center px-1">
+      <div className={`inline-flex max-w-full items-start gap-2 rounded-[14px] py-1 pr-2.5 pl-1 text-left text-[13px] leading-5 ${quiet ? "text-faint" : "bg-paper/70"}`}>
+        <CatIcon cat={cat} />
+        <span className="min-w-0 pt-px">
+          {children}
+          <span className="sr-only"> at {time}</span>
+        </span>
+        <span className="hidden flex-none pt-px sm:inline-flex">{chip}</span>
+      </div>
     </div>
   );
 }
@@ -258,15 +358,25 @@ function Bubble({
   chip: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const fill = tone === "customer" ? "border border-control bg-paper text-ink" : tone === "auto" ? "bg-dusk text-ink" : "bg-ink text-white";
+  const fill =
+    tone === "customer"
+      ? "bg-white text-ink shadow-[inset_0_0_0_1px_var(--color-control)]"
+      : tone === "auto"
+        ? "bg-[#eaf0fd] text-ink"
+        : "bg-action text-white";
   return (
-    <div className={`flex max-w-[88%] flex-col sm:max-w-[78%] ${side === "right" ? "items-end self-end" : "items-start self-start"}`}>
+    <div className={`flex max-w-[88%] flex-col sm:max-w-[80%] ${side === "right" ? "items-end self-end" : "items-start self-start"}`}>
       <div className={`mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-faint ${side === "right" ? "justify-end" : ""}`}>
+        {tone === "auto" ? (
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="text-[#5b3cc4]">
+            <path d="M9 1.8 3.5 9h4L7 14.2 12.5 7h-4Z" />
+          </svg>
+        ) : null}
         <span>{meta}</span>
         <span className="num">{time}</span>
         <span className="hidden sm:inline-flex">{chip}</span>
       </div>
-      <div className={`rounded-xl px-3.5 py-2.5 text-[15px] ${side === "right" ? "rounded-tr-md" : "rounded-tl-md"} leading-6 whitespace-pre-wrap break-words ${fill}`}>{children}</div>
+      <div className={`rounded-[18px] px-4 py-2.5 text-[15px] ${side === "right" ? "rounded-br-md" : "rounded-bl-md"} leading-6 whitespace-pre-wrap break-words ${fill}`}>{children}</div>
     </div>
   );
 }
@@ -286,6 +396,25 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
         {data.note ? ` — ${String(data.note)}` : ""}
       </span>
     );
+  if (type.startsWith("quote_") && data.title) {
+    const usd = (n: unknown) => (typeof n === "number" ? `$${n.toLocaleString("en-US")}` : null);
+    const price =
+      type === "quote_accepted"
+        ? [data.option, usd(data.amount)].filter(Boolean).join(" at ")
+        : type === "quote_sent" && data.low != null
+          ? data.high != null && data.high !== data.low
+            ? `${usd(data.low)}–${usd(data.high)}`
+            : usd(data.low)
+          : type === "quote_declined" && data.reason
+            ? label(data.reason)
+            : null;
+    return (
+      <span className="text-faint">
+        : <span className="text-ink">{String(data.title)}</span>
+        {price ? ` · ${price}` : ""}
+      </span>
+    );
+  }
   if (type === "duplicate_enquiry" && data.message) return <span className="block text-ink">{String(data.message)}</span>;
   return null;
 }

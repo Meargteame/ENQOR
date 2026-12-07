@@ -130,7 +130,8 @@ describe("settings", () => {
     expect(s.slaMinutes).toBe(5);
     expect(s.templates.ack_sms_open).toBe("Custom");
     expect(s.templates.missed_call_sms).toBe(DEFAULT_SETTINGS.templates.missed_call_sms);
-    expect(s.sequences.quoteSent.enabled).toBe(false);
+    expect(s.sequences.quoteSent.enabled).toBe(true);
+    expect(s.quotes).toEqual({ validDays: 30, nudgeDays: 3 });
   });
 });
 
@@ -178,5 +179,20 @@ describe("on-call shifts", () => {
     expect(r.scheduledOnCall(new Date("2026-12-03T09:00:00Z"), tz, { useSchedule: true, days })).toBe("u1");
     expect(r.scheduledOnCall(new Date("2026-12-03T19:00:00Z"), tz, { useSchedule: true, days })).toBeNull();
     expect(r.scheduledOnCall(new Date("2026-12-03T19:00:00Z"), tz, { useSchedule: false, days })).toBeUndefined();
+  });
+});
+
+describe("quotes", () => {
+  it("prices and nudges", async () => {
+    const r = await import("@/lib/workflows/rules");
+    expect(r.quoteLow([{ amount: 8900 }, { amount: null }, { amount: 6400 }])).toBe(6400);
+    expect(r.quoteHigh([{ amount: 8900 }, { amount: 6400 }])).toBe(8900);
+    expect(r.quoteLow([{ amount: null }])).toBeNull();
+    const now = new Date("2026-12-10T12:00:00Z");
+    const q = { status: "sent", sent_at: "2026-12-06T12:00:00Z", responded_at: null };
+    expect(r.quoteNeedsNudge(q, null, now, 3)).toBe(true);
+    expect(r.quoteNeedsNudge(q, "2026-12-09T12:00:00Z", now, 3)).toBe(false); // someone called yesterday
+    expect(r.quoteNeedsNudge({ ...q, responded_at: "2026-12-07T00:00:00Z" }, null, now, 3)).toBe(false);
+    expect(r.quoteNeedsNudge({ ...q, status: "accepted" }, null, now, 3)).toBe(false);
   });
 });

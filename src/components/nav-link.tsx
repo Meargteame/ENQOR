@@ -47,6 +47,17 @@ const ICONS: Record<string, { tile: string; body: React.ReactNode; line: React.R
       </>
     ),
   },
+  quotes: {
+    tile: "bg-[#ecf3d2] text-[#557200]",
+    body: <path d="M4.5 2h7.5l3.5 3.5V18h-11Z" />,
+    line: (
+      <>
+        <path d="M4.5 2h7.5l3.5 3.5V18h-11Z" />
+        <path d="M12 2v3.5h3.5" />
+        <path d="M12 9.3c-.4-.6-1.1-.9-1.9-.9-1.1 0-1.8.6-1.8 1.3 0 1.8 3.8 1 3.8 2.8 0 .8-.8 1.4-2 1.4-.8 0-1.6-.4-2-1M10.1 7.4v1M10.1 13.9v1" />
+      </>
+    ),
+  },
   tasks: {
     tile: "bg-[#fbf0c9] text-[#8a6100]",
     body: <rect x="3" y="3.5" width="14" height="14" rx="2.5" />,
@@ -84,6 +95,22 @@ const ICONS: Record<string, { tile: string; body: React.ReactNode; line: React.R
         <path d="M4.5 14.2V9a5.5 5.5 0 0 1 11 0v5.2l1.3 1.3H3.2Z" />
         <path d="M8.2 17.6a2 2 0 0 0 3.6 0" />
         <path d="M1.6 6.2a8 8 0 0 1 1.9-3.4M18.4 6.2a8 8 0 0 0-1.9-3.4" />
+      </>
+    ),
+  },
+  integrations: {
+    tile: "bg-[#fbe3ec] text-[#a12a5e]",
+    body: (
+      <>
+        <rect x="2" y="2.5" width="7" height="7" rx="2" />
+        <rect x="11" y="10.5" width="7" height="7" rx="2" />
+      </>
+    ),
+    line: (
+      <>
+        <rect x="2" y="2.5" width="7" height="7" rx="2" />
+        <rect x="11" y="10.5" width="7" height="7" rx="2" />
+        <path d="M9 6h3.5a2 2 0 0 1 2 2v2.5M11 14H7.5a2 2 0 0 1-2-2V9.5" />
       </>
     ),
   },

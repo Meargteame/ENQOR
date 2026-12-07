@@ -2,11 +2,19 @@ import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/admin";
 import { resolveSettings } from "@/lib/settings";
-import { SOURCE_LABEL, type Lead, type LeadSource } from "@/lib/types";
-import { EmptyState, Meter, PageHeader, SegmentedLinks, fmtDuration, money } from "@/components/ui";
+import { DECLINE_LABEL, SOURCE_LABEL, type DeclineReason, type Lead, type LeadSource, type Quote } from "@/lib/types";
+import { EmptyState, Meter, PageHeader, SegmentedLinks, StatTiles, fmtDuration, money } from "@/components/ui";
 import { KpiStrip, type Kpi } from "./_components/kpi-strip";
 import { BarRows, CHART, DailyChart, Swatch, type DayPoint } from "./_components/charts";
 import { addDays, dayKey, shortDay, startOfDay } from "./_components/time";
+import { PanelHead } from "./_components/panel-head";
+import { Funnel } from "./_components/funnel";
+import { RoiCard, SummaryCard } from "./_components/roi-card";
+import { QuoteStats, type QuoteFigures } from "./_components/quote-stats";
+import { TeamTable, type TeamRow } from "./_components/team-table";
+import { toPeople } from "../leads/_components/shared";
+import { quoteLow } from "@/lib/workflows/rules";
+import { previewWeeklySummaryAction, saveRoiCostAction, setWeeklySummaryAction } from "../actions";
 
 export const metadata: Metadata = { title: "Reports" };
 
@@ -26,6 +34,8 @@ type LeadRow = Pick<
   | "quote_sent_at"
   | "quote_amount"
   | "job_value"
+  | "assigned_to"
+  | "booked_at"
 >;
 type MsgRow = { lead_id: string | null; direction: "inbound" | "outbound"; automated: boolean; created_at: string };
 type CallRow = { missed: boolean; recovered_at: string | null; lead_id: string | null; created_at: string; first_callback_at: string | null };
@@ -107,8 +117,17 @@ const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "�
 const nice = (r: string) => r.charAt(0).toUpperCase() + r.slice(1).replace(/_/g, " ");
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
-  const { org } = await requireMember();
+  const { org, membership, perms } = await requireMember();
+  if (!perms.reports) {
+    return (
+      <div>
+        <PageHeader title="Reports" />
+        <EmptyState title="Reports are for owners and admins here">Ask an owner or admin if you need the numbers.</EmptyState>
+      </div>
+    );
+  }
   const tz = org.timezone || "UTC";
+  const settings = resolveSettings(org.settings);
   const asked = Number((await searchParams).days);
   const days = RANGES.includes(asked) ? asked : 30;
 
@@ -124,7 +143,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     fetchAll<LeadRow>((a, b) =>
       db
         .from("leads")
-        .select("id, source, status, lost_reason, created_at, first_response_at, first_human_contact_at, quote_sent_at, quote_amount, job_value")
+        .select("id, source, status, lost_reason, created_at, first_response_at, first_human_contact_at, quote_sent_at, quote_amount, job_value, assigned_to, booked_at")
         .eq("org_id", org.id)
         .gte("created_at", since)
         .order("created_at")
@@ -143,6 +162,39 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     fetchAll<CallRow>((a, b) =>
       db.from("calls").select("missed, recovered_at, lead_id, created_at, first_callback_at").eq("org_id", org.id).gte("created_at", since).order("created_at").range(a, b),
     ),
+  ]);
+
+  // ---- Module 6 data: 12-week trend, quotes, people ----------------------------------------
+  const WEEKS = 12;
+  const dow = (key: string) => new Date(`${key}T12:00:00Z`).getUTCDay();
+  const weekOf = (key: string) => addDays(key, -((dow(key) + 6) % 7));
+  const thisWeek = weekOf(today);
+  const trendFirst = addDays(thisWeek, -7 * (WEEKS - 1));
+  const startIso = new Date(start).toISOString();
+  const nowIso = new Date().toISOString();
+  const [trendLeads, quoteRows, openQuoteRows, memberRows, actorEvents, doneTasks, overdueTasks, lastSummary] = await Promise.all([
+    fetchAll<{ created_at: string; status: string }>((a, b) =>
+      db.from("leads").select("created_at, status").eq("org_id", org.id).gte("created_at", new Date(startOfDay(trendFirst, tz)).toISOString()).order("created_at").range(a, b),
+    ),
+    fetchAll<Quote>((a, b) => db.from("quotes").select("*").eq("org_id", org.id).gte("sent_at", startIso).order("sent_at").range(a, b)),
+    fetchAll<Pick<Quote, "options">>((a, b) => db.from("quotes").select("options").eq("org_id", org.id).eq("status", "sent").order("sent_at").range(a, b)),
+    db.from("memberships").select("user_id, full_name, email, role, notify_email").eq("org_id", org.id).then((r) => r.data ?? []),
+    fetchAll<{ type: string; actor_user_id: string }>((a, b) =>
+      db
+        .from("lead_events")
+        .select("type, actor_user_id")
+        .eq("org_id", org.id)
+        .gte("created_at", startIso)
+        .in("type", ["contact_attempt", "manual_sms", "quote_sent"])
+        .not("actor_user_id", "is", null)
+        .order("created_at")
+        .range(a, b),
+    ),
+    fetchAll<{ done_by: string | null }>((a, b) => db.from("tasks").select("done_by").eq("org_id", org.id).gte("done_at", startIso).order("done_at").range(a, b)),
+    fetchAll<{ assigned_to: string | null }>((a, b) =>
+      db.from("tasks").select("assigned_to").eq("org_id", org.id).is("done_at", null).lt("due_at", nowIso).order("due_at").range(a, b),
+    ),
+    db.from("weekly_summaries").select("created_at").eq("org_id", org.id).order("created_at", { ascending: false }).limit(1).then((r) => r.data?.[0] ?? null),
   ]);
 
   const byLead = new Map<string, MsgRow[]>();
@@ -256,6 +308,86 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     { key: "booked", label: "Booked", value: bookedCallers.length, note: money(bookedCallers.reduce((s, l) => s + value(l), 0)) },
   ];
 
+  // ---- Week by week (always the last 12 weeks, Monday to Sunday) ---------------------------
+  const weekPoints = new Map<string, DayPoint>();
+  for (let i = 0; i < WEEKS; i++) {
+    const key = addDays(trendFirst, 7 * i);
+    weekPoints.set(key, { key, label: shortDay(key), total: 0, booked: 0 });
+  }
+  for (const l of trendLeads) {
+    const p = weekPoints.get(weekOf(dayKey(l.created_at, tz)));
+    if (!p) continue;
+    p.total++;
+    if (l.status === "booked") p.booked++;
+  }
+  const weekly = [...weekPoints.values()];
+  const fullWeeks = weekly.slice(0, -1);
+  const avgWeek = fullWeeks.reduce((s, w) => s + w.total, 0) / Math.max(1, fullWeeks.length);
+  const trendTotal = weekly.reduce((s, w) => s + w.total, 0);
+  const trendBooked = weekly.reduce((s, w) => s + w.booked, 0);
+
+  // ---- Quotes sent in the period ----------------------------------------------------------
+  const qs = quoteRows.filter((q) => q.decline_reason !== "replaced");
+  const qAccepted = qs.filter((q) => q.status === "accepted");
+  const qDeclined = qs.filter((q) => q.status === "declined");
+  const wonAmount = (q: Quote) => Number((q.chosen_option != null ? q.options[q.chosen_option]?.amount : quoteLow(q.options)) ?? 0);
+  const mixCount = { low: 0, mid: 0, top: 0 };
+  for (const q of qAccepted) {
+    if (q.options.length < 2 || q.chosen_option == null) continue;
+    mixCount[q.chosen_option === 0 ? "low" : q.chosen_option === q.options.length - 1 ? "top" : "mid"]++;
+  }
+  const reasonCount = qDeclined.reduce<Record<string, number>>((acc, q) => {
+    const r = q.decline_reason ?? "other";
+    acc[r] = (acc[r] ?? 0) + 1;
+    return acc;
+  }, {});
+  const quoteFigures: QuoteFigures = {
+    sent: qs.length,
+    accepted: qAccepted.length,
+    declined: qDeclined.length,
+    expired: qs.filter((q) => q.status === "expired").length,
+    open: qs.filter((q) => q.status === "sent").length,
+    wonValue: qAccepted.reduce((s, q) => s + wonAmount(q), 0),
+    avgWon: qAccepted.length ? qAccepted.reduce((s, q) => s + wonAmount(q), 0) / qAccepted.length : null,
+    pipelineCount: openQuoteRows.length,
+    pipelineValue: openQuoteRows.reduce((s, q) => s + (quoteLow(q.options) ?? 0), 0),
+    mix: [
+      { key: "low", label: "Lowest price", value: mixCount.low },
+      { key: "mid", label: "Middle option", value: mixCount.mid },
+      { key: "top", label: "Highest price", value: mixCount.top },
+    ].filter((m) => m.key !== "mid" || m.value > 0),
+    reasons: Object.entries(reasonCount)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => ({ key: k, label: DECLINE_LABEL[k as DeclineReason] ?? nice(k), value: v })),
+  };
+
+  // ---- By teammate ------------------------------------------------------------------------
+  const people = toPeople(memberRows);
+  const count = <T,>(xs: T[], f: (x: T) => boolean) => xs.reduce((n, x) => n + (f(x) ? 1 : 0), 0);
+  const teamRow = (key: string, leads: LeadRow[], uid: string | null): TeamRow => {
+    const booked = leads.filter((l) => l.status === "booked");
+    return {
+      key,
+      person: uid ? (people[uid] ?? null) : null,
+      name: uid ? (people[uid]?.name ?? "Former teammate") : "Not assigned",
+      leads: leads.length,
+      medianReach: median(leads.filter((l) => l.first_human_contact_at).map((l) => Math.max(0, ms(l.created_at, l.first_human_contact_at!)))),
+      touches: uid ? count(actorEvents, (e) => e.actor_user_id === uid && e.type !== "quote_sent") : 0,
+      quotes: uid ? count(actorEvents, (e) => e.actor_user_id === uid && e.type === "quote_sent") : 0,
+      booked: booked.length,
+      bookedValue: booked.reduce((s, l) => s + value(l), 0),
+      tasksDone: uid ? count(doneTasks, (t) => t.done_by === uid) : 0,
+      tasksOverdue: uid ? count(overdueTasks, (t) => t.assigned_to === uid) : 0,
+    };
+  };
+  const unassigned = cur.leads.filter((l) => !l.assigned_to);
+  const teamRows: TeamRow[] = [
+    ...memberRows.map((m) => teamRow(m.user_id, cur.leads.filter((l) => l.assigned_to === m.user_id), m.user_id)),
+    ...(unassigned.length ? [teamRow("none", unassigned, null)] : []),
+  ].sort((a, b) => (a.person ? 0 : 1) - (b.person ? 0 : 1) || b.bookedValue - a.bookedValue || b.leads - a.leads);
+  const summaryRecipients = memberRows.filter((m) => m.email && m.notify_email && (m.role === "owner" || m.role === "admin")).length;
+  const canEdit = membership.role !== "staff";
+
   const compareLabel = `vs previous ${days} days`;
   const kpis: Kpi[] = [
     { label: "Enquiries", value: cur.leads.length, hint: `${cur.open} still open`, delta: cmp(countDelta(cur.leads.length, prev.leads.length)) },
@@ -279,6 +411,19 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   ];
 
   const empty = cur.leads.length === 0;
+  const late = cur.firstPerson != null && cur.firstPerson > settings.slaMinutes * 60_000;
+  const Delta = ({ d }: { d: Kpi["delta"] }) =>
+    d ? (
+      <span className="num block text-[12px] text-muted" title={compareLabel}>
+        <span aria-hidden="true" className="mr-1 text-[9px]">{d.dir === "up" ? "▲" : d.dir === "down" ? "▼" : "■"}</span>
+        {d.text} <span className="text-faint">{compareLabel}</span>
+      </span>
+    ) : null;
+  const ico = (d: string) => (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={d} />
+    </svg>
+  );
 
   return (
     <div className="space-y-6">
@@ -304,7 +449,60 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         }
       />
 
-      <KpiStrip items={kpis} compareLabel={compare ? compareLabel : undefined} />
+      <StatTiles
+        items={[
+          {
+            label: "Enquiries",
+            tone: "new",
+            icon: ico("M2 9.5h3.2l1 1.8h3.6l1-1.8H14M2.6 9.5 4.3 3.6c.1-.4.5-.6.9-.6h5.6c.4 0 .8.2.9.6l1.7 5.9V12a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1Z"),
+            value: cur.leads.length,
+            hint: (
+              <>
+                {cur.open} still open
+                <Delta d={kpis[0].delta} />
+              </>
+            ),
+          },
+          {
+            label: "Booked",
+            tone: "money",
+            icon: ico("m3.5 8.5 3 3 6-7"),
+            value: money(cur.bookedValue),
+            hint: (
+              <>
+                {cur.booked.length} {cur.booked.length === 1 ? "job" : "jobs"} · {pct(cur.booked.length, cur.leads.length)} of enquiries
+                <Delta d={kpis[1].delta} />
+              </>
+            ),
+          },
+          {
+            label: "Recovered by follow-up",
+            tone: "repeat",
+            icon: ico("M9 1.8 3.5 9h4L7 14.2 12.5 7h-4Z"),
+            value: money(cur.recoveredValue),
+            hint: (
+              <>
+                {cur.recovered.length} {cur.recovered.length === 1 ? "job" : "jobs"} won back
+                <Delta d={kpis[2].delta} />
+              </>
+            ),
+          },
+          {
+            label: "Time to reach them",
+            tone: late ? "wait" : "calm",
+            icon: ico("M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z"),
+            value: fmtDuration(cur.firstPerson),
+            hint: (
+              <>
+                Median · target {settings.slaMinutes} min
+                <Delta d={kpis[5].delta} />
+              </>
+            ),
+          },
+        ]}
+      />
+
+      <KpiStrip compact items={[kpis[4], kpis[6], kpis[7], kpis[3]]} compareLabel={compare ? compareLabel : undefined} />
 
       {empty ? (
         <EmptyState title={`No enquiries in the last ${days} days.`}>
@@ -313,30 +511,83 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       ) : null}
 
       <div className="grid items-stretch gap-6 lg:grid-cols-3">
-        <section className="panel flex flex-col lg:col-span-2" aria-labelledby="daily-h">
+        <section className="panel relative flex flex-col overflow-hidden lg:col-span-2" aria-labelledby="funnel-h">
+          <span className="halftone-corner" aria-hidden />
+          <PanelHead id="funnel-h" title="From enquiry to booked job" aside={<span className="text-[13px] text-faint">Pills: share of the step before</span>} />
+          <div className="relative flex flex-1 flex-col px-5 pt-5 pb-5">
+            <Funnel stages={funnel} />
+            <p className="mt-auto pt-5 text-[13px] text-faint">
+              <span className="num text-ink">{pct(cur.booked.length, cur.leads.length)}</span> of enquiries were booked. Each step counts leads that reached it or a later one.
+            </p>
+          </div>
+        </section>
+        <div className="flex flex-col gap-6">
+          <RoiCard
+            days={days}
+            recovered={cur.recoveredValue}
+            jobs={cur.recovered.length}
+            monthlyCost={settings.roi.monthlyCost}
+            canEdit={canEdit}
+            save={saveRoiCostAction}
+          />
+          <SummaryCard
+            enabled={settings.weeklySummary.enabled}
+            recipients={summaryRecipients}
+            canEdit={canEdit}
+            toggle={setWeeklySummaryAction}
+            preview={previewWeeklySummaryAction}
+            lastSent={lastSummary ? new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric" }).format(new Date(lastSummary.created_at)) : null}
+          />
+        </div>
+      </div>
+
+      <div className="grid items-stretch gap-6 lg:grid-cols-3">
+        <section className="panel flex flex-col lg:col-span-2 [&:has(#ot-week:checked)_[data-day]]:hidden [&:has(#ot-day:checked)_[data-week]]:hidden" aria-labelledby="over-h">
           <PanelHead
-            id="daily-h"
-            title="Enquiries per day"
+            id="over-h"
+            title="Enquiries over time"
             aside={
-              <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Swatch color={CHART.GREEN}>Booked</Swatch>
                 <Swatch color={CHART.QUIET}>Not booked</Swatch>
+                <span className="flex rounded-full bg-paper p-[3px]" role="radiogroup" aria-label="Group by">
+                  {[
+                    ["ot-day", "Per day", true],
+                    ["ot-week", "Per week", false],
+                  ].map(([id, label, on]) => (
+                    <label
+                      key={String(id)}
+                      className="inline-flex h-7 cursor-pointer items-center rounded-full px-3 text-[12px] text-muted has-[:checked]:bg-white has-[:checked]:text-ink has-[:checked]:shadow-[0_0_0_1px_var(--color-line)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-data"
+                    >
+                      <input type="radio" name="ot" id={String(id)} defaultChecked={Boolean(on)} className="sr-only" />
+                      {label}
+                    </label>
+                  ))}
+                </span>
               </span>
             }
           />
-          <div className="flex-1 px-5 pt-4 pb-5">
-            <p className="mb-3 text-[13px] text-faint">
-              Busiest day <span className="text-ink">{busiest && busiest.total ? busiest.label : "—"}</span>
-              {busiest && busiest.total ? (
-                <>
-                  {" "}
-                  with <span className="num text-ink">{busiest.total}</span>
-                </>
-              ) : null}
-              {" · "}
-              <span className="num text-ink">{(cur.leads.length / days).toFixed(1)}</span> a day on average
-            </p>
-            <DailyChart data={daily} title={`Enquiries per day, last ${days} days`} />
+          <div className="flex-1 px-5 pt-4 pb-5" data-day="">
+              <p className="mb-3 text-[13px] text-faint">
+                Busiest day <span className="text-ink">{busiest && busiest.total ? busiest.label : "—"}</span>
+                {busiest && busiest.total ? (
+                  <>
+                    {" "}
+                    with <span className="num text-ink">{busiest.total}</span>
+                  </>
+                ) : null}
+                {" · "}
+                <span className="num text-ink">{(cur.leads.length / days).toFixed(1)}</span> a day on average
+              </p>
+              <DailyChart data={daily} title={`Enquiries per day, last ${days} days`} />
+          </div>
+          <div className="flex-1 px-5 pt-4 pb-5" data-week="">
+              <p className="mb-3 text-[13px] text-faint">
+                Last {WEEKS} weeks, Monday to Sunday: <span className="num text-ink">{trendTotal}</span> {trendTotal === 1 ? "enquiry" : "enquiries"}, about{" "}
+                <span className="num text-ink">{avgWeek.toFixed(1)}</span> a week · <span className="num text-ink">{pct(trendBooked, trendTotal)}</span> booked. This week so far:{" "}
+                <span className="num text-ink">{weekly.at(-1)?.total ?? 0}</span>.
+              </p>
+              <DailyChart data={weekly} title={`Enquiries per week, last ${WEEKS} weeks`} unit="week" lastLabel="This week" />
           </div>
         </section>
 
@@ -369,52 +620,9 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         </section>
       </div>
 
-      <div className="grid items-stretch gap-6 lg:grid-cols-2">
-        <section className="panel" aria-labelledby="funnel-h">
-          <PanelHead id="funnel-h" title="From enquiry to booked job" aside={<span className="text-[13px] text-faint">% of previous step</span>} />
-          <div className="px-5 py-5">
-            <ol className="space-y-5">
-              {funnel.map((f, i) => {
-                const prevStep = i ? funnel[i - 1].value : null;
-                return (
-                  <li key={f.key}>
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span className="text-[14px] text-ink">
-                        <span className="num mr-2 text-[12px] text-faint">0{i + 1}</span>
-                        {f.label}
-                      </span>
-                      <span className="num text-[14px] text-ink">
-                        {f.value}
-                        <span className="ml-2 inline-block w-11 text-right text-[13px] text-faint">{prevStep === null ? "" : pct(f.value, prevStep)}</span>
-                      </span>
-                    </div>
-                    <svg className="mt-2 block h-6 w-full" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label={`${f.label}: ${f.value}`}>
-                      <rect x="0" y="0" width="100" height="10" rx="0.8" ry="1.7" fill="#f5f2ea" />
-                      <rect x="0" y="0" width={cur.leads.length ? (f.value / cur.leads.length) * 100 : 0} height="10" rx="0.8" ry="1.7" fill={f.key === "booked" ? CHART.GREEN : CHART.QUIET} />
-                    </svg>
-                  </li>
-                );
-              })}
-            </ol>
-            <p className="mt-5 text-[13px] text-faint">
-              Overall <span className="num text-ink">{pct(cur.booked.length, cur.leads.length)}</span> of enquiries were booked. Each step counts leads that reached it or a
-              later one.
-            </p>
-          </div>
-        </section>
-
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <section className="panel" aria-labelledby="speed-h">
           <PanelHead id="speed-h" title="Time until a person reached them" aside={<span className="text-[13px] text-faint">Leads</span>} />
-          <div className="grid grid-cols-2 border-b border-line">
-            <div className="px-5 py-4">
-              <div className="text-[13px] text-muted">Median first automatic reply</div>
-              <div className="num mt-1.5 text-[24px] leading-none tracking-[-0.02em] text-ink">{fmtDuration(cur.firstAuto)}</div>
-            </div>
-            <div className="border-l border-line px-5 py-4">
-              <div className="text-[13px] text-muted">Median first person</div>
-              <div className="num mt-1.5 text-[24px] leading-none tracking-[-0.02em] text-ink">{fmtDuration(cur.firstPerson)}</div>
-            </div>
-          </div>
           <div className="px-5 py-5">
             <BarRows
               title="Leads by time until a person reached them"
@@ -428,14 +636,41 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
               }))}
             />
             <p className="mt-5 text-[13px] text-faint">
-              From the moment the enquiry arrived to the first call, text or email from a person. Your alert fires after {resolveSettings(org.settings).slaMinutes} business minutes without one.
+              From the moment the enquiry arrived to the first call, text or email from a person. Your alert fires after {settings.slaMinutes} business minutes without one.
             </p>
           </div>
         </section>
+        <section className="panel" aria-labelledby="lost-h">
+          <PanelHead id="lost-h" title="Why leads were lost" aside={<span className="num text-[13px] text-faint">{cur.lost.length} lost</span>} />
+          {lostReasons.length ? (
+            <ul className="divide-y divide-rule px-5">
+              {lostReasons.map(([r, n]) => (
+                <li key={r} className="py-3">
+                  <div className="flex items-baseline justify-between gap-3 text-[14px]">
+                    <span className="text-ink">{nice(r)}</span>
+                    <span className="num text-ink">
+                      {n}
+                      <span className="ml-2 text-[13px] text-faint">{pct(n, cur.lost.length)}</span>
+                    </span>
+                  </div>
+                  <svg className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-paper" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
+                    <rect x="0" y="0" width={(n / maxLost) * 100} height="10" fill={CHART.QUIET} />
+                  </svg>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="px-5 py-5 text-[15px] text-muted">No lost leads recorded in this period.</p>
+          )}
+        </section>
       </div>
 
-      <div className="grid items-start gap-6 lg:grid-cols-3">
-        <section className="panel lg:col-span-2" aria-labelledby="src-h">
+      <QuoteStats q={quoteFigures} days={days} />
+
+      <TeamTable rows={teamRows} days={days} target={settings.slaMinutes * 60_000} />
+
+      <div>
+        <section className="panel" aria-labelledby="src-h">
           <PanelHead id="src-h" title="Where enquiries came from" aside={<span className="num text-[13px] text-faint">{sources.length} sources</span>} />
           {sources.length ? (
             <div className="overflow-x-auto">
@@ -475,30 +710,6 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             <p className="px-5 py-5 text-[15px] text-muted">No enquiries in this period.</p>
           )}
         </section>
-
-        <section className="panel" aria-labelledby="lost-h">
-          <PanelHead id="lost-h" title="Why leads were lost" aside={<span className="num text-[13px] text-faint">{cur.lost.length} lost</span>} />
-          {lostReasons.length ? (
-            <ul className="divide-y divide-rule px-5">
-              {lostReasons.map(([r, n]) => (
-                <li key={r} className="py-3">
-                  <div className="flex items-baseline justify-between gap-3 text-[14px]">
-                    <span className="text-ink">{nice(r)}</span>
-                    <span className="num text-ink">
-                      {n}
-                      <span className="ml-2 text-[13px] text-faint">{pct(n, cur.lost.length)}</span>
-                    </span>
-                  </div>
-                  <svg className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-paper" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
-                    <rect x="0" y="0" width={(n / maxLost) * 100} height="10" fill={CHART.QUIET} />
-                  </svg>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="px-5 py-5 text-[15px] text-muted">No lost leads recorded in this period.</p>
-          )}
-        </section>
       </div>
 
       <p className="max-w-3xl text-[13px] leading-5 text-faint">
@@ -509,15 +720,3 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     </div>
   );
 }
-
-function PanelHead({ id, title, aside }: { id: string; title: string; aside?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-5 py-4">
-      <h2 id={id} className="h2">
-        {title}
-      </h2>
-      {aside}
-    </div>
-  );
-}
-

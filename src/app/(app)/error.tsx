@@ -1,9 +1,14 @@
 "use client";
 import Link from "next/link";
 import { useEffect } from "react";
+import { reportClientError } from "@/components/error-reporter";
 
 export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  useEffect(() => console.error(error), [error]);
+  useEffect(() => {
+    console.error(error);
+    // Server errors (with a digest) were recorded on the server; this catches errors from the browser.
+    reportClientError(error);
+  }, [error]);
   // In production Next hides server error messages; our own validation messages are still useful in dev.
   const message = error.message && !error.message.startsWith("An error occurred in the Server Components render")
     ? error.message

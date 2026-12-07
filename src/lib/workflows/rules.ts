@@ -294,3 +294,30 @@ export function scheduledOnCall(date: Date, tz: string, onCall: OrgSettings["onC
   if (!onCall.useSchedule) return undefined;
   return onCall.days[onCallDay(date, tz)] ?? null;
 }
+
+/** The lowest priced option on a quote ("from $X"), or null when nothing is priced. */
+export function quoteLow(options: Array<{ amount: number | null }>): number | null {
+  const xs = options.map((o) => o.amount).filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+  return xs.length ? Math.min(...xs) : null;
+}
+
+/** The highest priced option on a quote, or null when nothing is priced. */
+export function quoteHigh(options: Array<{ amount: number | null }>): number | null {
+  const xs = options.map((o) => o.amount).filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+  return xs.length ? Math.max(...xs) : null;
+}
+
+/**
+ * A sent quote needs a nudge when the customer hasn't answered and nobody on the team has been in
+ * touch for `nudgeDays` (counting from whichever is later: the quote going out or the last contact).
+ */
+export function quoteNeedsNudge(
+  q: { status: string; sent_at: string | null; responded_at: string | null },
+  lastContactAt: string | null,
+  now: Date,
+  nudgeDays: number,
+): boolean {
+  if (q.status !== "sent" || !q.sent_at || q.responded_at) return false;
+  const from = lastContactAt && lastContactAt > q.sent_at ? lastContactAt : q.sent_at;
+  return now.getTime() - new Date(from).getTime() >= nudgeDays * 86_400_000;
+}

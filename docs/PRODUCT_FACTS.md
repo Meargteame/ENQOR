@@ -30,7 +30,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 
 ## Follow-up sequences, replies and urgent words
 - Two editable follow-up sequences in Settings → Follow-ups: "New enquiries nobody has reached" (starts when
-  an enquiry arrives) and "Quotes waiting for an answer" (starts when a lead is marked Quote sent). Each has
+  an enquiry arrives) and "Quotes waiting for an answer" (starts when a quote is marked sent). Each has
   up to 6 steps: after N hours or days, send a text or an email, with its own message and a live preview.
   Automated texts always carry "Reply STOP to opt out." Quiet hours, no-Sunday and the daily follow-up text
   limit still apply (instant replies and visit texts don't count toward that limit).
@@ -42,6 +42,18 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - Any reply (text or email) containing an urgent word flags the lead urgent; if nobody has reached them
   yet it moves to the 10-minute target. The alert starts with "URGENT".
 - Urgent words are editable in Settings → Urgent words, with a box to test a message against them.
+
+## Quotes
+- Each lead can have quotes with up to 3 priced options (e.g. Good / Better / Best), a valid-until date
+  (default 30 days, set per quote) and a status: draft, sent, accepted, declined, expired. The business sends
+  the quote itself as usual; ENQOR records it, tracks it and follows up. ENQOR does not send the quote
+  document and cannot tell whether the customer opened it.
+- "They said yes" books the lead at the chosen option's price. "They said no" records why (price, went with
+  someone else, timing, not a fit, stopped responding, other) and can close the lead as lost.
+- Sent quotes expire automatically on their date. A quote is flagged "Needs a nudge" when there's been no
+  reply and no call or text from the team for 3 days (configurable).
+- The Quotes page shows the value waiting on an answer, quotes needing a nudge, quotes expiring this week,
+  quotes won in the last 30 days, and open quotes grouped by age.
 
 ## On call and escalation
 - Settings → On call & escalation. A weekly on-call schedule (one person per day; each shift runs midday to
@@ -113,7 +125,9 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 
 ## Follow-ups
 - New-lead sequence: one follow-up text **24 hours** later if nobody has reached them (only with SMS consent).
-- Quote sequence (off by default): text at 24 h, email at 72 h, text at 7 days after "quote sent".
+- Quote sequence (on by default for new businesses): text at 24 h, email at 72 h, text at 7 days after a
+  quote is marked sent. It stops when the customer replies, says yes or no, the quote expires, a revised
+  quote goes out, or they text STOP.
 - Quiet hours **8 PM – 8 AM** (configurable): follow-ups wait. No follow-ups on **Sundays**. At most
   **1 automatic follow-up text per day** per lead. Instant replies to someone who just contacted you are
   allowed even in the evening.
@@ -125,6 +139,10 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   working; nothing is lost (held jobs resume).
 - Per-lead automation pause/resume.
 - Templates for every message are editable. Team roles: owner, admin, staff. Multiple businesses per account.
+- What staff can do is set per business (Settings → What staff can do). Owners and admins can always do
+  everything. Staff can be limited to their own leads (plus new leads nobody has taken), kept out of Reports
+  and money totals, stopped from marking leads booked or lost, from editing customer records, and from
+  deleting leads (off by default). Takes effect straight away.
 - Demo mode: texts/emails are logged on the lead instead of sent.
 
 ## Reports
@@ -132,7 +150,20 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   median first reply, median time to first person, automatic messages sent, missed calls (and how many
   were called back or replied), enquiries by source with booked rate, reasons for lost leads.
 
+- Reports also show: enquiries week by week for the last 12 weeks; quote win rate, value won, value waiting
+  on an answer, quote outcomes, which option customers pick, and why they said no; a "By teammate" table
+  (leads, median time to reach, calls and texts, quotes sent, booked, follow-ups done and overdue); and a
+  return card comparing recovered value with what the business says it pays for ENQOR (entered by an owner).
+- A weekly email goes to owners and admins (with email alerts on) every Monday morning with last week's
+  numbers. It can be turned off on the Reports page.
 ## Safety and data
+- Change history (Settings → Change history, owners and admins only): who changed settings, the team or
+  customer records, and which leads were deleted, with before → after values. Entries can't be edited or
+  removed in the app.
+- API keys (Integrations page, owners and admins): a server can send enquiries with a key instead of the
+  form key. Keys are shown once, stored hashed, and can be revoked at once.
+- Unexpected errors are recorded and the people running ENQOR are alerted; a health check reports
+  whether the database and the job runner are working.
 - Twilio webhook signatures are verified (in live mode). Row-level security in Postgres isolates each
   business's data. Consent text and timestamp are stored per lead. Every message and event is logged
   on the lead's history.

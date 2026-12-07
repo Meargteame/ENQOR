@@ -2,8 +2,10 @@ import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { captureEnquiry, loadOrgByKey } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
-import { SERVICE_TYPES, LEAD_SOURCES } from "@/lib/types";
+import { SERVICE_TYPES, LEAD_SOURCES, type Organization } from "@/lib/types";
+import { verifyApiKey } from "@/lib/integrations/api-keys";
 
+// Authorization is deliberately not an allowed header: API keys are for servers, not browsers.
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -11,7 +13,7 @@ const cors = {
 };
 
 const Body = z.object({
-  key: z.string().min(8),
+  key: z.string().min(8).optional(), // form key; not needed with an API key
   name: z.string().max(120).optional().nullable(),
   phone: z.string().max(40).optional().nullable(),
   email: z.string().max(200).optional().nullable(),
@@ -29,12 +31,21 @@ export function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: cors });
 }
 
-/** Public capture endpoint used by the hosted form and by embeds on the client's website. */
+/**
+ * Capture endpoint. Browsers (hosted form, website embeds) send the business's form key; servers can
+ * instead send `Authorization: Bearer enq_live_…` (an API key from Integrations).
+ */
 export async function POST(req: Request) {
+  let keyOrg: Organization | null = null;
+  if (req.headers.get("authorization")) {
+    const r = await verifyApiKey(req);
+    if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: 401, headers: cors });
+    keyOrg = r.org;
+  }
   const type = req.headers.get("content-type") ?? "";
   const raw = type.includes("application/json")
     ? await req.json().catch(() => ({}))
-    : Object.fromEntries((await req.formData()).entries());
+    : Object.fromEntries((await req.formData().catch(() => new FormData())).entries());
   const parsed = Body.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json({ ok: false, error: "Invalid enquiry", issues: parsed.error.issues }, { status: 400, headers: cors });
@@ -44,8 +55,8 @@ export async function POST(req: Request) {
   if (!b.phone && !b.email) {
     return NextResponse.json({ ok: false, error: "Please give a phone number or email." }, { status: 400, headers: cors });
   }
-  const org = await loadOrgByKey(b.key);
-  if (!org) return NextResponse.json({ ok: false, error: "Unknown form key" }, { status: 404, headers: cors });
+  const org = keyOrg ?? (b.key ? await loadOrgByKey(b.key) : null);
+  if (!org) return NextResponse.json({ ok: false, error: b.key ? "Unknown form key" : "Missing form key" }, { status: 404, headers: cors });
 
   const consent = b.sms_consent === true || b.sms_consent === "on" || b.sms_consent === "true";
   const { lead, isNew } = await captureEnquiry(org, {

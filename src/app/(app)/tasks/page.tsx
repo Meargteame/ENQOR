@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
+import { canSeeLead } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
 import type { Lead, Task } from "@/lib/types";
 import { EmptyState, PageHeader, SegmentedLinks, StatTiles, fmtPhone } from "@/components/ui";
@@ -17,7 +18,7 @@ const TileIcon = ({ d }: { d: string }) => (
 );
 
 export default async function TasksPage({ searchParams }: { searchParams: Promise<{ who?: string }> }) {
-  const { org, user } = await requireMember();
+  const { org, user, perms } = await requireMember();
   const { who: whoParam } = await searchParams;
   const who = whoParam === "all" ? "all" : "mine";
   const db = adminDb();
@@ -36,14 +37,20 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     doneQ,
     db.from("memberships").select("user_id, full_name, email").eq("org_id", org.id),
   ]);
-  const open = (openRows ?? []) as Task[];
-  const done = (doneRows ?? []) as Task[];
+  let open = (openRows ?? []) as Task[];
+  let done = (doneRows ?? []) as Task[];
   const people = toPeople(memberRows ?? []);
 
   const leadIds = [...new Set([...open, ...done].map((t) => t.lead_id))];
   const { data: leadRows } = leadIds.length
-    ? await db.from("leads").select("id, name, phone, email").in("id", leadIds)
-    : { data: [] as Array<Pick<Lead, "id" | "name" | "phone" | "email">> };
+    ? await db.from("leads").select("id, name, phone, email, assigned_to").in("id", leadIds)
+    : { data: [] as Array<Pick<Lead, "id" | "name" | "phone" | "email" | "assigned_to">> };
+  if (!perms.allLeads) {
+    const visible = new Set((leadRows ?? []).filter((l) => canSeeLead(perms, user.id, l)).map((l) => l.id));
+    const ok = (t: Task) => t.assigned_to === user.id || visible.has(t.lead_id);
+    open = open.filter(ok);
+    done = done.filter(ok);
+  }
   const leadName = new Map((leadRows ?? []).map((l) => [l.id, l.name || fmtPhone(l.phone) || l.email || "Unknown caller"]));
 
   const overdue = open.filter((t) => dueState(t.due_at, now, org.timezone) === "overdue");

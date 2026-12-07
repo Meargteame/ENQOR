@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
+import { leadScope } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
 import type { Customer } from "@/lib/types";
 import { EmptyState, PageHeader, StatTiles, fmtPhone, money } from "@/components/ui";
@@ -18,7 +19,8 @@ const TileIcon = ({ d }: { d: string }) => (
 );
 
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { org } = await requireMember();
+  const { org, user, perms } = await requireMember();
+  const scope = leadScope(perms, user.id);
   const { q } = await searchParams;
   const db = adminDb();
 
@@ -30,11 +32,13 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
       [`name.ilike.%${term}%`, `email.ilike.%${term}%`, `address.ilike.%${term}%`, digits.length >= 3 ? `phone.ilike.%${digits}%` : null].filter(Boolean).join(","),
     );
   }
+  const leadsQ = db.from("leads").select("id, customer_id, status, created_at, job_value, quote_amount, service_type").eq("org_id", org.id).not("customer_id", "is", null);
   const [{ data: customerRows }, { data: leadRows }] = await Promise.all([
     query,
-    db.from("leads").select("id, customer_id, status, created_at, job_value, quote_amount, service_type").eq("org_id", org.id).not("customer_id", "is", null).limit(5000),
+    (scope ? leadsQ.or(scope) : leadsQ).limit(5000),
   ]);
-  const customers = (customerRows ?? []) as Customer[];
+  // Staff limited to their own leads only see customers behind those leads.
+  const customers = ((customerRows ?? []) as Customer[]).filter((c) => !scope || (leadRows ?? []).some((l) => l.customer_id === c.id));
   const byCustomer = new Map<string, CustomerLead[]>();
   for (const l of (leadRows ?? []) as CustomerLead[]) {
     const list = byCustomer.get(l.customer_id!) ?? [];

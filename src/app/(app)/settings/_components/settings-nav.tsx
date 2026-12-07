@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 
-export type NavItem = { id: string; label: string; tone?: "danger" };
+export type NavItem = { id: string; label: string; tone?: "danger"; group?: string };
 
 /**
  * Settings sub-navigation: sticky anchor list on desktop, a scrolling chip row on phones.
@@ -29,10 +29,14 @@ export function SettingsNav({ items }: { items: NavItem[] }) {
   return (
     <nav aria-label="Settings sections" className="sticky top-14 z-10 -mx-4 border-b border-line bg-white px-4 sm:-mx-6 sm:px-6 lg:top-8 lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0">
       <ul className="flex gap-1 overflow-x-auto py-2 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:py-0">
-        {items.map((it) => {
+        {items.map((it, i) => {
           const on = it.id === active;
+          const heading = it.group && it.group !== items[i - 1]?.group ? it.group : null;
           return (
             <li key={it.id} className="flex-none">
+              {heading ? (
+                <div className={`hidden px-3 pb-1 text-[12px] text-faint lg:block ${i ? "pt-4" : ""}`}>{heading}</div>
+              ) : null}
               <a
                 href={`#${it.id}`}
                 onClick={() => setActive(it.id)}
