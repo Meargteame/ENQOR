@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
+import { canSeeLead } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
 import type { Appointment, Lead } from "@/lib/types";
 import { EmptyState, PageHeader, SegmentedLinks, StatTiles, fmtPhone } from "@/components/ui";
@@ -18,7 +19,7 @@ const TileIcon = ({ d }: { d: string }) => (
 );
 
 export default async function SchedulePage({ searchParams }: { searchParams: Promise<{ who?: string }> }) {
-  const { org, user } = await requireMember();
+  const { org, user, perms } = await requireMember();
   const { who: whoParam } = await searchParams;
   const who = whoParam === "mine" ? "mine" : "all";
   const db = adminDb();
@@ -37,7 +38,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     doneQ = doneQ.eq("technician_id", user.id);
   }
   const [{ data: rows }, { count: doneWeek }, { data: memberRows }] = await Promise.all([q, doneQ, db.from("memberships").select("user_id, full_name, email").eq("org_id", org.id)]);
-  const appts = (rows ?? []) as Appointment[];
+  let appts = (rows ?? []) as Appointment[];
   const people = toPeople(memberRows ?? []);
   const techOptions = [
     { value: "", label: "No one yet", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
@@ -46,8 +47,12 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
 
   const leadIds = [...new Set(appts.map((a) => a.lead_id))];
   const { data: leadRows } = leadIds.length
-    ? await db.from("leads").select("id, name, phone, email, address").in("id", leadIds)
-    : { data: [] as Array<Pick<Lead, "id" | "name" | "phone" | "email" | "address">> };
+    ? await db.from("leads").select("id, name, phone, email, address, assigned_to").in("id", leadIds)
+    : { data: [] as Array<Pick<Lead, "id" | "name" | "phone" | "email" | "address" | "assigned_to">> };
+  if (!perms.allLeads) {
+    const visible = new Set((leadRows ?? []).filter((l) => canSeeLead(perms, user.id, l)).map((l) => l.id));
+    appts = appts.filter((a) => a.technician_id === user.id || visible.has(a.lead_id));
+  }
   const leads = new Map((leadRows ?? []).map((l) => [l.id, { id: l.id, name: l.name || fmtPhone(l.phone) || l.email || "Unknown caller", address: l.address, phone: l.phone }]));
 
   const needsOutcome = appts.filter((a) => new Date(a.ends_at).getTime() < now.getTime());

@@ -82,6 +82,7 @@ export function OnCallSchedule({
               </li>
             );
           })}
+          <li aria-hidden className="hidden bg-white sm:block" />
         </ul>
       ) : null}
     </div>

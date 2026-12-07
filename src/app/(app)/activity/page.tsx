@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
+import { canSeeLead } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
-import { EmptyState, PageHeader, UnderlineTabs, fmtDateTime, timeAgo } from "@/components/ui";
+import Link from "next/link";
+import { EmptyState, PageHeader, fmtDateTime, timeAgo } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import { resolveAlert, retryJob, runQueueNow } from "../actions";
-import { JobStatus, LeadLink, jobKind, jobNote, jobTitle, type JobRow } from "./_components/jobs";
+import { JobStatus, LeadLink, jobDot, jobKind, jobNote, jobTitle, type JobRow } from "./_components/jobs";
 
 export const metadata: Metadata = { title: "Activity" };
 
@@ -19,13 +21,13 @@ type AlertRow = {
   message: string;
   lead_id: string | null;
   created_at: string;
-  leads: { name: string | null; phone: string | null } | null;
+  leads: { name: string | null; phone: string | null; assigned_to?: string | null } | null;
 };
 
-const JOB_COLS = "id, kind, payload, status, result, last_error, attempts, max_attempts, run_at, updated_at, lead_id, leads(name, phone)";
+const JOB_COLS = "id, kind, payload, status, result, last_error, attempts, max_attempts, run_at, updated_at, lead_id, leads(name, phone, assigned_to)";
 
 export default async function ActivityPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const { org } = await requireMember();
+  const { org, user, perms } = await requireMember();
   const tz = org.timezone || "UTC";
   const db = adminDb();
   const doneSince = new Date(Date.now() - DONE_DAYS * 86_400_000).toISOString();
@@ -33,7 +35,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
   const [alertsRes, failedRes, scheduledRes, doneRes] = await Promise.all([
     db
       .from("alerts")
-      .select("id, severity, kind, message, lead_id, created_at, leads(name, phone)", { count: "exact" })
+      .select("id, severity, kind, message, lead_id, created_at, leads(name, phone, assigned_to)", { count: "exact" })
       .eq("org_id", org.id)
       .is("resolved_at", null)
       .order("created_at", { ascending: false })
@@ -49,15 +51,19 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
       .order("updated_at", { ascending: false })
       .limit(150),
   ]);
-  const alerts = (alertsRes.data ?? []) as unknown as AlertRow[];
-  const failed = (failedRes.data ?? []) as unknown as JobRow[];
-  const scheduled = (scheduledRes.data ?? []) as unknown as JobRow[];
-  const done = (doneRes.data ?? []) as unknown as JobRow[];
+  // Staff limited to their own leads only see activity on those (and business-wide items with no lead).
+  const mine = <T extends { lead_id: string | null; leads: { assigned_to?: string | null } | null }>(rows: T[]) =>
+    perms.allLeads ? rows : rows.filter((r) => !r.lead_id || canSeeLead(perms, user.id, { assigned_to: r.leads?.assigned_to ?? null }));
+  const alerts = mine((alertsRes.data ?? []) as unknown as AlertRow[]);
+  const failed = mine((failedRes.data ?? []) as unknown as JobRow[]);
+  const scheduled = mine((scheduledRes.data ?? []) as unknown as JobRow[]);
+  const done = mine((doneRes.data ?? []) as unknown as JobRow[]);
+  const total = (c: number | null, rows: unknown[]) => (perms.allLeads ? (c ?? rows.length) : rows.length);
   const count = {
-    alerts: alertsRes.count ?? alerts.length,
-    failed: failedRes.count ?? failed.length,
-    scheduled: scheduledRes.count ?? scheduled.length,
-    done: doneRes.count ?? done.length,
+    alerts: total(alertsRes.count, alerts),
+    failed: total(failedRes.count, failed),
+    scheduled: total(scheduledRes.count, scheduled),
+    done: total(doneRes.count, done),
   };
   const held = scheduled.filter((j) => j.status === "pending" && j.result?.startsWith("held")).length;
 
@@ -97,13 +103,13 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
         }
       />
 
-      <UnderlineTabs
-        label="Activity"
+      <TileTabs
+        tab={tab}
         items={[
-          { href: "/activity?tab=alerts", label: "Alerts", count: count.alerts, active: tab === "alerts" },
-          { href: "/activity?tab=failed", label: "Failed", count: count.failed, active: tab === "failed" },
-          { href: "/activity?tab=scheduled", label: "Scheduled", count: count.scheduled, active: tab === "scheduled" },
-          { href: "/activity?tab=done", label: "Done", count: count.done, active: tab === "done" },
+          { key: "alerts", label: "Open alerts", value: count.alerts, hint: count.alerts ? "Need a person" : "All clear", tone: count.alerts ? "late" : "calm", icon: ICONS.alert },
+          { key: "failed", label: "Failed", value: count.failed, hint: count.failed ? "Retry or check the lead" : "Nothing failed", tone: count.failed ? "late" : "calm", icon: ICONS.failed },
+          { key: "scheduled", label: "Scheduled", value: count.scheduled, hint: held ? `${held} held for quiet hours` : "Going out on time", tone: held ? "wait" : "new", icon: ICONS.clock },
+          { key: "done", label: `Done, ${DONE_DAYS} days`, value: count.done, hint: "Sent, checked or skipped", tone: "money", icon: ICONS.done },
         ]}
       />
 
@@ -132,11 +138,16 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
 
 /* ------------------------------------------------------------------------------------ */
 
-const SEVERITY: Record<string, { dot: string; label: string }> = {
-  error: { dot: "bg-negative", label: "Error" },
-  warning: { dot: "bg-wait", label: "Warning" },
-  info: { dot: "bg-faint", label: "Info" },
+const SEVERITY: Record<string, { tile: string; label: string }> = {
+  error: { tile: "bg-negative-bg text-negative", label: "Error" },
+  warning: { tile: "bg-warning-bg text-warning", label: "Warning" },
+  info: { tile: "bg-dusk text-muted", label: "Info" },
 };
+const kindLabel = (k: string) =>
+  k
+    .replace(/[_.]/g, " ")
+    .replace(/\b(sla|sms)\b/gi, (w) => w.toUpperCase())
+    .replace(/^\w/, (c) => c.toUpperCase());
 
 function AlertsList({ alerts, tz }: { alerts: AlertRow[]; tz: string }) {
   if (!alerts.length) {
@@ -148,10 +159,12 @@ function AlertsList({ alerts, tz }: { alerts: AlertRow[]; tz: string }) {
         const sev = SEVERITY[a.severity] ?? SEVERITY.info;
         return (
           <li key={a.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:px-5">
-            <span className={`mt-2 h-2 w-2 rounded-full sm:mt-0 ${sev.dot}`} role="img" aria-label={sev.label} />
+            <span className={`grid h-8 w-8 place-items-center rounded-[9px] ${sev.tile}`} role="img" aria-label={sev.label}>{ICONS.alert}</span>
             <div className="min-w-0">
               <p className="text-[15px] text-ink">{a.message}</p>
               <p className="mt-1 text-[13px] text-faint">
+                <span className="text-muted">{kindLabel(a.kind)}</span>
+                {" · "}
                 <time dateTime={a.created_at} className="num" title={fmtDateTime(a.created_at, tz)}>
                   {fmtDateTime(a.created_at, tz)}
                 </time>
@@ -236,7 +249,7 @@ function clock(iso: string, tz: string) {
   return new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 }
 
-/** Jobs grouped by day: mono time column, what happens, who it's for, status. */
+/** Jobs grouped by day as a trail: time, a dot whose colour is the state, what happens and for whom. */
 function Timeline({ jobs, tz, at }: { jobs: JobRow[]; tz: string; at: "run_at" | "updated_at" }) {
   const groups: Array<{ key: string; jobs: JobRow[] }> = [];
   for (const j of jobs) {
@@ -250,23 +263,25 @@ function Timeline({ jobs, tz, at }: { jobs: JobRow[]; tz: string; at: "run_at" |
   return (
     <div className="space-y-6">
       {groups.map((g) => (
-        <section key={g.key} className="panel" aria-label={dayLabel(g.key, tz)}>
+        <section key={g.key} className="panel overflow-hidden" aria-label={dayLabel(g.key, tz)}>
           <div className="flex items-baseline justify-between border-b border-line px-4 py-3 sm:px-5">
             <h2 className="h2">{dayLabel(g.key, tz)}</h2>
             <span className="num text-[13px] text-faint">{g.jobs.length}</span>
           </div>
-          <ol className="divide-y divide-rule">
+          <ol className="relative py-1">
+            <span className="absolute top-0 bottom-0 left-[calc(1rem+4.25rem+0.75rem+4px)] w-px bg-line sm:left-[calc(1.25rem+5rem+0.75rem+4px)]" aria-hidden />
             {g.jobs.map((j) => {
               const note = jobNote(j);
               const overdue = at === "run_at" && j.status === "pending" && +new Date(j.run_at) < now;
               return (
                 <li
                   key={j.id}
-                  className="grid grid-cols-[4.25rem_minmax(0,1fr)] gap-x-3 px-4 py-3 hover:bg-paper sm:grid-cols-[5.5rem_minmax(0,1fr)_8rem_6.5rem] sm:items-center sm:px-5"
+                  className="relative grid grid-cols-[4.25rem_10px_minmax(0,1fr)] gap-x-3 px-4 py-3 transition-colors hover:bg-[#faf8f3] sm:grid-cols-[5rem_10px_minmax(0,1fr)_8rem_6.5rem] sm:items-center sm:px-5"
                 >
                   <time dateTime={j[at]} className="num pt-px text-[13px] text-muted sm:pt-0" title={fmtDateTime(j[at], tz)}>
                     {clock(j[at], tz)}
                   </time>
+                  <span className={`relative mt-[7px] h-2.5 w-2.5 rounded-full ring-4 ring-white sm:mt-0 ${jobDot(j, now)}`} aria-hidden />
                   <div className="min-w-0">
                     <div className="text-[15px] text-ink">{jobTitle(j)}</div>
                     <p className="mt-0.5 truncate text-[13px] text-faint">
@@ -292,5 +307,50 @@ function Timeline({ jobs, tz, at }: { jobs: JobRow[]; tz: string; at: "run_at" |
         </section>
       ))}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------------------------ */
+
+const I = (d: React.ReactNode) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {d}
+  </svg>
+);
+const ICONS = {
+  alert: I(<><path d="M8 2.2 14.3 13H1.7L8 2.2Z" /><path d="M8 6.5v3M8 11.3v.2" /></>),
+  failed: I(<><circle cx="8" cy="8" r="6" /><path d="m5.8 5.8 4.4 4.4M10.2 5.8l-4.4 4.4" /></>),
+  clock: I(<><circle cx="8" cy="8" r="6" /><path d="M8 4.8V8l2.2 1.4" /></>),
+  done: I(<><circle cx="8" cy="8" r="6" /><path d="m5.4 8.2 1.8 1.8 3.4-3.6" /></>),
+};
+
+type TileItem = { key: Tab; label: string; value: number; hint: string; tone: "late" | "calm" | "wait" | "new" | "money"; icon: React.ReactNode };
+
+/** The four numbers that matter, as tinted tiles that are also the tabs. Tint = state (red needs you, orange held, blue upcoming, green done). */
+function TileTabs({ items, tab }: { items: TileItem[]; tab: Tab }) {
+  return (
+    <nav aria-label="Activity" className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-3.5">
+      {items.map((t) => {
+        const active = t.key === tab;
+        return (
+          <Link
+            key={t.key}
+            href={`/activity?tab=${t.key}`}
+            aria-current={active ? "page" : undefined}
+            className={`tile tile-${t.tone} min-h-[118px] transition-shadow ${active ? "shadow-[0_0_0_2px_var(--color-ink)]" : "hover:shadow-[0_0_0_1px_rgb(37_37_37/0.25)]"}`}
+          >
+            <span aria-hidden="true" className="halftone-corner" />
+            <span className="relative flex items-center gap-2 text-[13px] text-ink">
+              <span className="opacity-70">{t.icon}</span>
+              {t.label}
+            </span>
+            <span className="num relative mt-auto pt-4 text-[30px] leading-none tracking-[-0.02em] text-ink lg:text-[36px]" style={{ fontWeight: 500 }}>
+              {t.value}
+            </span>
+            <span className="relative mt-2 text-[13px] text-muted">{t.hint}</span>
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

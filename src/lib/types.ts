@@ -124,6 +124,8 @@ export interface JobPayload {
   since?: string;
   /** staff_notify: who to tell (an escalation step target). */
   to?: string;
+  /** quote_followup: the quote this nudge is about (stops once it's accepted, declined, expired or answered). */
+  quoteId?: string;
 }
 
 export const STATUS_LABEL: Record<LeadStatus, string> = {
@@ -219,6 +221,53 @@ export interface Task {
   attempts: number;
   last_attempt_at: string | null;
   last_outcome: "reached" | "voicemail" | "no_answer" | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export const QUOTE_STATUSES = ["draft", "sent", "accepted", "declined", "expired"] as const;
+export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
+export const QUOTE_STATUS_LABEL: Record<QuoteStatus, string> = {
+  draft: "Draft",
+  sent: "Sent",
+  accepted: "Accepted",
+  declined: "Declined",
+  expired: "Expired",
+};
+/** Why a customer said no. "replaced" is set automatically when another quote on the lead wins. */
+export const DECLINE_REASONS = ["price", "went_elsewhere", "timing", "not_a_fit", "no_response", "other"] as const;
+export type DeclineReason = (typeof DECLINE_REASONS)[number] | "replaced";
+export const DECLINE_LABEL: Record<DeclineReason, string> = {
+  price: "Price",
+  went_elsewhere: "Went with someone else",
+  timing: "Timing",
+  not_a_fit: "Not a fit",
+  no_response: "Stopped responding",
+  other: "Other",
+  replaced: "Another quote was chosen",
+};
+
+export interface QuoteOption {
+  label: string;
+  amount: number | null;
+  note?: string | null;
+}
+
+export interface Quote {
+  id: string;
+  org_id: string;
+  lead_id: string;
+  customer_id: string | null;
+  title: string;
+  options: QuoteOption[];
+  chosen_option: number | null;
+  status: QuoteStatus;
+  sent_at: string | null;
+  expires_at: string | null;
+  responded_at: string | null;
+  decided_at: string | null;
+  decline_reason: DeclineReason | null;
+  created_by: string | null;
   created_at: string;
   updated_at: string;
 }

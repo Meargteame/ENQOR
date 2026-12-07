@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
 import { runDueJobs } from "@/lib/workflows/runner";
+import { captureError } from "@/lib/monitoring";
 
 export const maxDuration = 60;
 
@@ -13,11 +14,16 @@ async function handle(req: Request) {
   let processed = 0;
   let failed = 0;
   // Drain the queue for up to ~45s.
-  while (Date.now() - started < 45_000) {
-    const r = await runDueJobs(25);
-    processed += r.processed;
-    failed += r.failed;
-    if (r.processed === 0) break;
+  try {
+    while (Date.now() - started < 45_000) {
+      const r = await runDueJobs(25);
+      processed += r.processed;
+      failed += r.failed;
+      if (r.processed === 0) break;
+    }
+  } catch (e) {
+    await captureError(e, { kind: "cron", route: "/api/cron/run" });
+    return NextResponse.json({ error: "runner failed", processed, failed }, { status: 500 });
   }
   return NextResponse.json({ processed, failed, ms: Date.now() - started });
 }

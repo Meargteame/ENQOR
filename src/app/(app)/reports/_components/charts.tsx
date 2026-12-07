@@ -16,8 +16,18 @@ function topRounded(x: number, y: number, w: number, h: number, rx: number, ry: 
 
 export type DayPoint = { key: string; label: string; total: number; booked: number };
 
-/** One column per day, booked part in green at the base, today marked. */
-export function DailyChart({ data, title }: { data: DayPoint[]; title: string }) {
+/** One column per day (or week), booked part in green at the base, the current one marked. */
+export function DailyChart({
+  data,
+  title,
+  unit = "day",
+  lastLabel = "Today",
+}: {
+  data: DayPoint[];
+  title: string;
+  unit?: "day" | "week";
+  lastLabel?: string;
+}) {
   const n = data.length || 1;
   const max = Math.max(1, ...data.map((d) => d.total));
   const gap = n > 60 ? 0.22 : n > 20 ? 0.18 : 0.28;
@@ -39,7 +49,7 @@ export function DailyChart({ data, title }: { data: DayPoint[]; title: string })
           className="absolute inset-x-0 bottom-0 block w-full"
           style={{ height: H }}
           role="img"
-          aria-label={`${title}. ${total} enquiries over ${n} days, most on ${data[peak]?.label ?? "—"} (${data[peak]?.total ?? 0}).`}
+          aria-label={`${title}. ${total} enquiries over ${n} ${unit}s, most ${unit === "week" ? "in the week of" : "on"} ${data[peak]?.label ?? "—"} (${data[peak]?.total ?? 0}).`}
         >
           {data.map((d, i) => {
             const h = d.total ? Math.max(1.5, (d.total / max) * 100) : 0;
@@ -80,13 +90,13 @@ export function DailyChart({ data, title }: { data: DayPoint[]; title: string })
             {data[Math.floor(n / 2)]?.label}
           </span>
         ) : null}
-        <span className="absolute right-0 text-ink" style={{ fontWeight: 500 }}>Today</span>
+        <span className="absolute right-0 text-ink" style={{ fontWeight: 500 }}>{lastLabel}</span>
       </div>
       <table className="sr-only">
         <caption>{title}</caption>
         <thead>
           <tr>
-            <th>Day</th>
+            <th>{unit === "week" ? "Week of" : "Day"}</th>
             <th>Enquiries</th>
             <th>Booked</th>
           </tr>

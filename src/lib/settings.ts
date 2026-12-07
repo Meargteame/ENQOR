@@ -28,6 +28,19 @@ export interface Sequence {
   steps: SequenceStep[];
 }
 
+export interface StaffPermissions {
+  /** See every lead. Off: only leads assigned to them, plus new leads nobody has taken yet. */
+  allLeads: boolean;
+  /** Open Reports and see money totals (booked value, value won, value waiting). */
+  reports: boolean;
+  /** Mark leads booked or lost, and record a customer's yes or no on a quote. */
+  closeLeads: boolean;
+  /** Edit customer records (name, phone, email, address, notes). */
+  editCustomers: boolean;
+  /** Delete leads for good. */
+  deleteLeads: boolean;
+}
+
 export interface OrgSettings {
   businessHours: Record<Day, Window[]>;
   /** No automated customer messages inside this window (local time). */
@@ -51,6 +64,14 @@ export interface OrgSettings {
   onCall: { useSchedule: boolean; days: Record<Day, string | null> };
   /** Max automated follow-up SMS per lead per rolling 24h (replies to inbound excluded). */
   maxFollowupSmsPerDay: number;
+  /** Quotes: how long a sent quote stays valid, and after how many quiet days it needs a nudge. */
+  quotes: { validDays: number; nudgeDays: number };
+  /** Monday-morning email to owners and admins with last week's numbers. */
+  weeklySummary: { enabled: boolean };
+  /** What the business pays for ENQOR per month, entered by the owner (for the ROI card). Null = not set. */
+  roi: { monthlyCost: number | null };
+  /** What staff (not owners or admins) may do. Owners and admins can always do everything. */
+  staff: StaffPermissions;
   emergencyKeywords: string[];
   /**
    * Automatic assignment of new leads. "off": nobody is assigned until someone claims or assigns.
@@ -90,6 +111,10 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   },
   onCall: { useSchedule: false, days: { sun: null, mon: null, tue: null, wed: null, thu: null, fri: null, sat: null } },
   maxFollowupSmsPerDay: 1,
+  quotes: { validDays: 30, nudgeDays: 3 },
+  weeklySummary: { enabled: true },
+  roi: { monthlyCost: null },
+  staff: { allLeads: true, reports: true, closeLeads: true, editCustomers: true, deleteLeads: false },
   assignment: { mode: "off" },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "carbon monoxide", "co alarm", "no hot water", "emergency"],
   templates: {
@@ -135,7 +160,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
       steps: [{ afterHours: 24, channel: "sms", template: "followup_1_sms" }],
     },
     quoteSent: {
-      enabled: false, // enable after validating quote follow-up with the client
+      enabled: true,
       steps: [
         { afterHours: 24, channel: "sms", template: "quote_1_sms" },
         { afterHours: 72, channel: "email", template: "quote_2_email" },
@@ -153,6 +178,10 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     businessHours: { ...DEFAULT_SETTINGS.businessHours, ...(s.businessHours ?? {}) },
     quietHours: { ...DEFAULT_SETTINGS.quietHours, ...(s.quietHours ?? {}) },
     assignment: { ...DEFAULT_SETTINGS.assignment, ...(s.assignment ?? {}) },
+    quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
+    weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },
+    roi: { ...DEFAULT_SETTINGS.roi, ...(s.roi ?? {}) },
+    staff: { ...DEFAULT_SETTINGS.staff, ...(s.staff ?? {}) },
     escalation: {
       steps:
         s.escalation?.steps?.length

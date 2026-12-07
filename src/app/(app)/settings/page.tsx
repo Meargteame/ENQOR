@@ -18,6 +18,7 @@ import {
   saveMember,
   saveEscalation,
   saveSequences,
+  saveStaffPermissions,
   saveTemplates,
   saveUrgentWords,
   simulateInboundEmail,
@@ -34,7 +35,8 @@ import { SequenceEditor, type EditStep } from "./_components/sequence-editor";
 import { UrgentWords } from "./_components/urgent-words";
 import { EscalationLadder, OnCallSchedule } from "./_components/escalation-editor";
 import { AssigneeAvatar, toPeople } from "../leads/_components/shared";
-import { onCallDay, scheduledOnCall } from "@/lib/workflows/rules";
+import { localParts, onCallDay, scheduledOnCall } from "@/lib/workflows/rules";
+import { PERMISSIONS } from "@/lib/permissions";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -160,16 +162,25 @@ export default async function SettingsPage() {
     ...personOptions.map((p) => ({ ...p, value: `person:${p.value}` })),
   ];
 
+  // Same order as the sections on the page.
   const nav: NavItem[] = [
-    { id: "business", label: "Business" },
-    { id: "hours", label: "Hours" },
-    { id: "rules", label: "Response rules" },
-    ...(isAdmin ? [{ id: "sequences", label: "Follow-ups" }, { id: "urgent", label: "Urgent words" }, { id: "escalation", label: "On call & escalation" }] : []),
-    { id: "team", label: "Team" },
-    { id: "sources", label: "Enquiry sources" },
-    ...(isAdmin ? [{ id: "messages", label: "Messages" }, { id: "emergency", label: "Emergency stop", tone: "danger" as const }] : []),
-    ...(isSimulated() ? [{ id: "demo", label: "Demo tools" }] : []),
-    { id: "businesses", label: "Businesses" },
+    { id: "business", label: "Business", group: "Your business" },
+    { id: "hours", label: "Hours", group: "Your business" },
+    { id: "rules", label: "Response rules", group: "Your business" },
+    ...(isAdmin
+      ? [
+          { id: "sequences", label: "Follow-ups", group: "Automation" },
+          { id: "messages", label: "Messages", group: "Automation" },
+          { id: "urgent", label: "Urgent words", group: "Automation" },
+          { id: "escalation", label: "On call & escalation", group: "Automation" },
+          { id: "emergency", label: "Emergency stop", tone: "danger" as const, group: "Automation" },
+        ]
+      : []),
+    { id: "team", label: "Team", group: "People" },
+    { id: "permissions", label: "What staff can do", group: "People" },
+    { id: "sources", label: "Enquiry sources", group: "Connect" },
+    ...(isSimulated() ? [{ id: "demo", label: "Demo tools", group: "Connect" }] : []),
+    { id: "businesses", label: "Businesses", group: "Connect" },
   ];
 
   const saveNote = "Saves business, hours and response rules together.";
@@ -185,13 +196,23 @@ export default async function SettingsPage() {
           </>
         }
         actions={
-          org.automation_paused ? (
-            <a href="#emergency" className="inline-flex"><Badge tone="negative">Automation stopped</Badge></a>
-          ) : (
-            <span className="flex items-center gap-2 text-[13px] text-muted">
-              <span className="h-2 w-2 rounded-full bg-lime" aria-hidden /> Automation running
-            </span>
-          )
+          <>
+            {org.automation_paused ? (
+              <a href="#emergency" className="inline-flex"><Badge tone="negative">Automation stopped</Badge></a>
+            ) : (
+              <span className="flex items-center gap-2 text-[13px] text-muted">
+                <span className="h-2 w-2 rounded-full bg-lime" aria-hidden /> Automation running
+              </span>
+            )}
+            {isAdmin ? (
+              <a href="/settings/history" className="btn-secondary btn-sm ml-2 inline-flex items-center gap-1.5">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.4h2.4M8 5v3.2l2 1.3" />
+                </svg>
+                Change history
+              </a>
+            ) : null}
+          </>
         }
       />
 
@@ -222,7 +243,7 @@ export default async function SettingsPage() {
 
               <Section id="hours" title="Business hours" note="Used for response targets and for what the after-hours reply says. Add a second shift for split days.">
                 <Panel footer={isAdmin ? <Footer note={saveNote}><SubmitButton>Save settings</SubmitButton></Footer> : null}>
-                  <HoursEditor days={DAYS.map(([key, label]) => ({ key, label, windows: s.businessHours[key] }))} />
+                  <HoursEditor days={DAYS.map(([key, label]) => ({ key, label, windows: s.businessHours[key] }))} quiet={s.quietHours} now={localParts(new Date(), org.timezone)} />
                 </Panel>
               </Section>
 
@@ -279,12 +300,34 @@ export default async function SettingsPage() {
                     <SequenceEditor
                       name="quoteSent"
                       title="Quotes waiting for an answer"
-                      trigger="Starts when a lead is marked Quote sent."
-                      stops={["they reply", "booked or lost", "STOP"]}
+                      trigger="Starts when a quote is marked sent. A revised quote starts it again."
+                      stops={["they reply", "they say yes or no", "the quote expires", "STOP"]}
                       initial={editSteps(s.sequences.quoteSent)}
                       sample={sample}
                     />
+                    <RuleRow id="quote_valid_days" title="Quotes are valid for" hint="The usual expiry for a new quote (it can be changed per quote). Expired quotes stop their follow-ups.">
+                      <UnitInput id="quote_valid_days" name="quote_valid_days" min={1} defaultValue={s.quotes.validDays} unit="days" />
+                    </RuleRow>
+                    <RuleRow id="quote_nudge_days" title="Flag a quote that's gone quiet after" hint="No reply from the customer and no call or text from the team. It shows as “Needs a nudge” on the lead and on Quotes.">
+                      <UnitInput id="quote_nudge_days" name="quote_nudge_days" min={1} defaultValue={s.quotes.nudgeDays} unit="days" />
+                    </RuleRow>
                   </div>
+                </Panel>
+              </form>
+            </Section>
+          ) : null}
+
+          {isAdmin ? (
+            <Section id="messages" title="Messages" note="What ENQOR sends for you. Placeholders like {{first_name}} and {{company}} are filled in for each lead.">
+              <form action={saveTemplates}>
+                <Panel
+                  footer={
+                    <Footer note={<>Placeholders: <span className="text-muted">{"{{first_name}} {{name}} {{company}} {{service}} {{phone}} {{when}} {{next_open}} {{link}}"}</span></>}>
+                      <SubmitButton>Save messages</SubmitButton>
+                    </Footer>
+                  }
+                >
+                  <TemplateEditor templates={s.templates} sample={sample} />
                 </Panel>
               </form>
             </Section>
@@ -317,6 +360,36 @@ export default async function SettingsPage() {
             </Section>
           ) : null}
 
+          {isAdmin ? (
+            <Section id="emergency" title="Emergency stop" note="Holds every automatic customer message for this business right away. Staff alerts keep working.">
+              <div className={`overflow-hidden rounded-lg border ${org.automation_paused ? "border-negative bg-negative-bg" : "border-negative/50 bg-white"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-5 p-5 sm:p-6">
+                  <div className="flex min-w-0 items-start gap-3.5">
+                    <span className={`mt-1.5 h-2.5 w-2.5 flex-none rounded-full ${org.automation_paused ? "bg-negative" : "bg-lime"}`} aria-hidden />
+                    <div>
+                      <div className="text-[17px] text-ink" style={{ fontWeight: 500 }}>
+                        {org.automation_paused ? "Stopped. No automatic texts or emails are going to customers." : "Automation is running."}
+                      </div>
+                      <p className="mt-1 text-[14px] text-muted">
+                        {org.automation_paused
+                          ? "Messages that were due are held. Resume when you're ready and they go out again."
+                          : "Use this if a message is wrong or going to the wrong people. You can resume at any time."}
+                      </p>
+                    </div>
+                  </div>
+                  <form action={toggleEmergencyStop}>
+                    <SubmitButton
+                      className={org.automation_paused ? "btn-primary" : "btn bg-negative text-white hover:bg-[#a51d27] active:translate-y-px"}
+                      pending="…"
+                    >
+                      {org.automation_paused ? "Resume automation" : "Stop all automation"}
+                    </SubmitButton>
+                  </form>
+                </div>
+              </div>
+            </Section>
+          ) : null}
+
           <Section id="team" title="Team and alerts" note="In business hours everyone with alerts on is told. After hours, urgent enquiries go to whoever is on call. Escalations go to owners and admins.">
             <Panel
               footer={
@@ -343,6 +416,30 @@ export default async function SettingsPage() {
             >
               <TeamTable rows={teamRows} orgName={org.name} />
             </Panel>
+          </Section>
+
+          <Section
+            id="permissions"
+            title="What staff can do"
+            note={
+              isAdmin
+                ? "Owners and admins can always do everything. These apply to everyone with the Staff role."
+                : "Set by the owners and admins of this business."
+            }
+          >
+            <form action={saveStaffPermissions}>
+              <fieldset disabled={!isAdmin} className="min-w-0">
+                <Panel footer={isAdmin ? <Footer note="Takes effect straight away, also for people signed in now."><SubmitButton>Save</SubmitButton></Footer> : null}>
+                  <div className="divide-y divide-line">
+                    {PERMISSIONS.map((p) => (
+                      <div key={p.key} className="px-5 py-4">
+                        <Toggle name={`perm_${p.key}`} defaultChecked={s.staff[p.key]} title={p.label} hint={p.hint} />
+                      </div>
+                    ))}
+                  </div>
+                </Panel>
+              </fieldset>
+            </form>
           </Section>
 
           <Section id="sources" title="Enquiry sources" note="Share the hosted form, post enquiries from your own website, and point your Twilio number here.">
@@ -380,52 +477,6 @@ export default async function SettingsPage() {
               </div>
             </Panel>
           </Section>
-
-          {isAdmin ? (
-            <Section id="messages" title="Messages" note="What ENQOR sends for you. Placeholders like {{first_name}} and {{company}} are filled in for each lead.">
-              <form action={saveTemplates}>
-                <Panel
-                  footer={
-                    <Footer note={<>Placeholders: <span className="text-muted">{"{{first_name}} {{name}} {{company}} {{service}} {{phone}} {{when}} {{next_open}} {{link}}"}</span></>}>
-                      <SubmitButton>Save messages</SubmitButton>
-                    </Footer>
-                  }
-                >
-                  <TemplateEditor templates={s.templates} sample={sample} />
-                </Panel>
-              </form>
-            </Section>
-          ) : null}
-
-          {isAdmin ? (
-            <Section id="emergency" title="Emergency stop" note="Holds every automatic customer message for this business right away. Staff alerts keep working.">
-              <div className={`overflow-hidden rounded-lg border ${org.automation_paused ? "border-negative bg-negative-bg" : "border-negative/50 bg-white"}`}>
-                <div className="flex flex-wrap items-center justify-between gap-5 p-5 sm:p-6">
-                  <div className="flex min-w-0 items-start gap-3.5">
-                    <span className={`mt-1.5 h-2.5 w-2.5 flex-none rounded-full ${org.automation_paused ? "bg-negative" : "bg-lime"}`} aria-hidden />
-                    <div>
-                      <div className="text-[17px] text-ink" style={{ fontWeight: 500 }}>
-                        {org.automation_paused ? "Stopped. No automatic texts or emails are going to customers." : "Automation is running."}
-                      </div>
-                      <p className="mt-1 text-[14px] text-muted">
-                        {org.automation_paused
-                          ? "Messages that were due are held. Resume when you're ready and they go out again."
-                          : "Use this if a message is wrong or going to the wrong people. You can resume at any time."}
-                      </p>
-                    </div>
-                  </div>
-                  <form action={toggleEmergencyStop}>
-                    <SubmitButton
-                      className={org.automation_paused ? "btn-primary" : "btn bg-negative text-white hover:bg-[#a51d27] active:translate-y-px"}
-                      pending="…"
-                    >
-                      {org.automation_paused ? "Resume automation" : "Stop all automation"}
-                    </SubmitButton>
-                  </form>
-                </div>
-              </div>
-            </Section>
-          ) : null}
 
           {isSimulated() ? (
             <Section id="demo" title="Demo tools" note="Only in demo mode. Nothing is sent; everything is logged on the lead.">
@@ -484,12 +535,38 @@ export default async function SettingsPage() {
   );
 }
 
-/** A settings section: heading, one-line description, then its panel. */
+/** Heading tiles use the same category colours as the lead page and Reports. */
+const ICON: Record<string, { tile: string; d: string }> = {
+  business: { tile: "bg-[#dbe6fb] text-[#1246cc]", d: "M2.5 13.5h11M3.5 13.5V6l4.5-3.5L12.5 6v7.5M6.5 13.5v-4h3v4" },
+  hours: { tile: "bg-[#d9f1ef] text-[#0f6e66]", d: "M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z" },
+  rules: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M3 4.5h10M3 8h6M3 11.5h8M12 8.5v5M9.5 11l2.5 2.5 2.5-2.5" },
+  sequences: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M9 1.8 3.5 9h4L7 14.2 12.5 7h-4Z" },
+  messages: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6.5l-3 2.5V11H4a1.5 1.5 0 0 1-1.5-1.5Z" },
+  urgent: { tile: "bg-[#fbeedd] text-[#9a5b00]", d: "M8 2.5 14 13H2Zm0 4v3m0 1.8v.2" },
+  escalation: { tile: "bg-[#dbe6fb] text-[#1246cc]", d: "M4 7a4 4 0 0 1 8 0c0 3 1.5 4.5 1.5 4.5h-11S4 10 4 7Zm2.5 6.5a1.6 1.6 0 0 0 3 0" },
+  emergency: { tile: "bg-negative-bg text-negative", d: "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5ZM6.2 6.2h3.6v3.6H6.2Z" },
+  team: { tile: "bg-[#dbe6fb] text-[#1246cc]", d: "M6 2.8a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6ZM1.8 13.5c.5-2.3 2.2-3.7 4.2-3.7s3.7 1.4 4.2 3.7M10.8 3a2.2 2.2 0 0 1 0 4.3M12.2 9.9c1 .6 1.8 1.9 2 3.6" },
+  permissions: { tile: "bg-[#dbe6fb] text-[#1246cc]", d: "M4 7.5h8a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1Zm1.5 0V5a2.5 2.5 0 0 1 5 0v2.5" },
+  sources: { tile: "bg-[#fbeedd] text-[#9a5b00]", d: "M2 9.5h3.2l1 1.8h3.6l1-1.8H14M2.6 9.5 4.3 3.6c.1-.4.5-.6.9-.6h5.6c.4 0 .8.2.9.6l1.7 5.9V12a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1Z" },
+  demo: { tile: "bg-paper text-muted", d: "M5 3v10l8-5Z" },
+  businesses: { tile: "bg-paper text-muted", d: "M8 3v10M3 8h10" },
+};
+
+/** A settings section: heading with its icon tile, one-line description, then its panel. */
 function Section({ id, title, note, children }: { id: string; title: string; note?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section id={id} aria-labelledby={`${id}-h`} className="scroll-mt-28 lg:scroll-mt-8">
-      <h2 id={`${id}-h`} className="text-[18px] leading-tight tracking-[-0.015em] text-ink" style={{ fontWeight: 500 }}>{title}</h2>
-      {note ? <p className="mt-1.5 max-w-[68ch] text-[14px] leading-6 text-muted">{note}</p> : null}
+      <div className="flex items-center gap-3">
+        {ICON[id] ? (
+          <span aria-hidden className={`grid h-8 w-8 flex-none place-items-center rounded-full ${ICON[id].tile}`}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d={ICON[id].d} />
+            </svg>
+          </span>
+        ) : null}
+        <h2 id={`${id}-h`} className="text-[18px] leading-tight tracking-[-0.015em] text-ink" style={{ fontWeight: 500 }}>{title}</h2>
+      </div>
+      {note ? <p className={`mt-1.5 max-w-[68ch] text-[14px] leading-6 text-muted ${ICON[id] ? "sm:pl-11" : ""}`}>{note}</p> : null}
       <div className="mt-4">{children}</div>
     </section>
   );

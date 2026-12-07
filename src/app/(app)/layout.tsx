@@ -1,4 +1,5 @@
 import { requireMember } from "@/lib/auth";
+import { leadScope } from "@/lib/permissions";
 import { isSimulated } from "@/lib/env";
 import { adminDb } from "@/lib/supabase/admin";
 import { dateToZonedInput, zonedInputToDate } from "@/lib/workflows/rules";
@@ -7,16 +8,19 @@ import { AppShell } from "@/components/app-shell";
 import { SubmitButton } from "@/components/submit-button";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { org, orgs, membership, user } = await requireMember();
+  const { org, orgs, membership, user, perms } = await requireMember();
   const db = adminDb();
-  const waitingQuery = () =>
-    db
+  const scope = leadScope(perms, user.id);
+  const waitingQuery = () => {
+    const q = db
       .from("leads")
       .select("id, created_at", { count: "exact" })
       .eq("org_id", org.id)
       .eq("status", "new")
       .is("handed_off_at", null)
       .is("first_human_contact_at", null);
+    return scope ? q.or(scope) : q;
+  };
   // Follow-ups due by the end of today (business time zone) for me or nobody in particular.
   const endOfToday = (() => {
     const local = dateToZonedInput(new Date(), org.timezone).slice(0, 10);
@@ -81,6 +85,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       currentOrgId={org.id}
       email={user.email ?? ""}
       role={membership.role}
+      showReports={perms.reports}
       waiting={waiting ?? 0}
       oldestWaitingAt={oldest?.[0]?.created_at ?? null}
       oldestWaitingId={oldest?.[0]?.id ?? null}

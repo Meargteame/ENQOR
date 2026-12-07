@@ -8,8 +8,24 @@ import { ORG_COOKIE, requireLead, requireMember } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/admin";
 import { isSimulated } from "@/lib/env";
 import { resolveSettings, type Day, type EscalationStep, type OrgSettings, type Sequence, type Window } from "@/lib/settings";
-import { APPT_KINDS, LEAD_STATUSES, SERVICE_TYPES, TASK_KINDS, type Appointment, type ApptKind, type LeadStatus, type ServiceType, type Task, type TaskKind } from "@/lib/types";
 import {
+  APPT_KINDS,
+  DECLINE_REASONS,
+  LEAD_STATUSES,
+  SERVICE_TYPES,
+  TASK_KINDS,
+  type Appointment,
+  type ApptKind,
+  type DeclineReason,
+  type LeadStatus,
+  type Quote,
+  type QuoteOption,
+  type ServiceType,
+  type Task,
+  type TaskKind,
+} from "@/lib/types";
+import {
+  acceptQuote,
   addNote,
   assignLead,
   captureEnquiry,
@@ -17,6 +33,8 @@ import {
   claimLead,
   completeTask,
   createTask,
+  declineQuote,
+  deleteDraftQuote,
   handleInboundEmail,
   handleInboundSms,
   logContactAttempt,
@@ -25,6 +43,8 @@ import {
   recordMissedCall,
   rescheduleTask,
   reassignAppointment,
+  saveQuote,
+  sendQuote,
   rescheduleAppointment,
   scheduleAppointment,
   setAppointmentStatus,
@@ -32,7 +52,11 @@ import {
   setAutomation,
 } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
+import { actorOf, diff, logAudit } from "@/lib/audit";
+import { assertCan, canSeeLead, PERMISSIONS, type Perms } from "@/lib/permissions";
+import { deliverSummary, renderWeeklySummary, weekStats } from "@/lib/workflows/summary";
 import { cleanKeywords, normalizePhone, zonedInputToDate } from "@/lib/workflows/rules";
+import { UserError } from "@/lib/errors";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -44,6 +68,51 @@ const num = (f: FormData, k: string) => {
   return Number.isFinite(n) ? n : null;
 };
 const kick = () => after(() => runDueJobs().catch(console.error));
+
+type MemberCtx = Awaited<ReturnType<typeof requireMember>>;
+
+/**
+ * Settings as people think of them, for the audit diff: follow-up steps become "step 1: wait, channel,
+ * message" (not internal template keys), and the per-step templates aren't listed twice.
+ */
+function auditView(s: OrgSettings) {
+  const steps = (seq: Sequence) =>
+    Object.fromEntries(
+      seq.steps.map((st, i) => [
+        String(i + 1),
+        {
+          wait: `${st.afterHours} h`,
+          channel: st.channel === "email" ? "email" : "text",
+          message: st.channel === "email" ? (s.templates[`${st.template}_body`] ?? "") : (s.templates[st.template] ?? ""),
+        },
+      ]),
+    );
+  const templates = Object.fromEntries(Object.entries(s.templates).filter(([k]) => !k.startsWith("seq_")));
+  return {
+    ...s,
+    templates,
+    sequences: {
+      newLead: { enabled: s.sequences.newLead.enabled, steps: steps(s.sequences.newLead) },
+      quoteSent: { enabled: s.sequences.quoteSent.enabled, steps: steps(s.sequences.quoteSent) },
+    },
+  };
+}
+
+/**
+ * Saves a change to the business (name, number, settings…) and records it in the audit log with a
+ * field-by-field before/after. Settings are compared after defaults are applied, so only real
+ * changes show up.
+ */
+async function auditedOrgUpdate(ctx: MemberCtx, area: string, patch: Record<string, unknown>, summary = `Changed ${area}`) {
+  const { org } = ctx;
+  const { error } = await adminDb().from("organizations").update(patch).eq("id", org.id);
+  if (error) throw new Error(`Couldn't save: ${error.message}`);
+  const view = (src: Record<string, unknown>) =>
+    Object.fromEntries(Object.keys(patch).map((k) => [k, k === "settings" ? auditView(resolveSettings(src.settings as OrgSettings)) : src[k]]));
+  const changes = diff(view(org as unknown as Record<string, unknown>), view({ ...(org as unknown as Record<string, unknown>), ...patch }));
+  if (!Object.keys(changes).length) return;
+  await logAudit({ orgId: org.id, actor: actorOf(ctx.user, ctx.membership), action: "settings.changed", targetType: "settings", targetId: area, summary, changes });
+}
 
 // ---------------------------------------------------------------------------
 // Organization
@@ -93,9 +162,10 @@ export async function assignLeadAction(leadId: string, formData: FormData) {
 }
 
 export async function changeStatusAction(leadId: string, formData: FormData) {
-  const { lead, user, org } = await requireLead(leadId);
+  const { lead, user, org, perms } = await requireLead(leadId);
   const status = str(formData, "status") as LeadStatus;
-  if (!LEAD_STATUSES.includes(status)) throw new Error("Invalid status");
+  if (!LEAD_STATUSES.includes(status)) throw new UserError("Invalid status");
+  if ([status, lead.status].some((s) => s === "booked" || s === "lost")) assertCan(perms, "closeLeads");
   await changeStatus(org, lead, status, user.id, {
     lostReason: str(formData, "lost_reason"),
     quoteAmount: num(formData, "quote_amount"),
@@ -107,7 +177,7 @@ export async function changeStatusAction(leadId: string, formData: FormData) {
 export async function logAttemptAction(leadId: string, formData: FormData) {
   const { lead, user } = await requireLead(leadId);
   const outcome = str(formData, "outcome") as "reached" | "voicemail" | "no_answer";
-  if (!["reached", "voicemail", "no_answer"].includes(outcome)) throw new Error("Invalid outcome");
+  if (!["reached", "voicemail", "no_answer"].includes(outcome)) throw new UserError("Invalid outcome");
   await logContactAttempt(lead, user.id, outcome, str(formData, "note") ?? undefined);
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/tasks");
@@ -158,10 +228,19 @@ export async function updateLeadDetails(leadId: string, formData: FormData) {
   revalidatePath(`/leads/${leadId}`);
 }
 
-/** Permanent deletion (data-deletion requests). Owners/admins only. */
+/** Permanent deletion (data-deletion requests). Owners/admins, or staff if the business allows it. */
 export async function deleteLeadAction(leadId: string) {
-  const { lead } = await requireLead(leadId, { admin: true });
+  const { lead, org, user, membership } = await requireLead(leadId, { can: "deleteLeads" });
   await adminDb().from("leads").delete().eq("id", lead.id);
+  // The lead's own history goes with it, so keep a short record of what was deleted (no contact details).
+  await logAudit({
+    orgId: org.id,
+    actor: actorOf(user, membership),
+    action: "lead.deleted",
+    targetType: "lead",
+    targetId: lead.id,
+    summary: `Deleted the lead ${lead.name ? `"${lead.name}"` : "with no name"} (${lead.source.replace(/_/g, " ")}, ${lead.status.replace(/_/g, " ")}, received ${lead.created_at.slice(0, 10)})`,
+  });
   redirect("/leads");
 }
 
@@ -169,8 +248,9 @@ export async function deleteLeadAction(leadId: string) {
 // Reliability
 // ---------------------------------------------------------------------------
 export async function toggleEmergencyStop() {
-  const { org } = await requireMember({ admin: true });
-  await adminDb().from("organizations").update({ automation_paused: !org.automation_paused }).eq("id", org.id);
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
+  await auditedOrgUpdate(ctx, "the emergency stop", { automation_paused: !org.automation_paused }, org.automation_paused ? "Turned off the emergency stop: automation resumed" : "Turned on the emergency stop: all automatic customer messages held");
   revalidatePath("/", "layout");
 }
 
@@ -211,14 +291,15 @@ function parseWindows(input: string | null): Window[] {
     .filter(Boolean)
     .map((s) => {
       const m = s.match(/^(\d{1,2}):?(\d{2})\s*-\s*(\d{1,2}):?(\d{2})$/);
-      if (!m) throw new Error(`Couldn't read hours "${s}". Use 08:00-17:00.`);
+      if (!m) throw new UserError(`Couldn't read hours "${s}". Use 08:00-17:00.`);
       const pad = (h: string) => h.padStart(2, "0");
       return [`${pad(m[1])}:${m[2]}`, `${pad(m[3])}:${m[4]}`] as Window;
     });
 }
 
 export async function saveBusinessSettings(formData: FormData) {
-  const { org } = await requireMember({ admin: true });
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
   const current = resolveSettings(org.settings);
   const businessHours = { ...current.businessHours };
   for (const d of DAYS) businessHours[d] = parseWindows(str(formData, `hours_${d}`));
@@ -228,11 +309,11 @@ export async function saveBusinessSettings(formData: FormData) {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: timezone });
   } catch {
-    throw new Error(`"${timezone}" isn't a time zone we recognise.`);
+    throw new UserError(`"${timezone}" isn't a time zone we recognise.`);
   }
   const hhmm = (k: string, fallback: string) => {
     const v = str(formData, k) ?? fallback;
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new Error(`Quiet hours must be a time like 20:00 (got "${v}").`);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new UserError(`Quiet hours must be a time like 20:00 (got "${v}").`);
     return v;
   };
   const settings: Partial<OrgSettings> = {
@@ -245,39 +326,34 @@ export async function saveBusinessSettings(formData: FormData) {
     maxFollowupSmsPerDay: num(formData, "max_sms_day") ?? current.maxFollowupSmsPerDay,
     assignment: { mode: str(formData, "assignment_mode") === "balanced" ? "balanced" : "off" },
   };
-  await adminDb()
-    .from("organizations")
-    .update({
+  await auditedOrgUpdate(ctx, "business details, hours and response rules", {
       name: str(formData, "name") ?? org.name,
       timezone,
       office_phone: normalizePhone(str(formData, "office_phone")),
       sms_number: normalizePhone(str(formData, "sms_number")),
       email_from: str(formData, "email_from"),
       settings,
-    })
-    .eq("id", org.id);
+    });
   revalidatePath("/settings");
 }
 
 export async function saveTemplates(formData: FormData) {
-  const { org } = await requireMember({ admin: true });
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
   const current = resolveSettings(org.settings);
   const templates: Record<string, string> = {};
   for (const key of Object.keys(current.templates)) {
     const v = formData.get(`tpl_${key}`);
     if (typeof v === "string" && v.trim() && v.trim() !== current.templates[key]) templates[key] = v.trim();
   }
-  await adminDb()
-    .from("organizations")
-    .update({ settings: { ...org.settings, templates: { ...(org.settings.templates ?? {}), ...templates } } })
-    .eq("id", org.id);
+  await auditedOrgUpdate(ctx, "message templates", { settings: { ...org.settings, templates: { ...(org.settings.templates ?? {}), ...templates } } });
   revalidatePath("/settings");
 }
 
 export async function saveMember(userId: string, formData: FormData) {
   const { org, user, membership } = await requireMember();
   const isAdmin = membership.role !== "staff";
-  if (!isAdmin && userId !== user.id) throw new Error("You can only edit your own alert settings.");
+  if (!isAdmin && userId !== user.id) throw new UserError("You can only edit your own alert settings.");
   const patch: Record<string, unknown> = {
     full_name: str(formData, "full_name"),
     phone: normalizePhone(str(formData, "phone")),
@@ -287,12 +363,28 @@ export async function saveMember(userId: string, formData: FormData) {
     in_rotation: formData.get("in_rotation") === "on",
   };
   if (isAdmin && str(formData, "role") && userId !== user.id) patch.role = str(formData, "role");
+  const { data: before } = await adminDb().from("memberships").select("*").eq("org_id", org.id).eq("user_id", userId).maybeSingle();
   await adminDb().from("memberships").update(patch).eq("org_id", org.id).eq("user_id", userId);
+  if (before) {
+    const changes = diff(Object.fromEntries(Object.keys(patch).map((k) => [k, before[k]])), patch);
+    if (Object.keys(changes).length) {
+      const who = before.full_name || before.email || "a teammate";
+      await logAudit({
+        orgId: org.id,
+        actor: actorOf(user, membership),
+        action: "team.updated",
+        targetType: "member",
+        targetId: userId,
+        summary: userId === user.id ? "Changed their own alert settings" : `Changed ${who}'s settings`,
+        changes,
+      });
+    }
+  }
   revalidatePath("/settings");
 }
 
 export async function inviteMember(formData: FormData) {
-  const { org } = await requireMember({ admin: true });
+  const { org, user: me, membership } = await requireMember({ admin: true });
   const email = str(formData, "email")?.toLowerCase();
   if (!email) return;
   const role = str(formData, "role") === "admin" ? "admin" : "staff";
@@ -310,13 +402,33 @@ export async function inviteMember(formData: FormData) {
   await admin
     .from("memberships")
     .upsert({ org_id: org.id, user_id: userId, role, email, full_name: str(formData, "full_name") }, { onConflict: "org_id,user_id" });
+  await logAudit({
+    orgId: org.id,
+    actor: actorOf(me, membership),
+    action: "team.invited",
+    targetType: "member",
+    targetId: userId,
+    summary: `Added ${email} as ${role === "admin" ? "an admin" : "staff"}`,
+    changes: { role: [null, role] },
+  });
   revalidatePath("/settings");
 }
 
 export async function removeMember(userId: string) {
-  const { org, user } = await requireMember({ admin: true });
-  if (userId === user.id) throw new Error("You can't remove yourself.");
+  const { org, user, membership } = await requireMember({ admin: true });
+  if (userId === user.id) throw new UserError("You can't remove yourself.");
+  const { data: gone } = await adminDb().from("memberships").select("full_name, email, role").eq("org_id", org.id).eq("user_id", userId).maybeSingle();
   await adminDb().from("memberships").delete().eq("org_id", org.id).eq("user_id", userId);
+  if (gone) {
+    await logAudit({
+      orgId: org.id,
+      actor: actorOf(user, membership),
+      action: "team.removed",
+      targetType: "member",
+      targetId: userId,
+      summary: `Removed ${gone.full_name || gone.email || "a teammate"} (${gone.role}) from the team`,
+    });
+  }
   revalidatePath("/settings");
 }
 
@@ -324,7 +436,7 @@ export async function removeMember(userId: string) {
 // Demo tools (only when SMS_PROVIDER=simulated). Clearly labelled as simulations.
 // ---------------------------------------------------------------------------
 export async function simulateMissedCall(formData: FormData) {
-  if (!isSimulated()) throw new Error("Demo tools are only available in simulated mode.");
+  if (!isSimulated()) throw new UserError("Demo tools are only available in simulated mode.");
   const { org } = await requireMember();
   const from = normalizePhone(str(formData, "from")) ?? "+15125550100";
   await recordMissedCall(org, {
@@ -340,7 +452,7 @@ export async function simulateMissedCall(formData: FormData) {
 }
 
 export async function simulateInboundSms(formData: FormData) {
-  if (!isSimulated()) throw new Error("Demo tools are only available in simulated mode.");
+  if (!isSimulated()) throw new UserError("Demo tools are only available in simulated mode.");
   const { org } = await requireMember();
   const from = normalizePhone(str(formData, "from")) ?? "+15125550100";
   await handleInboundSms(org, {
@@ -358,7 +470,7 @@ export async function simulateInboundSms(formData: FormData) {
 // Customers
 // ---------------------------------------------------------------------------
 export async function saveCustomer(customerId: string, formData: FormData) {
-  const { org } = await requireMember();
+  const { org, user, membership } = await requireMember({ can: "editCustomers" });
   const email = str(formData, "email")?.toLowerCase() ?? null;
   const patch = {
     name: str(formData, "name"),
@@ -368,8 +480,23 @@ export async function saveCustomer(customerId: string, formData: FormData) {
     equipment: str(formData, "equipment"),
     notes: str(formData, "notes"),
   };
+  const { data: before } = await adminDb().from("customers").select("*").eq("id", customerId).eq("org_id", org.id).maybeSingle();
   const { error } = await adminDb().from("customers").update(patch).eq("id", customerId).eq("org_id", org.id);
   if (error) throw new Error(`Could not save customer: ${error.message}`);
+  if (before) {
+    const changes = diff(Object.fromEntries(Object.keys(patch).map((k) => [k, before[k]])), patch);
+    if (Object.keys(changes).length) {
+      await logAudit({
+        orgId: org.id,
+        actor: actorOf(user, membership),
+        action: "customer.updated",
+        targetType: "customer",
+        targetId: customerId,
+        summary: `Edited the customer record for ${patch.name || before.name || "a customer"}`,
+        changes,
+      });
+    }
+  }
   revalidatePath(`/customers/${customerId}`);
   revalidatePath("/customers");
 }
@@ -377,10 +504,17 @@ export async function saveCustomer(customerId: string, formData: FormData) {
 // ---------------------------------------------------------------------------
 // Follow-up tasks
 // ---------------------------------------------------------------------------
+/** For staff limited to their own leads: may they see this lead? */
+async function leadVisible(ctx: { org: { id: string }; user: { id: string }; perms: Perms }, leadId: string) {
+  const { data } = await adminDb().from("leads").select("assigned_to").eq("id", leadId).eq("org_id", ctx.org.id).maybeSingle();
+  return !!data && canSeeLead(ctx.perms, ctx.user.id, data);
+}
+
 async function requireTask(taskId: string) {
   const ctx = await requireMember();
   const { data } = await adminDb().from("tasks").select("*").eq("id", taskId).eq("org_id", ctx.org.id).maybeSingle();
-  if (!data) throw new Error("Follow-up not found");
+  if (!data) throw new UserError("Follow-up not found");
+  if (!ctx.perms.allLeads && data.assigned_to !== ctx.user.id && !(await leadVisible(ctx, data.lead_id))) throw new UserError("Follow-up not found");
   return { ...ctx, task: data as Task };
 }
 
@@ -388,7 +522,7 @@ export async function addTaskAction(leadId: string, formData: FormData) {
   const { lead, user, org } = await requireLead(leadId);
   const kind = str(formData, "kind") as TaskKind | null;
   const dueAt = zonedInputToDate(str(formData, "due"), org.timezone);
-  if (!dueAt) throw new Error("Pick when the follow-up is due.");
+  if (!dueAt) throw new UserError("Pick when the follow-up is due.");
   await createTask(
     lead,
     { kind: kind && TASK_KINDS.includes(kind) ? kind : "call_back", dueAt, note: str(formData, "note"), assignedTo: str(formData, "assignee") },
@@ -410,7 +544,7 @@ export async function completeTaskAction(taskId: string) {
 export async function rescheduleTaskAction(taskId: string, formData: FormData) {
   const { task, user, org } = await requireTask(taskId);
   const dueAt = zonedInputToDate(str(formData, "due"), org.timezone);
-  if (!dueAt) throw new Error("Pick a new time.");
+  if (!dueAt) throw new UserError("Pick a new time.");
   await rescheduleTask(task, dueAt, user.id);
   revalidatePath(`/leads/${task.lead_id}`);
   revalidatePath("/tasks");
@@ -423,7 +557,8 @@ export async function rescheduleTaskAction(taskId: string, formData: FormData) {
 async function requireAppt(apptId: string) {
   const ctx = await requireMember();
   const { data } = await adminDb().from("appointments").select("*").eq("id", apptId).eq("org_id", ctx.org.id).maybeSingle();
-  if (!data) throw new Error("Visit not found");
+  if (!data) throw new UserError("Visit not found");
+  if (!ctx.perms.allLeads && data.technician_id !== ctx.user.id && !(await leadVisible(ctx, data.lead_id))) throw new UserError("Visit not found");
   return { ...ctx, appt: data as Appointment };
 }
 
@@ -434,10 +569,10 @@ function visitWindow(formData: FormData, tz: string) {
   let end = str(formData, "end");
   const win = str(formData, "window");
   if (win && /^\d\d:\d\d-\d\d:\d\d$/.test(win)) [start, end] = win.split("-");
-  if (!date || !/^\d{4}-\d\d-\d\d$/.test(date) || !start || !end) throw new Error("Pick a day and an arrival window.");
+  if (!date || !/^\d{4}-\d\d-\d\d$/.test(date) || !start || !end) throw new UserError("Pick a day and an arrival window.");
   const startsAt = zonedInputToDate(`${date}T${start}`, tz);
   const endsAt = zonedInputToDate(`${date}T${end}`, tz);
-  if (!startsAt || !endsAt) throw new Error("Pick a day and an arrival window.");
+  if (!startsAt || !endsAt) throw new UserError("Pick a day and an arrival window.");
   return { startsAt, endsAt };
 }
 
@@ -484,7 +619,7 @@ export async function reassignAppointmentAction(apptId: string, formData: FormDa
 
 export async function appointmentStatusAction(apptId: string, status: string) {
   const { appt, user } = await requireAppt(apptId);
-  if (status !== "completed" && status !== "cancelled" && status !== "no_show") throw new Error("Unknown outcome");
+  if (status !== "completed" && status !== "cancelled" && status !== "no_show") throw new UserError("Unknown outcome");
   await setAppointmentStatus(appt, status, user.id);
   revalidateVisits(appt.lead_id);
 }
@@ -499,7 +634,8 @@ const SEQUENCE_NAMES = ["newLead", "quoteSent"] as const;
  * (seq_<name>_<n>_sms, or seq_<name>_<n>_email_subject/_body). Steps are kept in time order.
  */
 export async function saveSequences(formData: FormData) {
-  const { org } = await requireMember({ admin: true });
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
   const current = resolveSettings(org.settings);
   const templates: Record<string, string> = { ...(org.settings.templates ?? {}) };
   const sequences = { ...current.sequences };
@@ -510,7 +646,7 @@ export async function saveSequences(formData: FormData) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw new Error("Couldn't read the follow-up steps. Reload and try again.");
+      throw new UserError("Couldn't read the follow-up steps. Reload and try again.");
     }
     const steps = (Array.isArray(parsed.steps) ? parsed.steps : [])
       .slice(0, 6)
@@ -523,10 +659,10 @@ export async function saveSequences(formData: FormData) {
       .filter((s) => Number.isFinite(s.afterHours))
       .sort((a, b) => a.afterHours - b.afterHours);
     for (const s of steps) {
-      if (s.afterHours < 1 || s.afterHours > 2160) throw new Error("Each step must wait between 1 hour and 90 days.");
-      if (!s.text) throw new Error("Every follow-up step needs a message.");
-      if (s.channel === "email" && !s.subject) throw new Error("Email steps need a subject.");
-      if (s.channel === "sms" && s.text.length > 640) throw new Error("Texts can be at most 640 characters.");
+      if (s.afterHours < 1 || s.afterHours > 2160) throw new UserError("Each step must wait between 1 hour and 90 days.");
+      if (!s.text) throw new UserError("Every follow-up step needs a message.");
+      if (s.channel === "email" && !s.subject) throw new UserError("Email steps need a subject.");
+      if (s.channel === "sms" && s.text.length > 640) throw new UserError("Texts can be at most 640 characters.");
     }
     const seq: Sequence = {
       enabled: parsed.enabled === true && steps.length > 0,
@@ -543,31 +679,35 @@ export async function saveSequences(formData: FormData) {
     };
     sequences[name] = seq;
   }
-  await adminDb()
-    .from("organizations")
-    .update({ settings: { ...org.settings, templates, sequences } })
-    .eq("id", org.id);
+  const days = (k: string, fallback: number, max: number) => {
+    const n = num(formData, k);
+    return n == null ? fallback : Math.min(max, Math.max(1, Math.round(n)));
+  };
+  const quotes = {
+    validDays: days("quote_valid_days", current.quotes.validDays, 365),
+    nudgeDays: days("quote_nudge_days", current.quotes.nudgeDays, 60),
+  };
+  await auditedOrgUpdate(ctx, "follow-ups", { settings: { ...org.settings, templates, sequences, quotes } });
+  revalidatePath("/quotes");
   revalidatePath("/settings");
 }
 
 export async function saveUrgentWords(formData: FormData) {
-  const { org } = await requireMember({ admin: true });
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
   let words: unknown;
   try {
     words = JSON.parse(str(formData, "keywords") ?? "[]");
   } catch {
-    throw new Error("Couldn't read the word list. Reload and try again.");
+    throw new UserError("Couldn't read the word list. Reload and try again.");
   }
   const list = cleanKeywords(Array.isArray(words) ? words.filter((w): w is string => typeof w === "string") : []);
-  await adminDb()
-    .from("organizations")
-    .update({ settings: { ...org.settings, emergencyKeywords: list } })
-    .eq("id", org.id);
+  await auditedOrgUpdate(ctx, "urgent words", { settings: { ...org.settings, emergencyKeywords: list } });
   revalidatePath("/settings");
 }
 
 export async function simulateInboundEmail(formData: FormData) {
-  if (!isSimulated()) throw new Error("Demo tools are only available in simulated mode.");
+  if (!isSimulated()) throw new UserError("Demo tools are only available in simulated mode.");
   const { org } = await requireMember();
   const from = str(formData, "from") ?? "Dana Whitfield <dana@example.com>";
   const body = str(formData, "body") ?? "Hi, is anyone available today?";
@@ -582,9 +722,18 @@ export async function simulateInboundEmail(formData: FormData) {
   redirect(lead ? `/leads/${lead.id}` : "/leads");
 }
 
+/** What staff may do (Settings → Team). Owners and admins always can do everything. */
+export async function saveStaffPermissions(formData: FormData) {
+  const ctx = await requireMember({ admin: true });
+  const staff = Object.fromEntries(PERMISSIONS.map((p) => [p.key, formData.get(`perm_${p.key}`) === "on"])) as Perms;
+  await auditedOrgUpdate(ctx, "what staff can do", { settings: { ...ctx.org.settings, staff } });
+  revalidatePath("/", "layout");
+}
+
 /** Saves the on-call schedule and the escalation ladder (Settings → On call & escalation). */
 export async function saveEscalation(formData: FormData) {
-  const { org } = await requireMember({ admin: true });
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
   const current = resolveSettings(org.settings);
   const { data: members } = await adminDb().from("memberships").select("user_id").eq("org_id", org.id);
   const ids = new Set((members ?? []).map((m) => m.user_id as string));
@@ -592,7 +741,7 @@ export async function saveEscalation(formData: FormData) {
     try {
       return JSON.parse(str(formData, k) ?? "null");
     } catch {
-      throw new Error("Couldn't read the form. Reload and try again.");
+      throw new UserError("Couldn't read the form. Reload and try again.");
     }
   };
 
@@ -611,16 +760,112 @@ export async function saveEscalation(formData: FormData) {
     .slice(0, 4)
     .map((s: { afterMinutes?: unknown; to?: unknown }, i: number) => ({ afterMinutes: i === 0 ? 0 : Math.round(Number(s.afterMinutes)), to: s.to }))
     .filter((s): s is EscalationStep => Number.isFinite(s.afterMinutes) && s.afterMinutes >= 0 && s.afterMinutes <= 1440 && valid(s.to));
-  if (!steps.length) throw new Error("Keep at least the first step, so somebody hears about a missed lead.");
+  if (!steps.length) throw new UserError("Keep at least the first step, so somebody hears about a missed lead.");
   steps.sort((a, b) => a.afterMinutes - b.afterMinutes);
   const minutes = Math.round(Number(esc?.replies?.minutes));
   const escalation = {
     steps,
     replies: { enabled: esc?.replies?.enabled === true, minutes: Number.isFinite(minutes) ? Math.min(720, Math.max(5, minutes)) : 30 },
   };
-  await adminDb()
-    .from("organizations")
-    .update({ settings: { ...org.settings, onCall, escalation } })
-    .eq("id", org.id);
+  await auditedOrgUpdate(ctx, "on call & escalation", { settings: { ...org.settings, onCall, escalation } });
   revalidatePath("/settings");
+}
+
+// ---------------------------------------------------------------------------
+// Quotes (Module 5)
+// ---------------------------------------------------------------------------
+async function requireQuote(leadId: string, quoteId: string) {
+  const ctx = await requireLead(leadId);
+  const { data } = await adminDb().from("quotes").select("*").eq("id", quoteId).eq("lead_id", ctx.lead.id).maybeSingle();
+  if (!data) throw new UserError("That quote no longer exists.");
+  return { ...ctx, quote: data as Quote };
+}
+
+function revalidateQuotes(leadId: string) {
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/quotes");
+  revalidatePath("/leads");
+}
+
+/** New quote or edited draft. The submit button decides: intent=send marks it sent, intent=draft keeps it. */
+export async function saveQuoteAction(leadId: string, formData: FormData) {
+  const { lead, user, org } = await requireLead(leadId);
+  const options: QuoteOption[] = [0, 1, 2].map((i) => ({
+    label: str(formData, `opt_label_${i}`) ?? "",
+    amount: num(formData, `opt_amount_${i}`),
+    note: str(formData, `opt_note_${i}`),
+  }));
+  await saveQuote(org, lead, user.id, {
+    quoteId: str(formData, "quote_id"),
+    title: str(formData, "title") ?? "",
+    options,
+    send: str(formData, "intent") === "send",
+    validDays: num(formData, "valid_days"),
+  });
+  kick();
+  revalidateQuotes(leadId);
+}
+
+export async function sendQuoteAction(leadId: string, quoteId: string, formData: FormData) {
+  const { lead, user, org, quote } = await requireQuote(leadId, quoteId);
+  await sendQuote(org, lead, quote, user.id, num(formData, "valid_days"));
+  kick();
+  revalidateQuotes(leadId);
+}
+
+export async function acceptQuoteAction(leadId: string, quoteId: string, formData: FormData) {
+  const { lead, user, org, quote, perms } = await requireQuote(leadId, quoteId);
+  assertCan(perms, "closeLeads");
+  const option = Number(str(formData, "option") ?? (quote.options.length === 1 ? "0" : ""));
+  if (!Number.isInteger(option)) throw new UserError("Pick the option they chose.");
+  await acceptQuote(org, lead, quote, option, user.id);
+  kick();
+  revalidateQuotes(leadId);
+}
+
+export async function declineQuoteAction(leadId: string, quoteId: string, formData: FormData) {
+  const { lead, user, org, quote, perms } = await requireQuote(leadId, quoteId);
+  assertCan(perms, "closeLeads");
+  const r = str(formData, "reason") as DeclineReason | null;
+  const reason: DeclineReason = r && (DECLINE_REASONS as readonly string[]).includes(r) ? r : "other";
+  await declineQuote(org, lead, quote, reason, formData.get("mark_lost") === "on", user.id);
+  kick();
+  revalidateQuotes(leadId);
+}
+
+export async function deleteQuoteAction(leadId: string, quoteId: string) {
+  const { lead, user, quote } = await requireQuote(leadId, quoteId);
+  await deleteDraftQuote(lead, quote, user.id);
+  revalidateQuotes(leadId);
+}
+
+// ---------------------------------------------------------------------------
+// Reports (Module 6)
+// ---------------------------------------------------------------------------
+/** What the business pays for ENQOR per month (ROI card). Empty clears it. */
+export async function saveRoiCostAction(formData: FormData) {
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
+  const n = num(formData, "monthly_cost");
+  const monthlyCost = n == null ? null : Math.min(1_000_000, Math.max(0, Math.round(n * 100) / 100));
+  await auditedOrgUpdate(ctx, "what you pay for ENQOR", { settings: { ...org.settings, roi: { monthlyCost } } });
+  revalidatePath("/reports");
+}
+
+export async function setWeeklySummaryAction(formData: FormData) {
+  const ctx = await requireMember({ admin: true });
+  const { org } = ctx;
+  await auditedOrgUpdate(ctx, "the weekly email", { settings: { ...org.settings, weeklySummary: { enabled: str(formData, "enabled") === "on" } } });
+  revalidatePath("/reports");
+}
+
+/** Sends this week's summary so far (last 7 days) to the person who asked. */
+export async function previewWeeklySummaryAction() {
+  const { org, user } = await requireMember({ admin: true });
+  if (!user.email) throw new UserError("Your account has no email address.");
+  const now = new Date();
+  const stats = await weekStats(org, new Date(now.getTime() - 7 * 86_400_000), now, now);
+  const mail = renderWeeklySummary(org, stats);
+  await deliverSummary(org, user.email, { subject: `Preview: ${mail.subject}`, text: mail.text });
+  revalidatePath("/reports");
 }

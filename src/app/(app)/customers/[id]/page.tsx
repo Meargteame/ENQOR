@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireMember } from "@/lib/auth";
+import { canSeeLead } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
 import { SERVICE_LABEL, SOURCE_LABEL, type Customer, type Lead } from "@/lib/types";
 import { Badge, StatTiles, StatusBadge, fmtPhone, money } from "@/components/ui";
@@ -14,13 +15,14 @@ export const metadata: Metadata = { title: "Customer" };
 
 export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { org } = await requireMember();
+  const { org, user, perms } = await requireMember();
   const db = adminDb();
   const { data } = await db.from("customers").select("*").eq("id", id).eq("org_id", org.id).maybeSingle();
   if (!data) notFound();
   const c = data as Customer;
   const { data: leadRows } = await db.from("leads").select("*").eq("customer_id", c.id).eq("org_id", org.id).order("created_at", { ascending: false });
-  const leads = (leadRows ?? []) as Lead[];
+  const leads = ((leadRows ?? []) as Lead[]).filter((l) => canSeeLead(perms, user.id, l));
+  if (!perms.allLeads && !leads.length) notFound();
   const s = summarize(leads);
   const title = c.name || fmtPhone(c.phone) || c.email || "Unknown customer";
 
@@ -142,6 +144,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
         {/* Details */}
         <section aria-labelledby="det-h" className="rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)]">
           <form action={saveCustomer.bind(null, c.id)}>
+            <fieldset disabled={!perms.editCustomers} className="min-w-0">
             <div className="space-y-4 p-5">
               <div>
                 <h2 id="det-h" className="h2">
@@ -169,8 +172,13 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 rounded-b-[18px] border-t border-line bg-paper px-5 py-3">
-              <SubmitButton pending="Saving…">Save details</SubmitButton>
+              {perms.editCustomers ? (
+                <SubmitButton pending="Saving…">Save details</SubmitButton>
+              ) : (
+                <span className="text-[13px] text-faint">Only owners and admins can edit customer records here.</span>
+              )}
             </div>
+            </fieldset>
           </form>
         </section>
       </div>

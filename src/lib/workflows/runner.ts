@@ -5,8 +5,10 @@ import { sendSms, ProviderError } from "@/lib/integrations/sms";
 import { sendEmail } from "@/lib/integrations/email";
 import { APPT_LABEL, SERVICE_LABEL, SOURCE_LABEL, TASK_LABEL, type Appointment, type Job, type Lead, type Membership, type Organization, type Task } from "@/lib/types";
 import type { OrgSettings } from "@/lib/settings";
-import { enqueue, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
+import { maybeSendWeeklySummaries } from "./summary";
+import { enqueue, expireQuotes, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
 import { describeTime, firstName, fmtVisitWindow, isBusinessOpen, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
+import { captureError, heartbeat } from "@/lib/monitoring";
 
 const MINUTE = 60_000;
 const BACKOFF_MIN = [1, 5, 25, 60];
@@ -18,6 +20,9 @@ type Outcome =
 
 /** Claims and runs every due job. Safe to call concurrently (jobs are locked). */
 export async function runDueJobs(limit = 25): Promise<{ processed: number; failed: number }> {
+  await heartbeat("runner");
+  await expireQuotes().catch((e) => captureError(e, { kind: "cron", route: "expireQuotes" }));
+  await maybeSendWeeklySummaries().catch((e) => captureError(e, { kind: "cron", route: "weeklySummaries" }));
   const { data, error } = await adminDb().rpc("claim_jobs", { p_limit: limit });
   if (error) throw new Error(`claim_jobs failed: ${error.message}`);
   const jobs = (data ?? []) as Job[];
@@ -56,6 +61,8 @@ export async function runJob(job: Job): Promise<boolean> {
       return false;
     }
     await finish(job, "failed", { last_error: message });
+    // A provider saying no (bad number, rejected email) is the business's alert below; anything else is a bug.
+    if (!(err instanceof ProviderError)) await captureError(err, { kind: "job", route: `job:${job.kind}`, orgId: job.org_id });
     await raiseAlert({
       orgId: job.org_id,
       leadId: job.lead_id,
@@ -184,6 +191,12 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
   }
   if (purpose === "quote_followup") {
     if (lead.status !== "quote_sent") return { kind: "skipped", result: "lead no longer at quote stage" };
+    if (job.payload.quoteId) {
+      const { data: q } = await adminDb().from("quotes").select("status, responded_at").eq("id", job.payload.quoteId).maybeSingle();
+      if (!q) return { kind: "skipped", result: "quote deleted" };
+      if (q.status !== "sent") return { kind: "skipped", result: `quote ${q.status}` };
+      if (q.responded_at) return { kind: "skipped", result: "customer answered the quote" };
+    }
     if (lead.last_inbound_at && lead.quote_sent_at && lead.last_inbound_at > lead.quote_sent_at) {
       return { kind: "skipped", result: "customer replied after quote" };
     }
