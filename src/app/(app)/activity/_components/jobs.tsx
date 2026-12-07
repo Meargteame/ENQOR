@@ -14,7 +14,7 @@ export type JobRow = {
   run_at: string;
   updated_at: string;
   lead_id: string | null;
-  leads: { name: string | null; phone: string | null } | null;
+  leads: { name: string | null; phone: string | null; assigned_to?: string | null } | null;
 };
 
 const PURPOSE: Record<string, string> = {
@@ -67,7 +67,7 @@ export function JobStatus({ j }: { j: JobRow }) {
     if (j.last_error) return <Badge tone="warning">Retrying</Badge>;
     return (
       <span className="inline-flex h-6 flex-none items-center gap-1.5 rounded-md px-2.5 text-xs whitespace-nowrap text-ink ring-1 ring-control ring-inset" style={{ fontWeight: 500 }}>
-        <span className="h-1.5 w-1.5 rounded-full bg-wait" aria-hidden="true" />
+        <span className="h-1.5 w-1.5 rounded-full bg-action" aria-hidden="true" />
         Scheduled
       </span>
     );
@@ -86,4 +86,14 @@ export function jobNote(j: JobRow): { text: string; tone: "muted" | "wait" | "ba
   if (j.status === "pending" && j.last_error) return { text: `Last try failed: ${j.last_error}`, tone: "wait" };
   if (j.result) return { text: sentence(j.result.replace(/\bsms\b/gi, "SMS")), tone: "muted" };
   return null;
+}
+
+/** Dot colour on the activity trail. Colour = state: green done, red failed, orange held or retrying, blue scheduled, grey skipped. */
+export function jobDot(j: JobRow, now = Date.now()): string {
+  if (j.status === "failed") return "bg-negative";
+  if (j.status === "done") return "bg-lime";
+  if (j.status === "cancelled" || j.status === "skipped") return "bg-control";
+  if (j.status === "running") return "bg-action";
+  if (j.result?.startsWith("held") || j.last_error || +new Date(j.run_at) < now) return "bg-wait";
+  return "bg-action";
 }
