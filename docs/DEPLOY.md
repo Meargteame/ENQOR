@@ -1,5 +1,7 @@
 # Deploying ENQOR (L.4)
 
+> **Pilot week:** follow the shorter, ordered `docs/GO-LIVE.md`. This file is the longer background.
+
 How to take ENQOR from the landing page that's live today to the full app, step by step. Do the steps in order. Each one says what you need and how to check it worked.
 
 **Today:** Vercel serves the marketing site only. With no Supabase keys set, every app page (`/login`, `/leads`, …) redirects to `/`, and sign-ups say "open soon". Adding the Supabase keys in step 3 switches the full app on automatically.
