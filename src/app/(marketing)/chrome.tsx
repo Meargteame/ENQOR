@@ -116,6 +116,9 @@ export function SiteFooter() {
           <Link href="/trust#consent">Consent and STOP</Link>
           <Link href="/trust#quiet">Quiet hours</Link>
           <Link href="/trust#data">Your data</Link>
+          <Link href="/privacy">Privacy Policy</Link>
+          <Link href="/terms">Terms of Service</Link>
+          <Link href="/sms-terms">SMS Terms</Link>
         </nav>
         <nav className="foot-col" aria-label="Account">
           <h3>Account</h3>

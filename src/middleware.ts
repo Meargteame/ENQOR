@@ -1,10 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC_PREFIXES = ["/features", "/pricing", "/trust", "/login", "/auth", "/api", "/f/", "/_next", "/favicon", "/icon"];
+const PUBLIC_PREFIXES = ["/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms", "/login", "/auth", "/api", "/f/", "/_next", "/favicon", "/icon"];
 
 /** Marketing pages served while the app isn't connected to Supabase yet. */
-const LANDING_PATHS = ["/", "/features", "/pricing", "/trust"];
+const LANDING_PATHS = ["/", "/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms"];
 
 export async function middleware(request: NextRequest) {
   // Landing-only mode: with no Supabase keys configured (e.g. the first Vercel deploy), serve the

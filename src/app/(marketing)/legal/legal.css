@@ -1,0 +1,17 @@
+/* /privacy, /terms, /sms-terms — page styles. Shared primitives live in ../site.css. Prefix: lg- */
+.lp .lg { padding-top: 88px; padding-bottom: 96px; }
+.lp .lg-in { max-width: 720px; }
+.lp .lg-title { font-size: clamp(40px, 5vw, 64px); }
+.lp .lg-intro { margin-top: 20px; font-size: 18px; line-height: 1.55; color: var(--muted); }
+.lp .lg-meta { margin-top: 14px; font-size: 14px; color: var(--faint); }
+.lp .lg-toc { margin-top: 36px; padding: 18px 20px; background: var(--paper); border-radius: var(--r); display: grid; gap: 6px; }
+.lp .lg-toc a { font-size: 15px; color: var(--muted); }
+.lp .lg-toc a:hover { color: var(--ink); }
+.lp .lg-sec { margin-top: 44px; scroll-margin-top: 72px; }
+.lp .lg-sec h2 { font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 500; }
+.lp .lg-sec p { margin-top: 12px; color: var(--ink); max-width: 66ch; }
+.lp .lg-sec ul { list-style: disc; margin: 12px 0 0; padding-left: 20px; display: grid; gap: 8px; max-width: 66ch; }
+.lp .lg-sec li::marker { color: var(--faint); }
+.lp .lg-more { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 15px; }
+.lp .lg-more a { text-decoration: underline; text-decoration-color: var(--control); text-underline-offset: 4px; }
+.lp .lg-more a:hover { text-decoration-color: currentColor; }
