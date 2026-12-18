@@ -1,6 +1,6 @@
 import "server-only";
 import twilio from "twilio";
-import { env } from "@/lib/env";
+import { env, isProduction, smsConfigProblem } from "@/lib/env";
 
 export interface SendResult {
   providerId: string | null;
@@ -24,6 +24,9 @@ function twilioClient() {
 }
 
 export async function sendSms(opts: { to: string; from: string | null; body: string }): Promise<SendResult> {
+  // Never pretend to send on the live site. Retryable, so queued texts go out once it's fixed.
+  const problem = smsConfigProblem();
+  if (problem) throw new ProviderError(`Texting is not set up: ${problem}`, true);
   if (env.smsProvider() === "simulated") {
     return { providerId: `SIM-${crypto.randomUUID()}`, status: "simulated" };
   }
@@ -46,9 +49,13 @@ export async function sendSms(opts: { to: string; from: string | null; body: str
   }
 }
 
-/** Verifies the X-Twilio-Signature header so nobody can forge webhook calls. */
+/**
+ * Verifies the X-Twilio-Signature header so nobody can forge webhook calls. Always on in production,
+ * whatever SMS_PROVIDER says; skipped only in local demo mode. No auth token = nothing is accepted.
+ */
 export function verifyTwilioRequest(path: string, signature: string | null, params: Record<string, string>): boolean {
-  if (env.smsProvider() === "simulated") return true;
-  if (!signature) return false;
-  return twilio.validateRequest(env.twilioToken(), signature, `${env.baseUrl()}${path}`, params);
+  if (!isProduction() && env.smsProvider() === "simulated") return true;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  if (!signature || !token) return false;
+  return twilio.validateRequest(token, signature, `${env.baseUrl()}${path}`, params);
 }

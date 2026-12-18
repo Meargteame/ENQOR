@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { adminDb } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/integrations/email";
 import { isUserError } from "@/lib/errors";
+import { isProduction, smsConfigProblem } from "@/lib/env";
 
 export type ErrorKind = "server" | "client" | "job" | "cron";
 
@@ -211,9 +212,22 @@ export function summarize(checks: Record<string, Check>): HealthStatus {
   return Object.values(checks).every((c) => c.ok) ? "ok" : "degraded";
 }
 
+/**
+ * Production settings that would make ENQOR quietly do nothing (texting in demo mode). When wrong it
+ * records an error, which alerts OPS_ALERT_EMAIL / OPS_ALERT_WEBHOOK (first time, then at 10, 100…
+ * occurrences, and again if it comes back after being marked fixed). Never throws.
+ */
+export async function configCheck(): Promise<Check> {
+  const problem = smsConfigProblem();
+  if (!problem) return { ok: true, detail: isProduction() ? "Live texting (Twilio)" : "Demo mode (not production)" };
+  await captureError(new Error(`ENQOR is misconfigured: ${problem}`), { kind: "server", route: "config:sms" });
+  return { ok: false, detail: problem };
+}
+
 export async function healthReport(now = new Date()): Promise<{ status: HealthStatus; checks: Record<string, Check>; at: string }> {
   const db = adminDb();
   const checks: Record<string, Check> = {};
+  checks.config = await configCheck();
   const t0 = Date.now();
   try {
     const { error } = await db.from("organizations").select("id", { count: "exact", head: true });

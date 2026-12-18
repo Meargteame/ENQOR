@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
 import { runDueJobs } from "@/lib/workflows/runner";
-import { captureError } from "@/lib/monitoring";
+import { captureError, configCheck } from "@/lib/monitoring";
 
 export const maxDuration = 60;
 
@@ -11,6 +11,8 @@ async function handle(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const started = Date.now();
+  // Runs every minute, so a demo-mode production site raises an ops alert even if nobody checks /api/health.
+  await configCheck();
   let processed = 0;
   let failed = 0;
   // Drain the queue for up to ~45s.

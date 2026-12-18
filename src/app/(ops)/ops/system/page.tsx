@@ -11,6 +11,7 @@ import { Reencrypt } from "../_components/reencrypt";
 export const dynamic = "force-dynamic";
 
 const CHECK_LABEL: Record<string, string> = {
+  config: "Texting setup",
   database: "Database",
   runner: "Job runner",
   queue: "Job queue",
