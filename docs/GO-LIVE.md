@@ -86,3 +86,21 @@ Supabase's built-in sender is limited to a few emails an hour and is for testing
 ## 7. Tell me "done"
 
 Then I verify: the site loads, the sign-in email arrives, the dashboard works, and the job runner runs every minute.
+
+## 8. Monitoring (set up 2026-12-18)
+
+**Two layers, both email `OPS_ALERT_EMAIL`:**
+
+1. **ENQOR's own alerts.** New errors, errors that come back after being marked fixed, and errors that reach 10/100/1000 occurrences. Also "ENQOR is misconfigured" if texting falls back to demo mode (checked every minute by the job runner). Sent through Resend from `alerts@enqor.site`. Open errors are listed on `/ops/system`; "Mark fixed" there.
+2. **Outside uptime check (UptimeRobot, free).** HTTP(s) monitor on `https://www.enqor.site/api/health`, every 5 minutes, emailing the owner. Covers what ENQOR can't report itself: the whole site down, the database down, the job runner stopped, jobs piling up, texting misconfigured (`/api/health` answers 503 for all of these).
+
+**Send a test alert** (proves the whole path works; it shows up in `/ops/system`, then click "Mark fixed"):
+
+```
+curl -X POST https://www.enqor.site/api/errors -H "content-type: application/json" \
+  -d '{"message":"ENQOR test alert - safe to ignore","url":"https://www.enqor.site/ops/system"}'
+```
+
+The same message only alerts once. Change the text (e.g. add the date) to test again.
+
+**Detailed health** (timings, counts, the reason a check fails): `curl https://www.enqor.site/api/health -H "Authorization: Bearer <CRON_SECRET>"`.
