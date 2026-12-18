@@ -113,7 +113,9 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - NOTE: a reply does not re-run urgency detection. Urgency is decided when the lead is created.
 
 ## Urgent sorting
-- Urgent if the message contains any emergency keyword OR the job is no heat / no cooling.
+- Urgent if the message contains any emergency keyword OR the job is no heat / no cooling. Keywords match whole
+  words and phrases only ("no ac" does not match "no access"), and a keyword directly negated ("not an emergency",
+  "not urgent", "non-emergency") does not count. "Furnace out" / "AC is out" count as no heat / no cooling.
 - Default keywords: no heat, no cool, no ac, not cooling, not heating, gas smell, smell gas, carbon
   monoxide, co alarm, no hot water, emergency. Editable per business.
 - Urgent leads: callback target **10 real minutes, any hour**; acknowledgement includes the gas safety line

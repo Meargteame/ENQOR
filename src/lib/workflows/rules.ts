@@ -143,11 +143,35 @@ export function detectEmergency(text: string | null | undefined, keywords: strin
   return matchEmergency(text, keywords) !== null;
 }
 
-/** The first urgent word found in the text (case-insensitive), or null. */
+// "not", "non-", "isn't" … right before the urgent word, optionally with a filler such as "an" /
+// "really": "not an emergency", "not urgent", "non-emergency", "isn't really urgent". Deliberately
+// NOT "no" or "don't": a custom word "heat" must still match "no heat", and "I don't smell gas" is
+// safer flagged than missed.
+const NEGATED_BEFORE =
+  /(?:^|[^a-z0-9'])(?:not|non|isn'?t|wasn'?t|aren'?t|ain'?t)(?:[\s-]+(?:a|an|the|really|real|true|actually|exactly|very|that|so|super))*[\s-]+$/;
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The first urgent word found in the text, or null. Case-insensitive, whole words and phrases only
+ * ("no ac" doesn't match "no access"), and a word that is simply negated doesn't count ("not an
+ * emergency", "not urgent"). When in doubt it errs towards urgent: only a negation directly before
+ * the word cancels it.
+ */
 export function matchEmergency(text: string | null | undefined, keywords: string[]): string | null {
   if (!text) return null;
-  const t = text.toLowerCase();
-  return keywords.find((k) => k.trim() && t.includes(k.trim().toLowerCase())) ?? null;
+  const t = text.toLowerCase().replace(/[‘’`]/g, "'");
+  for (const raw of keywords) {
+    const k = raw.trim().toLowerCase().replace(/[‘’`]/g, "'");
+    if (!k) continue;
+    const re = new RegExp(`(^|[^a-z0-9])(${escapeRe(k).replace(/\s+/g, "\\s+")})(?![a-z0-9])`, "g");
+    for (let m = re.exec(t); m; m = re.exec(t)) {
+      const start = m.index + m[1].length;
+      if (!NEGATED_BEFORE.test(t.slice(Math.max(0, start - 40), start))) return raw.trim();
+      re.lastIndex = start + 1;
+    }
+  }
+  return null;
 }
 
 /** Cleans an urgent-word list: trimmed, lower-case, no blanks or duplicates, at most 60 words of 40 chars. */
@@ -186,8 +210,8 @@ export function stripQuotedReply(text: string | null | undefined): string {
 
 export function guessServiceType(text: string | null | undefined): ServiceType {
   const t = (text ?? "").toLowerCase();
-  if (/\b(no heat|not heating|furnace (not|won'?t|isn'?t)|heater (not|won'?t|broke)|heat pump not heating)\b/.test(t)) return "no_heat";
-  if (/\b(no (ac|a\/c|air|cool)|not cooling|ac (not|won'?t|isn'?t|broke)|warm air)\b/.test(t)) return "no_cool";
+  if (/\b(no heat|not heating|furnace (not|won'?t|isn'?t)|(furnace|heater|heat|boiler)( is)? out|heater (not|won'?t|broke)|heat pump not heating)\b/.test(t)) return "no_heat";
+  if (/\b(no (ac|a\/c|air|cool)|not cooling|ac (not|won'?t|isn'?t|broke)|(ac|a\/c|air conditioner|air conditioning)( is)? out|warm air)\b/.test(t)) return "no_cool";
   if (/\b(replace|replacement|new (system|unit|furnace|ac)|install|estimate|quote)\b/.test(t)) return "replacement";
   if (/\b(tune[- ]?up|maintenance|service plan|check[- ]?up|annual)\b/.test(t)) return "maintenance";
   if (/\b(repair|broken|leak|noise|noisy|thermostat|not working)\b/.test(t)) return "repair";
