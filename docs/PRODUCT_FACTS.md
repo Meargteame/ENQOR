@@ -10,7 +10,11 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 
 ## Calls
 - The business gets an ENQOR (Twilio) phone number. Calls to it ring the office phone for **20 seconds**.
-- If nobody answers (or no office phone is set), it counts as a missed call: the caller gets an instant
+- Call screening (2026-12-18): when the office phone picks up it hears "ENQOR call. Press 1 to accept." Only
+  pressing 1 connects the caller and counts as answered. The office sees the caller's real number as caller ID
+  (the ENQOR number if the caller's is withheld); the caller hears ringing until someone accepts.
+- If nobody answers, voicemail picks up, the line is busy, a key other than 1 is pressed, or the caller hangs up
+  during the whisper (or no office phone is set), it counts as a missed call: the caller gets an instant
   text (`missed_call_sms`): "Hi, this is {company}. Sorry we missed your call! How can we help? Reply here
   or we'll call you back {when}. Reply STOP to opt out." `{when}` is "shortly" while open, or the next
   opening time ("Monday at 8:00 AM") when closed.

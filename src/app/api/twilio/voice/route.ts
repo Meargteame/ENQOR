@@ -1,13 +1,13 @@
 import twilio from "twilio";
-import { env } from "@/lib/env";
 import { forbidden, readTwilio, twiml } from "@/lib/http/twilio";
+import { forwardTwiml } from "@/lib/workflows/call-screening";
 import { loadOrgByNumber, recordMissedCall } from "@/lib/workflows/engine";
 import { after } from "next/server";
 import { runDueJobs } from "@/lib/workflows/runner";
 
 /**
  * Twilio "A call comes in" webhook for the client's tracking number.
- * Forwards to the office; if nobody answers, /dial-status records a missed call.
+ * Forwards to the office with a press-1 screen; unless a person accepts, /dial-status records a missed call.
  */
 export async function POST(req: Request) {
   const p = await readTwilio(req);
@@ -26,12 +26,6 @@ export async function POST(req: Request) {
     vr.hangup();
     return twiml(vr.toString());
   }
-  const dial = vr.dial({
-    timeout: 20,
-    callerId: p.To,
-    action: `${env.baseUrl()}/api/twilio/voice/dial-status`,
-    method: "POST",
-  });
-  dial.number(org.office_phone);
-  return twiml(vr.toString());
+  // Call screening: the office must press 1 for the call to count as answered (see call-screening.ts).
+  return twiml(forwardTwiml({ orgId: org.id, officePhone: org.office_phone, from: p.From, enqorNumber: p.To }));
 }

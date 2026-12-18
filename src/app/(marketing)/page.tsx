@@ -15,7 +15,7 @@ const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
 /* ------------------------------------------------------------------ data */
 
 const WORKS_WITH = [
-  { icon: "phone", name: "Your office phone", note: "Rings for 20 seconds first, exactly as it does today" },
+  { icon: "phone", name: "Your office phone", note: "Rings for 20 seconds first. Press 1 to take the call" },
   { icon: "form", name: "Your website form", note: "A hosted enquiry page, or your own form posts to us" },
   { icon: "chat", name: "Text messages", note: "Inbound texts become leads with a reply already sent" },
   { icon: "mail", name: "Email", note: "Replies to form leads and alerts for your team" },

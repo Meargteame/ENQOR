@@ -1,0 +1,105 @@
+/**
+ * Call screening: a forwarded call only counts as answered when a person at the office presses 1.
+ *
+ * Why: Twilio reports a forwarded call as "completed" as soon as anything picks up, including the
+ * office phone's voicemail. Before screening, a voicemail pickup inside 20 seconds counted as
+ * answered, so the caller got no text, no lead was made and nobody was alerted.
+ *
+ * Flow (all webhooks signature-checked):
+ *   1. /api/twilio/voice          <Dial answerOnBridge> the office; the office leg first runs /screen.
+ *   2. /api/twilio/voice/screen   whisper to the office: "ENQOR call. Press 1 to accept."
+ *   3. /api/twilio/voice/screen-result  Digits=1 → record the call as accepted, connect the caller.
+ *                                       anything else / no key → hang up the office leg.
+ *   4. /api/twilio/voice/dial-status    accepted AND completed → answered; everything else → missed
+ *                                       (voicemail, no answer, busy, failed, hung up during the whisper).
+ */
+import "server-only";
+import twilio from "twilio";
+import { env } from "@/lib/env";
+import { adminDb } from "@/lib/supabase/admin";
+import { normalizePhone } from "@/lib/workflows/rules";
+
+export const WHISPER = "ENQOR call. Press 1 to accept.";
+export const RING_SECONDS = 20;
+const ACCEPTED = "accepted";
+
+// Twilio's stand-in numbers for withheld / unknown caller ID. Can't be shown as caller ID.
+const ANONYMOUS = new Set(["+266696687", "+7378742833", "+2562533", "+8656696", "+86282452253"]);
+
+/** Show the office the caller's real number; fall back to the ENQOR number when it's withheld. */
+export function callerIdFor(from: string | undefined, enqorNumber: string): string {
+  const n = from ? normalizePhone(from) : null;
+  return n && n.startsWith("+") && !ANONYMOUS.has(n) ? n : enqorNumber;
+}
+
+const screenUrl = (orgId: string, step: "screen" | "screen-result") =>
+  `${env.baseUrl()}/api/twilio/voice/${step}?org=${encodeURIComponent(orgId)}`;
+
+/** Step 1: ring the office; when someone (or something) picks up, play the whisper first. */
+export function forwardTwiml(o: { orgId: string; officePhone: string; from?: string; enqorNumber: string }): string {
+  const vr = new twilio.twiml.VoiceResponse();
+  const dial = vr.dial({
+    timeout: RING_SECONDS,
+    callerId: callerIdFor(o.from, o.enqorNumber),
+    // The caller keeps hearing ringing (and isn't connected) until the office accepts.
+    answerOnBridge: true,
+    action: `${env.baseUrl()}/api/twilio/voice/dial-status`,
+    method: "POST",
+  });
+  dial.number({ url: screenUrl(o.orgId, "screen"), method: "POST" }, o.officePhone);
+  return vr.toString();
+}
+
+/** Step 2: the whisper, heard only by the office. No key within ~10 s (e.g. voicemail) → hang up. */
+export function screenTwiml(orgId: string): string {
+  const vr = new twilio.twiml.VoiceResponse();
+  const g = vr.gather({ numDigits: 1, timeout: 5, action: screenUrl(orgId, "screen-result"), method: "POST", actionOnEmptyResult: false });
+  g.say(WHISPER);
+  g.pause({ length: 1 });
+  g.say(WHISPER);
+  vr.hangup();
+  return vr.toString();
+}
+
+/** Step 3: 1 connects the caller (empty response = bridge). Anything else hangs up the office leg. */
+export function screenResultTwiml(digits: string | undefined): string {
+  const vr = new twilio.twiml.VoiceResponse();
+  if (digits?.trim() !== "1") vr.hangup();
+  return vr.toString();
+}
+
+/**
+ * Records that a person accepted, keyed by the caller's call (ParentCallSid). dial-status fills in
+ * the real numbers and duration when the call ends.
+ */
+export async function markAccepted(orgId: string, parentCallSid: string, legFrom: string, legTo: string) {
+  await adminDb()
+    .from("calls")
+    .upsert(
+      { org_id: orgId, call_sid: parentCallSid, from_number: legFrom || "unknown", to_number: legTo || "unknown", dial_status: ACCEPTED, missed: false },
+      { onConflict: "call_sid", ignoreDuplicates: true },
+    );
+}
+
+export type DialOutcome = { answered: true } | { answered: false; reason: string };
+
+/**
+ * Step 4: answered only if a person pressed 1 AND the call then completed. Twilio says "completed"
+ * whenever anything picked up, so on its own that proves nothing.
+ */
+export function classifyDial(dialCallStatus: string | undefined, accepted: boolean): DialOutcome {
+  const status = dialCallStatus || "unknown";
+  if (status === "completed" && accepted) return { answered: true };
+  return { answered: false, reason: status === "completed" ? "not-accepted" : status };
+}
+
+/** Loads the "accepted" marker for this call, if a person pressed 1. */
+export async function wasAccepted(orgId: string, callSid: string): Promise<boolean> {
+  const { data } = await adminDb().from("calls").select("dial_status").eq("org_id", orgId).eq("call_sid", callSid).maybeSingle();
+  return (data as { dial_status?: string } | null)?.dial_status === ACCEPTED;
+}
+
+/** A press of 1 that didn't end in a connected call (e.g. the caller hung up at that moment). */
+export async function clearAccepted(orgId: string, callSid: string) {
+  await adminDb().from("calls").delete().eq("org_id", orgId).eq("call_sid", callSid).eq("dial_status", ACCEPTED);
+}

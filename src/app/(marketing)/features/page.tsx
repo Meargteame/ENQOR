@@ -234,7 +234,7 @@ export default function FeaturesPage() {
             />
             <Rows
               rows={[
-                ["Missed-call text-back", "Calls ring your office for 20 seconds. If nobody picks up, the caller gets a text from your business name at once."],
+                ["Missed-call text-back", "Calls ring your office for 20 seconds, and your team presses 1 to take them. If nobody does, or voicemail picks up, the caller gets a text from your business name at once."],
                 ["Inbound texts", "A text to your ENQOR number becomes a lead, message attached, ready for a reply."],
                 ["Hosted form and API", "Each business gets an enquiry page, plus an endpoint your existing website form can post to."],
                 ["No duplicates", "A repeat call or form from the same phone or email within 30 days joins the open lead."],

@@ -5,8 +5,13 @@ import { loadOrgByNumber, recordMissedCall } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
 import { adminDb } from "@/lib/supabase/admin";
 import { normalizePhone } from "@/lib/workflows/rules";
+import { classifyDial, clearAccepted, wasAccepted } from "@/lib/workflows/call-screening";
 
-/** Called by Twilio when the forwarded call ends: answered, or missed. */
+/**
+ * Called by Twilio when the forwarded call ends. It only counts as answered when a person at the
+ * office pressed 1 (call screening). Voicemail, no answer, busy, failed, or a hang-up during the
+ * whisper are all missed calls: text-back, lead and alert, like any other missed call.
+ */
 export async function POST(req: Request) {
   const p = await readTwilio(req);
   if (!p) return forbidden();
@@ -16,26 +21,26 @@ export async function POST(req: Request) {
     vr.hangup();
     return twiml(vr.toString());
   }
-  const status = p.DialCallStatus ?? "unknown";
-  if (status === "completed") {
+  const accepted = await wasAccepted(org.id, p.CallSid);
+  const outcome = classifyDial(p.DialCallStatus, accepted);
+  if (outcome.answered) {
     await adminDb()
       .from("calls")
-      .upsert(
-        {
-          org_id: org.id,
-          call_sid: p.CallSid,
-          from_number: normalizePhone(p.From) ?? p.From,
-          to_number: p.To,
-          dial_status: status,
-          duration_s: Number(p.DialCallDuration ?? 0),
-          missed: false,
-        },
-        { onConflict: "call_sid", ignoreDuplicates: true },
-      );
+      .update({
+        from_number: normalizePhone(p.From) ?? p.From,
+        to_number: p.To,
+        dial_status: "completed",
+        duration_s: Number(p.DialCallDuration ?? 0),
+        missed: false,
+      })
+      .eq("org_id", org.id)
+      .eq("call_sid", p.CallSid);
     vr.hangup();
     return twiml(vr.toString());
   }
-  await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus: status });
+  // Someone pressed 1 but the call never connected (e.g. the caller hung up at that moment).
+  if (accepted) await clearAccepted(org.id, p.CallSid);
+  await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus: outcome.reason });
   after(() => runDueJobs().catch(console.error));
   vr.say(`Sorry we missed your call. ${org.name} will text you right away and call you back as soon as possible.`);
   vr.hangup();
