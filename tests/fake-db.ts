@@ -99,6 +99,14 @@ export class FakeDb {
       const hit = this.rows("auth_users").find((u) => u.email?.toLowerCase() === String(args.p_email).trim().toLowerCase());
       return { data: hit?.id ?? null, error: null };
     }
+    if (name === "claim_webhook_deliveries") {
+      const now = Date.now();
+      const due = this.rows("webhook_deliveries")
+        .filter((d) => d.status === "pending" && Date.parse(d.next_attempt_at) <= now)
+        .slice(0, args.p_limit ?? 25);
+      due.forEach((d) => Object.assign(d, { status: "sending", locked_at: new Date().toISOString(), attempts: d.attempts + 1 }));
+      return { data: due.map((d) => ({ ...d })), error: null };
+    }
     if (name !== "claim_jobs") throw new Error(`rpc ${name} not faked`);
     const now = Date.now();
     const due = this.rows("jobs")

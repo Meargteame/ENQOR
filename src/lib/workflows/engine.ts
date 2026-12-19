@@ -42,6 +42,7 @@ import {
   stripQuotedReply,
 } from "./rules";
 import { sendSms } from "@/lib/integrations/sms";
+import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { UserError } from "@/lib/errors";
 
 const HOUR = 3_600_000;
@@ -91,7 +92,13 @@ export async function logEvent(
     actor_user_id: actorUserId,
     data,
   });
-  if (error) console.error("logEvent failed", error);
+  if (error) {
+    console.error("logEvent failed", error);
+    return;
+  }
+  // Outgoing webhooks (Zapier, Make, CRMs): queue a delivery for each subscribed endpoint. Never
+  // throws; the every-minute cron sends and retries what's queued.
+  await emitIntegrationEvent(lead, type, data);
 }
 
 export async function raiseAlert(a: {

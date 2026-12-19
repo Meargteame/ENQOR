@@ -6,6 +6,7 @@ import { sweepUnfinishedCalls } from "@/lib/workflows/engine";
 import { captureError, configCheck, emailConfigCheck } from "@/lib/monitoring";
 import { checkTwilioConnections } from "@/lib/integrations/twilio-health";
 import { withinRateLimit } from "@/lib/http/rate-limit";
+import { runDueWebhookDeliveries } from "@/lib/integrations/webhooks";
 
 export const maxDuration = 60;
 
@@ -38,6 +39,11 @@ async function handle(req: Request) {
     await captureError(e, { kind: "cron", route: "/api/cron/run" });
     return NextResponse.json({ error: "runner failed", processed, failed }, { status: 500 });
   }
+  // Outgoing webhooks: send new deliveries and retry failed ones whose backoff is up.
+  const webhooks = await runDueWebhookDeliveries().catch(async (e) => {
+    await captureError(e, { kind: "cron", route: "/api/cron/run:webhooks" });
+    return null;
+  });
   // Once an hour: is every business's own Twilio connection still pointing here?
   let twilio: { checked: number; broken: number } | null = null;
   if (Date.now() - started < 50_000 && (await withinRateLimit("cron:twilio-health", 1, 3600))) {
@@ -46,7 +52,7 @@ async function handle(req: Request) {
       return null;
     });
   }
-  return NextResponse.json({ processed, failed, sweptCalls, twilio, ms: Date.now() - started });
+  return NextResponse.json({ processed, failed, sweptCalls, webhooks, twilio, ms: Date.now() - started });
 }
 
 export const GET = handle;

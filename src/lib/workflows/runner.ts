@@ -10,6 +10,7 @@ import { enqueue, expireQuotes, isOptedOut, loadLead, loadOrg, logEvent, raiseAl
 import { customerEmailSender, describeTime, firstName, fmtVisitWindow, isBusinessOpen, isTextableNumber, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
 import { captureError, heartbeat } from "@/lib/monitoring";
 import { findVoicemail, transcriptLine } from "./voicemail";
+import { emitIntegrationEvent } from "@/lib/integrations/events";
 
 const MINUTE = 60_000;
 const BACKOFF_MIN = [1, 5, 25, 60];
@@ -470,6 +471,15 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     await raiseAlert({ orgId: org.id, leadId: lead.id, jobId: job.id, severity: "warning", kind: "partial_notify", message: `Some staff alerts failed: ${errors[0]}` });
   }
   await logEvent(lead, "staff_notified", { reason, recipients: sent });
+  // Webhooks get the voicemail once, at this point, when the transcript has (usually) arrived.
+  if (voicemail) {
+    await emitIntegrationEvent(lead, "voicemail_ready", {
+      call_sid: voicemail.call_sid,
+      seconds: voicemail.seconds,
+      transcript: voicemail.transcript,
+      transcript_status: voicemail.transcript_status,
+    });
+  }
   return { kind: "done", result: `notified ${sent}` };
 }
 

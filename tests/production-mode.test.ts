@@ -23,6 +23,7 @@ vi.mock("@/lib/supabase/admin", () => ({
     from: (t: string) => query(t),
     rpc: async (name: string, args: Record<string, unknown>) => {
       if (name === "hit_rate_limit") return { data: true, error: null };
+      if (name === "claim_webhook_deliveries") return { data: [], error: null };
       rpcCalls.push(args);
       return { data: [{ is_new: rpcCalls.length === 1, reopened: false, total: rpcCalls.length, notified_at: null }], error: null };
     },

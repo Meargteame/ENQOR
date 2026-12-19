@@ -23,6 +23,7 @@ import { decryptSecret, encryptSecret } from "./crypto";
 export const WEBHOOK_EVENTS = [
   { type: "lead.created", label: "New lead", hint: "Any new enquiry: call, text, form or email" },
   { type: "call.missed", label: "Missed call", hint: "A call nobody answered" },
+  { type: "call.voicemail", label: "Voicemail left", hint: "A missed caller left a message (with the transcript)" },
   { type: "lead.assigned", label: "Lead assigned", hint: "Someone takes or is given a lead" },
   { type: "lead.customer_replied", label: "Customer replied", hint: "A text or email back from the customer" },
   { type: "appointment.booked", label: "Visit booked", hint: "A visit is put on the schedule" },
@@ -44,6 +45,8 @@ export function publicEventsFor(internalType: string, data: Record<string, unkno
       return ["lead.created"];
     case "missed_call":
       return ["call.missed"];
+    case "voicemail_ready":
+      return ["call.voicemail"];
     case "assigned":
     case "claimed":
       return ["lead.assigned"];
