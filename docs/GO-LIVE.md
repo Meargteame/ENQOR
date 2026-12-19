@@ -101,7 +101,7 @@ Each business uses **its own** Twilio account and connects it to ENQOR in one st
 1. Sign in at `/login` with your own email (the one in `OPS_ADMIN_EMAILS`). On `/onboarding`, create the customer's business; you become its owner.
 2. **Integrations → Twilio → Connect** (step 6.2), then **Settings → Business:** enter the office phone that calls should ring.
 3. **Settings → Team:** add the customer as **Admin**. They get an email with a link to `/login`, where they ask for a sign-in link.
-4. **Turn off public sign-up:** Supabase → **Authentication → Sign In / Providers → "Allow new users to sign up"** → off. Team members you add in Settings still get in; strangers can't create accounts.
+4. **Public sign-up: kept ON (owner decision, 2026-12-19).** Anyone can create an account and a business. To close it later: Supabase → **Authentication → Sign In / Providers → "Allow new users to sign up"** → off (team members added in Settings still get in).
 5. Send a test enquiry from the business's form (`/f/<key>`, shown in Settings) and check it appears.
 6. Once A2P is approved: call the Twilio number from a mobile, don't answer at the office, and check the text-back arrives.
 
