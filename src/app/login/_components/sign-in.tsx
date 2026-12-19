@@ -35,8 +35,14 @@ export function SignIn() {
     if (invited && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invited)) setEmail(invited);
     // /auth/callback sends people back with ?link=failed when a link is expired, already used,
     // or was opened in a different browser from the one that asked for it.
-    if (q.get("link") === "failed") {
-      setError("That sign-in link didn’t work. It may have expired, been used already, or been opened in a different browser. Enter your email to get a new one.");
+    const LINK_ERRORS: Record<string, string> = {
+      expired: "That sign-in link has expired or was already used. Enter your email to get a new one.",
+      browser: "That link was opened in a different browser or device from the one that asked for it. Enter your email here to get a new one, and open it in this browser.",
+      failed: "That sign-in link didn’t work. Enter your email to get a new one. If it keeps happening, use the newest email only.",
+    };
+    const link = q.get("link");
+    if (link) {
+      setError(LINK_ERRORS[link] ?? LINK_ERRORS.failed);
       setState("error");
     }
   }, []);

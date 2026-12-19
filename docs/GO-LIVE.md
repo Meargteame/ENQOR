@@ -76,7 +76,15 @@ Supabase's built-in sender is limited to a few emails an hour and is for testing
    - Sender email `login@enqor.site`, sender name `ENQOR`
 4. Supabase → **Authentication → URL Configuration:** Site URL = `https://www.enqor.site`. Redirect URLs: add **both** `https://www.enqor.site/auth/callback` and `https://enqor.site/auth/callback` (sign-in links go back to whichever address the person typed).
 
-**Check:** sign in at `/login` with your own email. The link arrives from your domain and opens the app.
+5. **Sign-in email templates** (added 2026-12-19, after the `/auth/confirm` route is live): Supabase → **Authentication → Emails → Templates**. In **Magic Link** and in **Confirm signup**, replace the link line with:
+
+   ```html
+   <p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email">Sign in to ENQOR</a></p>
+   ```
+
+   Why: the default link (`{{ .ConfirmationURL }}`) only works in the exact browser that asked for it. Opened on a phone, in another browser or Chrome profile, or after an email scanner touched it, it fails with "That sign-in link didn't work". The token link works anywhere, once. The Site URL in step 4 must be `https://www.enqor.site`.
+
+**Check:** sign in at `/login` with your own email. The link arrives from your domain and opens the app. Then try it the hard way: request a link on your computer and open the email on your phone. It should sign the phone in.
 
 ## 5. Make the job runner run every minute
 
