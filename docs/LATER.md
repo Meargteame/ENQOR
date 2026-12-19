@@ -10,18 +10,18 @@ Line numbers in FIX-LIST.md are from the analysis. The P0 and P1 work moved code
 
 These aren't code. Follow `docs/GO-LIVE.md` in order.
 
-- [ ] **A-2. Legal pages.** Send Claude the details below to fill in `src/app/(marketing)/legal/content.ts`. This is needed before the A2P registration:
+- [x] **A-2. Legal pages.** Done 2026-12-19. Send Claude the details below to fill in `src/app/(marketing)/legal/content.ts`. This is needed before the A2P registration:
   - company legal name
   - support email
   - business address
   - effective date
   - governing-law state
   - how many days data is kept after an account closes
-- [ ] **Run the 7 new migrations** on production (`20261218000000` to `20261218000600`): `supabase db push`, or paste `enqor-all-migrations.sql`.
+- [x] **Run the 7 new migrations** (done 2026-12-19) on production (`20261218000000` to `20261218000600`): `supabase db push`, or paste `enqor-all-migrations.sql`.
 - [ ] **Start the A2P 10DLC registration** in the customer's Twilio account (GO-LIVE step 6). It takes 1–3 weeks, and no text is delivered until it's approved.
 - [ ] **G-1.** Set every Vercel env var in GO-LIVE step 3, then redeploy.
 - [ ] **G-2.** Use `https://www.enqor.site` everywhere, and add both Supabase redirect URLs.
-- [ ] **Turn off public sign-up** in Supabase once your account and the customer's exist (GO-LIVE step 7).
+- [x] ~~**Turn off public sign-up**~~ Kept ON by owner decision 2026-12-19. in Supabase once your account and the customer's exist (GO-LIVE step 7).
 - [ ] **A-6.** After approval, set the Messaging Service to "Defer to sender's webhook" and paste the opt-out and help messages.
 - [ ] **Twilio safety settings:** Geo permissions set to US and Canada only, and SMS Pumping Protection on.
 - [ ] **Run the go-live tests:** a test enquiry, then a test missed call once A2P is approved.
@@ -53,7 +53,7 @@ W-1 to W-8 are done. Before showing the site to prospects, read it once yourself
 
 ## 6. Product roadmap after the pilot (in order)
 
-- [x] **R-1.** Bring-your-own Twilio: built (one-step connect, health check, setup guide). Test it once with a real Twilio account after deploying.
+- [x] **R-1.** Bring-your-own Twilio: built (one-step connect, health check, setup guide). Tested on the live site 2026-12-19 (call → lead → text → staff email).
 - [ ] **R-2.** Let the business keep its existing number (carrier forwarding, or porting help). This is the biggest sales blocker.
 - [ ] **R-3.** Voicemail recording and transcription, instead of the caller hearing a message and being hung up on.
 - [ ] **R-4.** Push leads into Jobber and Housecall Pro, or at least a webhook or Zapier.
