@@ -1,0 +1,263 @@
+"use server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { operatorEmails, requireOperator } from "@/lib/ops";
+import { sendEmail } from "@/lib/integrations/email";
+import * as data from "@/lib/sales/data";
+import { buildDigest } from "@/lib/sales/digest";
+import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type QuickLog } from "@/lib/sales/model";
+
+export type FormResult = { ok?: boolean; text?: string; at?: number };
+const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+const done = () => revalidatePath("/crm", "layout");
+const isId = (s: string) => /^[0-9a-f-]{36}$/i.test(s);
+
+function companyFields(fd: FormData) {
+  const v: Record<string, unknown> = {};
+  for (const k of EDITABLE) if (fd.has(k)) v[k] = fd.get(k);
+  if (fd.has("stage")) v.stage = fd.get("stage");
+  return cleanInput(v);
+}
+
+// ---------------------------------------------------------------------------
+// Companies
+// ---------------------------------------------------------------------------
+export async function createCompanyAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  const op = await requireOperator();
+  const input = companyFields(fd);
+  if (!input.name) return { ok: false, text: "Company name is required.", at: Date.now() };
+  const dupe = await data.findDuplicate(input);
+  if (dupe && fd.get("confirm_dupe") !== "1") return { ok: false, text: `“${dupe.name}” is already in your CRM (same name or email).`, at: Date.now() };
+  const id = await data.createCompany(input, op.email);
+  done();
+  redirect(`/crm/companies/${id}`);
+}
+
+export async function updateCompanyAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  await requireOperator();
+  const id = str(fd, "id");
+  if (!isId(id)) return { ok: false, text: "Unknown company.", at: Date.now() };
+  const input = companyFields(fd);
+  if (!input.name) return { ok: false, text: "Company name is required.", at: Date.now() };
+  const dupe = await data.findDuplicate(input, id);
+  if (dupe) return { ok: false, text: `“${dupe.name}” already has that name or email.`, at: Date.now() };
+  delete input.stage;
+  await data.updateCompany(id, input as Partial<Company>);
+  done();
+  return { ok: true, text: "Saved.", at: Date.now() };
+}
+
+export async function stageAction(fd: FormData) {
+  const op = await requireOperator();
+  const id = str(fd, "id"), stage = str(fd, "stage");
+  if (!isId(id) || !isStage(stage)) return;
+  await data.changeStage(id, stage, op.email, stage === "lost" ? { lost_reason: str(fd, "lost_reason") || null } : {});
+  done();
+}
+
+/** Drag and drop on the pipeline board. */
+export async function moveStageAction(id: string, stage: string) {
+  const op = await requireOperator();
+  if (!isId(id) || !isStage(stage)) return;
+  await data.changeStage(id, stage, op.email);
+  done();
+}
+
+export async function nextDateAction(fd: FormData) {
+  await requireOperator();
+  const id = str(fd, "id"), d = str(fd, "next_date");
+  if (!isId(id) || (d && !/^\d{4}-\d{2}-\d{2}$/.test(d))) return;
+  await data.updateCompany(id, { next_date: d || null });
+  done();
+}
+
+export async function quickLogAction(fd: FormData) {
+  const op = await requireOperator();
+  const id = str(fd, "id"), type = str(fd, "type") as QuickLog;
+  if (!isId(id) || !(QUICK_LOGS as readonly string[]).includes(type)) return;
+  await data.quickLog(id, type, op.email, str(fd, "body") || null);
+  done();
+}
+
+export async function noteAction(fd: FormData) {
+  const op = await requireOperator();
+  const id = str(fd, "id"), body = str(fd, "body");
+  if (!isId(id) || !body) return;
+  await data.logActivity(id, "note", body, op.email);
+  await data.updateCompany(id, {});
+  done();
+}
+
+export async function pilotAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  const op = await requireOperator();
+  const id = str(fd, "id");
+  if (!isId(id)) return { ok: false, text: "Unknown company.", at: Date.now() };
+  const before = await data.getCompany(id);
+  const date = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(str(fd, k)) ? str(fd, k) : null);
+  const num = (k: string) => (str(fd, k) === "" || !Number.isFinite(Number(str(fd, k))) || Number(str(fd, k)) < 0 ? null : Number(str(fd, k)));
+  const patch: Partial<Company> = {
+    pilot_start: date("pilot_start"), pilot_end: date("pilot_end"), baseline_missed: num("baseline_missed"),
+    job_value: num("job_value"), result: str(fd, "result").slice(0, 1000) || null, price: num("price"), paid_since: date("paid_since"),
+  };
+  await data.updateCompany(id, patch);
+  if (patch.result && patch.result !== before?.result) await data.logActivity(id, "result", patch.result, op.email);
+  done();
+  return { ok: true, text: "Saved.", at: Date.now() };
+}
+
+export async function setupStepAction(id: string, step: string, on: boolean) {
+  const op = await requireOperator();
+  const label = SETUP_STEPS.find(([k]) => k === step)?.[1];
+  if (!isId(id) || !label) return;
+  const c = await data.getCompany(id);
+  if (!c) return;
+  await data.updateCompany(id, { setup: { ...c.setup, [step]: on } });
+  if (on) await data.logActivity(id, "setup", label, op.email);
+  done();
+}
+
+export async function linkOrgAction(fd: FormData) {
+  await requireOperator();
+  const id = str(fd, "id"), org = str(fd, "org_id");
+  if (!isId(id) || (org && !isId(org))) return;
+  await data.updateCompany(id, { org_id: org || null });
+  done();
+}
+
+export async function deleteCompanyAction(fd: FormData) {
+  await requireOperator();
+  const id = str(fd, "id");
+  if (isId(id)) await data.deleteCompany(id);
+  done();
+  redirect("/crm/companies");
+}
+
+/** "I sent it" from the email box: logs the right kind of email with the template's name. */
+export async function logSentAction(id: string, kind: "email" | "followup", templateName: string) {
+  const op = await requireOperator();
+  if (!isId(id) || (kind !== "email" && kind !== "followup")) return;
+  await data.quickLog(id, kind, op.email, templateName ? `Template: ${templateName.slice(0, 120)}` : null);
+  done();
+}
+
+// ---------------------------------------------------------------------------
+// Find companies (Google Places)
+// ---------------------------------------------------------------------------
+export async function addPlaceAction(fd: FormData) {
+  const op = await requireOperator();
+  const input = cleanInput({
+    name: fd.get("name"), phone: fd.get("phone"), website: fd.get("website"), city: fd.get("city"), state: fd.get("state"),
+    reviews: fd.get("reviews"), place_id: fd.get("place_id"), source: "Google Maps",
+  });
+  if (!input.name) return;
+  await data.importCompanies([input], op.email);
+  done();
+}
+
+// ---------------------------------------------------------------------------
+// Templates
+// ---------------------------------------------------------------------------
+export async function saveTemplateAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  await requireOperator();
+  const id = str(fd, "id");
+  await data.saveTemplate({ id: isId(id) ? id : undefined, name: str(fd, "name"), subject: str(fd, "subject"), body: String(fd.get("body") ?? "") });
+  done();
+  return { ok: true, text: "Saved.", at: Date.now() };
+}
+export async function newTemplateAction() {
+  await requireOperator();
+  await data.saveTemplate({ name: "New template", subject: "", body: "" });
+  done();
+}
+export async function deleteTemplateAction(fd: FormData) {
+  await requireOperator();
+  const id = str(fd, "id");
+  if (isId(id)) await data.deleteTemplate(id);
+  done();
+}
+
+// ---------------------------------------------------------------------------
+// My tasks
+// ---------------------------------------------------------------------------
+export async function toggleTaskAction(id: string, on: boolean) {
+  await requireOperator();
+  if (isId(id)) await data.setTaskDone(id, on);
+  done();
+}
+export async function taskNoteAction(id: string, note: string) {
+  await requireOperator();
+  if (isId(id)) await data.setTaskNote(id, note);
+  done();
+}
+export async function addTaskAction(fd: FormData) {
+  await requireOperator();
+  const title = str(fd, "title");
+  if (title) await data.addTask(title);
+  done();
+}
+export async function deleteTaskAction(fd: FormData) {
+  await requireOperator();
+  const id = str(fd, "id");
+  if (isId(id)) await data.deleteTask(id);
+  done();
+}
+
+// ---------------------------------------------------------------------------
+// Settings, import, test email
+// ---------------------------------------------------------------------------
+export async function settingsAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  await requireOperator();
+  const int = (k: string, lo: number, hi: number, d: number) => {
+    const n = Math.round(Number(str(fd, k)));
+    return Number.isFinite(n) && n >= lo && n <= hi ? n : d;
+  };
+  const tz = str(fd, "timezone");
+  let tzOk = true;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); } catch { tzOk = false; }
+  if (!tz || !tzOk) return { ok: false, text: "That timezone isn't recognised. Use a name like Africa/Addis_Ababa.", at: Date.now() };
+  await data.updateSettings({
+    your_name: str(fd, "your_name").slice(0, 120) || null,
+    address: str(fd, "address").slice(0, 300) || null,
+    youtube: str(fd, "youtube").slice(0, 300) || null,
+    daily_goal: int("daily_goal", 1, 200, 10),
+    followup_days: int("followup_days", 1, 60, 4),
+    timezone: tz,
+    morning_email: fd.get("morning_email") === "on",
+    digest_hour: int("digest_hour", 0, 23, 7),
+  });
+  done();
+  return { ok: true, text: "Saved.", at: Date.now() };
+}
+
+export async function importCsvAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  const op = await requireOperator();
+  const { rows, error } = csvToCompanies(String(fd.get("csv") ?? ""));
+  if (error) return { ok: false, text: error, at: Date.now() };
+  const r = await data.importCompanies(rows.slice(0, 5000), op.email);
+  done();
+  return { ok: true, text: `Imported ${r.added} compan${r.added === 1 ? "y" : "ies"}${r.skipped ? `, skipped ${r.skipped} already in your CRM` : ""}.`, at: Date.now() };
+}
+
+export async function importBackupAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  const op = await requireOperator();
+  let json: unknown;
+  try { json = JSON.parse(String(fd.get("backup") ?? "")); } catch { return { ok: false, text: "That file isn't valid JSON.", at: Date.now() }; }
+  const r = await data.importHtmlBackup(json, op.email);
+  if (r.error) return { ok: false, text: r.error, at: Date.now() };
+  done();
+  return { ok: true, text: `Brought in ${r.added} compan${r.added === 1 ? "y" : "ies"}, ${r.activities} timeline entries and ${r.templates} template${r.templates === 1 ? "" : "s"}${r.skipped ? `. Skipped ${r.skipped} already here` : ""}.`, at: Date.now() };
+}
+
+export async function testDigestAction(...args: [FormResult, FormData]): Promise<FormResult> {
+  void args;
+  await requireOperator();
+  const to = operatorEmails();
+  const mail = await buildDigest();
+  if (!to.length || !mail) return { ok: false, text: "No operator email is set (OPS_ADMIN_EMAILS).", at: Date.now() };
+  try {
+    for (const addr of to) await sendEmail({ to: addr, subject: `[Test] ${mail.subject}`, text: mail.text });
+  } catch (e) {
+    return { ok: false, text: `Sending failed: ${e instanceof Error ? e.message : String(e)}`, at: Date.now() };
+  }
+  return { ok: true, text: `Sent to ${to.join(", ")}.`, at: Date.now() };
+}

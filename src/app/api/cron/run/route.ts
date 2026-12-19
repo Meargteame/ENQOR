@@ -7,6 +7,7 @@ import { captureError, configCheck, emailConfigCheck } from "@/lib/monitoring";
 import { checkTwilioConnections } from "@/lib/integrations/twilio-health";
 import { withinRateLimit } from "@/lib/http/rate-limit";
 import { runDueWebhookDeliveries } from "@/lib/integrations/webhooks";
+import { runSalesDigest } from "@/lib/sales/digest";
 
 export const maxDuration = 60;
 
@@ -52,7 +53,12 @@ async function handle(req: Request) {
       return null;
     });
   }
-  return NextResponse.json({ processed, failed, sweptCalls, webhooks, twilio, ms: Date.now() - started });
+  // Operator sales CRM: the once-a-day morning email (no-op until its hour, then once).
+  const salesDigest = await runSalesDigest().catch(async (e) => {
+    await captureError(e, { kind: "cron", route: "/api/cron/run:sales-digest" });
+    return null;
+  });
+  return NextResponse.json({ processed, failed, sweptCalls, webhooks, twilio, salesDigest, ms: Date.now() - started });
 }
 
 export const GET = handle;

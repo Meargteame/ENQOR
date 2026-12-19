@@ -114,6 +114,43 @@ const ICONS: Record<string, { tile: string; body: React.ReactNode; line: React.R
       </>
     ),
   },
+  pipeline: {
+    tile: "bg-[#fbe5d8] text-[#b4561b]",
+    body: (
+      <>
+        <rect x="2.5" y="3" width="4.2" height="14" rx="1.4" />
+        <rect x="7.9" y="3" width="4.2" height="10" rx="1.4" />
+        <rect x="13.3" y="3" width="4.2" height="6.5" rx="1.4" />
+      </>
+    ),
+    line: (
+      <>
+        <rect x="2.5" y="3" width="4.2" height="14" rx="1.4" />
+        <rect x="7.9" y="3" width="4.2" height="10" rx="1.4" />
+        <rect x="13.3" y="3" width="4.2" height="6.5" rx="1.4" />
+      </>
+    ),
+  },
+  find: {
+    tile: "bg-[#d9f1ef] text-[#0f6e66]",
+    body: <circle cx="8.5" cy="8.5" r="5.5" />,
+    line: (
+      <>
+        <circle cx="8.5" cy="8.5" r="5.5" />
+        <path d="m12.6 12.6 4.6 4.6M8.5 6v5M6 8.5h5" />
+      </>
+    ),
+  },
+  mail: {
+    tile: "bg-[#dbe6fb] text-[#1246cc]",
+    body: <rect x="2.5" y="4.5" width="15" height="11" rx="2.2" />,
+    line: (
+      <>
+        <rect x="2.5" y="4.5" width="15" height="11" rx="2.2" />
+        <path d="m3.2 5.6 6.8 5.2 6.8-5.2" />
+      </>
+    ),
+  },
   settings: {
     tile: "bg-[#efebe3] text-[#4a4545]",
     body: <path d="M8.6 1.8h2.8l.5 2.3 1.6.9 2.2-.8 1.4 2.4-1.7 1.6v1.6l1.7 1.6-1.4 2.4-2.2-.8-1.6.9-.5 2.3H8.6l-.5-2.3-1.6-.9-2.2.8-1.4-2.4 1.7-1.6V8.2L2.9 6.6l1.4-2.4 2.2.8 1.6-.9Z" />,
@@ -134,6 +171,7 @@ export function NavLink({
   count,
   countTone = "neutral",
   onNavigate,
+  exact = false,
 }: {
   href: string;
   children: React.ReactNode;
@@ -141,8 +179,11 @@ export function NavLink({
   count?: number;
   countTone?: "neutral" | "wait" | "alert";
   onNavigate?: () => void;
+  /** Active only on this exact path (for a section home like /crm). */
+  exact?: boolean;
 }) {
-  const active = usePathname().startsWith(href);
+  const path = usePathname();
+  const active = exact ? path === href : path.startsWith(href);
   const tone =
     countTone === "alert" ? "bg-negative-bg text-negative" : countTone === "wait" ? "bg-warning-bg text-warning" : "bg-raised text-muted";
   return (

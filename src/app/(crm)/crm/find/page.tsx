@@ -1,0 +1,91 @@
+import Link from "next/link";
+import { requireOperator } from "@/lib/ops";
+import { listCompanies } from "@/lib/sales/data";
+import { placesConfigured, searchPlaces } from "@/lib/sales/places";
+import { EmptyState, PageHeader } from "@/components/ui";
+import { SubmitButton } from "@/components/submit-button";
+import { addPlaceAction } from "../actions";
+
+export const dynamic = "force-dynamic";
+
+export default async function CrmFind({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
+  await requireOperator();
+  const { q = "", page } = await searchParams;
+  const query = q.trim().slice(0, 120);
+  const configured = placesConfigured();
+  const [res, existing] = await Promise.all([
+    configured && query ? searchPlaces(query, page) : Promise.resolve(null),
+    listCompanies(),
+  ]);
+  const byPlace = new Map(existing.filter((c) => c.place_id).map((c) => [c.place_id!, c.id]));
+  const byName = new Map(existing.map((c) => [c.name.trim().toLowerCase(), c.id]));
+
+  return (
+    <>
+      <PageHeader title="Find companies" finding="Search Google Maps for HVAC businesses and add them to your CRM in one click." />
+      {!configured ? (
+        <div className="card max-w-[680px]">
+          <h2 className="h2">Connect Google Places (free tier)</h2>
+          <ol className="mt-3 grid list-decimal gap-1.5 pl-5 text-[14px] text-muted">
+            <li>Open Google Cloud Console → create a project → enable <b className="text-ink">Places API (New)</b>.</li>
+            <li>Create an API key under Credentials and restrict it to the Places API.</li>
+            <li>In Vercel → Settings → Environment Variables add <code className="rounded bg-paper px-1">GOOGLE_PLACES_API_KEY</code>, then redeploy.</li>
+          </ol>
+          <p className="mt-3 text-[13px] text-faint">Until then, find companies on Google Maps by hand and use Add a company or Import.</p>
+        </div>
+      ) : (
+        <>
+          <form className="mb-5 flex max-w-[640px] gap-2" role="search">
+            <label htmlFor="find-q" className="sr-only">Search</label>
+            <input id="find-q" name="q" defaultValue={query} className="input" placeholder="HVAC in Austin, TX" autoComplete="off" />
+            <button className="btn-primary">Search</button>
+          </form>
+          {!query ? (
+            <EmptyState title="Try “HVAC in Phoenix, AZ”.">Smaller companies (20–150 reviews) are usually the best fit: busy, but no office staff to catch every call.</EmptyState>
+          ) : res?.error ? (
+            <EmptyState title="Search failed.">{res.error}</EmptyState>
+          ) : !res?.results.length ? (
+            <EmptyState title="No results.">Try another city or wording.</EmptyState>
+          ) : (
+            <div className="panel overflow-hidden">
+              <ul>
+                {res.results.map((p, i) => {
+                  const have = byPlace.get(p.place_id) ?? byName.get(p.name.trim().toLowerCase());
+                  return (
+                    <li key={p.place_id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5 ${i ? "border-t border-line" : ""}`}>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[15px] text-ink" style={{ fontWeight: 500 }}>{p.name}</div>
+                        <div className="truncate text-[13px] text-faint">{p.address}</div>
+                        <div className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] text-muted">
+                          {p.reviews !== null ? <span>{p.rating ? `${p.rating}★ · ` : ""}{p.reviews} reviews</span> : null}
+                          {p.phone ? <span>{p.phone}</span> : null}
+                          {p.website ? <a href={p.website} target="_blank" rel="noopener noreferrer" className="link">Website ↗</a> : <span>No website</span>}
+                        </div>
+                      </div>
+                      {have ? (
+                        <Link href={`/crm/companies/${have}`} className="btn-secondary btn-sm">In CRM ✓</Link>
+                      ) : (
+                        <form action={addPlaceAction}>
+                          {(["place_id", "name", "phone", "website", "city", "state", "reviews"] as const).map((k) => (
+                            <input key={k} type="hidden" name={k} value={p[k] === null ? "" : String(p[k])} />
+                          ))}
+                          <SubmitButton pending="Adding…" className="btn-primary btn-sm">Add</SubmitButton>
+                        </form>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              {res.next ? (
+                <div className="border-t border-line px-5 py-3 text-right">
+                  <Link href={`/crm/find?${new URLSearchParams({ q: query, page: res.next })}`} className="btn-secondary btn-sm">Next 20 →</Link>
+                </div>
+              ) : null}
+            </div>
+          )}
+          <p className="mt-3 text-[13px] text-faint">Google doesn’t give email addresses — open the website to find one, then add it on the company page.</p>
+        </>
+      )}
+    </>
+  );
+}

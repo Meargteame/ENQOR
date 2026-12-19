@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 const ITEMS = [
   { href: "/ops", label: "Businesses", match: (p: string) => p === "/ops" || (p.startsWith("/ops/") && !p.startsWith("/ops/system")) },
   { href: "/ops/system", label: "System", match: (p: string) => p.startsWith("/ops/system") },
+  { href: "/crm", label: "Sales CRM", match: () => false },
 ];
 
 export function OpsNav() {

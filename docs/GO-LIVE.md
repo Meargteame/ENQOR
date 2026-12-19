@@ -16,7 +16,7 @@ Do these in order. Each step says what to check. `docs/DEPLOY.md` has the longer
 
 ## 2. Run all migrations
 
-There are 22 files in `supabase/migrations/`. They must run **in filename order**.
+There are 23 files in `supabase/migrations/`. They must run **in filename order**.
 
 - With the Supabase CLI (easiest):
   ```
@@ -25,9 +25,11 @@ There are 22 files in `supabase/migrations/`. They must run **in filename order*
   supabase db push
   ```
   If `supabase link` complains about a missing config, run `supabase init` first.
-- Without the CLI: open **SQL Editor**, paste `enqor-all-migrations.sql` (one folder up from the repo: all 22 files in order) and run it once. Or paste each file in filename order (`20261202000000_init.sql` first, `20261218000600_invitations.sql` last).
+- Without the CLI: open **SQL Editor**, paste `enqor-all-migrations.sql` (one folder up from the repo: all 23 files in order) and run it once. Or paste each file in filename order (`20261202000000_init.sql` first, `20261219000100_sales_crm.sql` last).
 
-**Check:** **Table Editor** lists `organizations`, `leads`, `jobs`, `opt_outs`, `error_groups`, `system_status`, `ops_actions`, `webhook_endpoints`, `integration_credentials`, `rate_limits`, `contact_locks` and `invitations`, and every table shows **RLS enabled**.
+**Already live and only adding the sales CRM?** Run just `supabase/migrations/20261219000100_sales_crm.sql` in the SQL Editor (it creates the five private `sales_*` tables behind `/crm`).
+
+**Check:** **Table Editor** lists `organizations`, `leads`, `jobs`, `opt_outs`, `error_groups`, `system_status`, `ops_actions`, `webhook_endpoints`, `integration_credentials`, `rate_limits`, `contact_locks`, `invitations` and `sales_companies`, and every table shows **RLS enabled**.
 
 ## 3. Set the Vercel environment variables, then redeploy
 
@@ -57,6 +59,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 **Every row is required except the Twilio one.** Without `SMS_PROVIDER` or `EMAIL_PROVIDER`, texts or emails quietly run in demo mode and nothing reaches anyone. Your local `.env.production.local` is missing the last six rows, so don't copy from it.
 
 Optional spam check on the public form: set both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a free Cloudflare Turnstile widget for `www.enqor.site`). Leave them unset to keep it off. When it's on, website forms that post straight to `/api/enquiries` are refused, so those businesses embed the hosted form instead (Settings shows the snippet).
+
+Optional company finder for your sales CRM (`/crm/find`): in Google Cloud Console enable **Places API (New)**, create an API key restricted to it, and set `GOOGLE_PLACES_API_KEY`. Leave it unset and the page explains how; the rest of `/crm` works without it.
 
 Optional Jobber connection: in the free Jobber Developer Center (developer.getjobber.com) create an app with callback URL `https://www.enqor.site/integrations/jobber/callback` and the scopes to read and write clients and requests, then set `JOBBER_CLIENT_ID` and `JOBBER_CLIENT_SECRET` (and optionally `JOBBER_API_VERSION`). Leave them unset to hide the Connect with Jobber button (businesses get the Zapier route instead). Housecall Pro needs nothing here: each business pastes its own API key.
 
