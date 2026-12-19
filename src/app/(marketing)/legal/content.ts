@@ -9,12 +9,12 @@
  */
 
 export const PLACEHOLDERS = {
-  company: "[COMPANY LEGAL NAME]",
-  supportEmail: "[SUPPORT EMAIL]",
-  address: "[ADDRESS]",
-  effectiveDate: "[EFFECTIVE DATE]",
-  governingLaw: "[GOVERNING LAW STATE]",
-  retentionDays: "[NUMBER OF DAYS]",
+  company: "Meareg Teame Gebremeskel, doing business as ENQOR",
+  supportEmail: "support@enqor.site",
+  address: "Addis Ababa, Ethiopia",
+  effectiveDate: "December 20, 2026",
+  governingLaw: "the State of Delaware, USA",
+  retentionDays: "30 days",
 } as const;
 
 const { company: CO, supportEmail: MAIL, address: ADDR, governingLaw: LAW, retentionDays: DAYS } = PLACEHOLDERS;

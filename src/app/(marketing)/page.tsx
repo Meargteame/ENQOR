@@ -18,7 +18,7 @@ const WORKS_WITH = [
   { icon: "phone", name: "Your office phone", note: "Rings for 20 seconds first. Press 1 to take the call" },
   { icon: "form", name: "Your website form", note: "A hosted enquiry page, or your own form posts to us" },
   { icon: "chat", name: "Text messages", note: "Inbound texts become leads with a reply already sent" },
-  { icon: "mail", name: "Email", note: "Replies to form leads and alerts for your team" },
+  { icon: "mail", name: "Email", note: "Alerts for your team. Forward your inbox to turn emails into leads" },
 ];
 const TRADES = ["Furnaces", "Heat pumps", "Central AC", "Boilers", "Ductless", "Ductwork", "Indoor air"];
 
@@ -41,11 +41,11 @@ const URGENT_WORDS = DEFAULT_SETTINGS.emergencyKeywords.slice(0, 6).join(", ");
 const FAQ: Array<[string, string]> = [
   [
     "Do I need a new phone number?",
-    "Yes, one local number from ENQOR for your van, website and ads. It rings your existing office phone for 20 seconds; if nobody picks up, the caller gets a text from your business name.",
+    "Yes, one local number on your own Twilio account, for your van, website and ads. We help you set it up. It rings your existing office phone for 20 seconds; if nobody picks up, the caller gets a text from your business name.",
   ],
   [
     "Will it text customers at night?",
-    "Only an instant reply to someone who just called or texted you. Follow-ups never go out between 8 PM and 8 AM, or on Sundays, and at most one a day per lead. You can change the hours.",
+    "Only an instant reply to someone who just called or texted you, and urgent alerts to your own team. Follow-ups never go out between 8 PM and 8 AM, or on Sundays, and at most one a day per lead. You can change the hours.",
   ],
   [
     "What counts as urgent?",
@@ -233,7 +233,7 @@ export default function Home() {
             </span>
           </h1>
           <p className="hm-hero-sub hm-in" style={d(220)}>
-            ENQOR texts back every caller your office misses, alerts your team and keeps a clock on the callback. Built for heating and cooling companies.
+            ENQOR texts back the callers your office misses, alerts your team and keeps a clock on the callback. Built for heating and cooling companies.
           </p>
           <div id="hm-hero-cta" className="hm-hero-cta hm-in" style={d(320)}>
             <Link href="/login" className="sq-btn sq-btn-dark sq-btn-lg">
@@ -253,7 +253,7 @@ export default function Home() {
       <section className="hm-sec" aria-labelledby="hm-works-h">
         <div className="hm-frame">
           <h2 id="hm-works-h" className="hm-centre-line" data-reveal>
-            Works with the phone, form and inbox you already have
+            Works with the phone, form and email you already have
           </h2>
           <ul className="hm-grid hm-grid-4">
             {WORKS_WITH.map((w, i) => (
@@ -268,7 +268,7 @@ export default function Home() {
           </ul>
           <div className="hm-trades">
             <h3 className="hm-trades-h" data-reveal>
-              Built for the trades that get the 9 PM call, in the US and Canada
+              Built for US trades that get the 9 PM call
             </h3>
             <ul className="hm-grid hm-grid-trades" data-reveal style={d(80)}>
               {TRADES.map((t) => (
@@ -357,8 +357,8 @@ export default function Home() {
           </div>
           <div className="hm-meet-bar">
             <div>
-              <p className="hm-h3">Set up in about ten minutes</p>
-              <p className="muted">Sign in with an emailed link, name your business, set your hours. Calls keep ringing your office as they do today.</p>
+              <p className="hm-h3">Set up with our help</p>
+              <p className="muted">Sign in with an emailed link, name your business, set your hours. We help register your number for business texting, which carriers take one to three weeks to approve. Calls keep ringing your office as they do today.</p>
             </div>
             <a href="#start" className="sq-btn sq-btn-dark sq-btn-lg">
               Get started
@@ -485,7 +485,7 @@ export default function Home() {
             Set it up before the next cold snap
           </h2>
           <p className="hm-hero-sub" data-reveal style={d(80)}>
-            Enter your work email. We&apos;ll send a sign-in link, no password. Name your business and set your hours in about ten minutes.
+            Enter your work email. We&apos;ll send a sign-in link, no password. Name your business and set your hours, and we&apos;ll help you register your number for texting.
           </p>
           <div className="hm-close-form" data-reveal style={d(140)}>
             <SignupForm />

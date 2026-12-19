@@ -21,12 +21,18 @@ import type {
 } from "@/lib/types";
 import {
   addBusinessMinutes,
+  cleanName,
+  formatUsPhone,
+  isBareStopKeyword,
+  isHelpKeyword,
+  isWithheldNumber,
   isBusinessOpen,
   nextOpenTime,
   detectEmergency,
   guessServiceType,
   normalizeEmail,
   normalizePhone,
+  phoneExtension,
   matchEmergency,
   parseEmailAddress,
   parseOptOut,
@@ -170,10 +176,19 @@ export interface EnquiryInput {
   consentSource?: string | null;
 }
 
+/**
+ * PostgREST "or" filter for "same phone OR same email". Values are quoted so a crafted email can't
+ * add conditions of its own and match someone else's lead (FIX-LIST S-5).
+ */
+function matchPhoneOrEmail(phone: string | null, email: string | null): string {
+  const q = (v: string) => `"${v.replace(/["\\]/g, (c) => `\\${c}`)}"`;
+  return [phone ? `phone.eq.${q(phone)}` : null, email ? `email.eq.${q(email)}` : null].filter(Boolean).join(",");
+}
+
 async function findRecentOpenLead(orgId: string, phone: string | null, email: string | null): Promise<Lead | null> {
   if (!phone && !email) return null;
   const since = new Date(Date.now() - DUPLICATE_WINDOW_DAYS * 24 * HOUR).toISOString();
-  const ors = [phone ? `phone.eq.${phone}` : null, email ? `email.eq.${email}` : null].filter(Boolean).join(",");
+  const ors = matchPhoneOrEmail(phone, email);
   const { data } = await adminDb()
     .from("leads")
     .select("*")
@@ -197,7 +212,7 @@ export async function resolveCustomer(
   const db = adminDb();
   let match: Customer | null = null;
   if (contact.phone || contact.email) {
-    const ors = [contact.phone ? `phone.eq.${contact.phone}` : null, contact.email ? `email.eq.${contact.email}` : null].filter(Boolean).join(",");
+    const ors = matchPhoneOrEmail(contact.phone, contact.email);
     const { data } = await db.from("customers").select("*").eq("org_id", orgId).or(ors).order("created_at", { ascending: true }).limit(1);
     match = (data?.[0] as Customer) ?? null;
   }
@@ -224,7 +239,43 @@ export async function resolveCustomer(
  * (while the lead is still open) is merged into the existing lead instead of
  * creating a duplicate, and staff are re-notified.
  */
+/**
+ * Runs fn while holding a short lock on one contact (phone, or email), so two near-simultaneous
+ * requests from the same person can't both create a lead (FIX-LIST B-7). The second waits for the
+ * first, then finds its lead. Fails open: after ~5 s, or if the database can't answer, fn runs anyway.
+ */
+async function withContactLock<T>(orgId: string, contact: string | null, fn: () => Promise<T>): Promise<T> {
+  if (!contact) return fn();
+  let held = false;
+  for (let i = 0; i < 20 && !held; i++) {
+    try {
+      const { data, error } = await adminDb().rpc("acquire_contact_lock", { p_org: orgId, p_contact: contact, p_seconds: 15 });
+      if (error) break;
+      held = data === true;
+    } catch {
+      break;
+    }
+    if (!held) await new Promise((r) => setTimeout(r, 250));
+  }
+  try {
+    return await fn();
+  } finally {
+    if (held) {
+      await Promise.resolve(adminDb().rpc("release_contact_lock", { p_org: orgId, p_contact: contact })).catch(() => undefined);
+    }
+  }
+}
+
 export async function captureEnquiry(org: Organization, input: EnquiryInput): Promise<{ lead: Lead; isNew: boolean }> {
+  const contact = normalizePhone(input.phone) ?? normalizeEmail(input.email);
+  return withContactLock(org.id, contact, () => captureEnquiryNow(org, input));
+}
+
+async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promise<{ lead: Lead; isNew: boolean }> {
+  input = { ...input, name: cleanName(input.name) };
+  // The number is saved without its extension (it couldn't be texted with one), so keep the extension in the message (L-2).
+  const ext = phoneExtension(input.phone);
+  if (ext) input.message = [input.message, `Phone extension: ${ext}`].filter(Boolean).join("\n");
   const settings = settingsOf(org);
   const phone = normalizePhone(input.phone);
   const email = normalizeEmail(input.email);
@@ -368,11 +419,26 @@ export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opt
 // ---------------------------------------------------------------------------
 // Phone events
 // ---------------------------------------------------------------------------
-export async function recordMissedCall(
-  org: Organization,
-  call: { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean },
-): Promise<{ lead: Lead | null; duplicate: boolean }> {
+type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean };
+
+export async function recordMissedCall(org: Organization, call: MissedCall): Promise<{ lead: Lead | null; duplicate: boolean }> {
+  const contact = isWithheldNumber(call.from) ? null : normalizePhone(call.from);
+  return withContactLock(org.id, contact, () => recordMissedCallNow(org, call));
+}
+
+async function recordMissedCallNow(org: Organization, call: MissedCall): Promise<{ lead: Lead | null; duplicate: boolean }> {
   const from = normalizePhone(call.from) ?? call.from;
+  // A call only counts as already handled once it's linked to a lead, which happens last. If an
+  // earlier attempt failed part way, Twilio's retry (or the stuck-call sweep) finishes the job
+  // instead of being skipped as a duplicate (FIX-LIST B-6).
+  const { data: existing } = await adminDb()
+    .from("calls")
+    .select("id, lead_id, missed, dial_status")
+    .eq("call_sid", call.callSid)
+    .maybeSingle();
+  const prior = existing as { id: string; lead_id: string | null; missed: boolean; dial_status: string | null } | null;
+  if (prior?.missed && prior.lead_id) return { lead: null, duplicate: true };
+  if (prior && !prior.missed && prior.dial_status === "completed") return { lead: null, duplicate: true }; // answered
   const { data: inserted, error } = await adminDb()
     .from("calls")
     .upsert(
@@ -386,17 +452,30 @@ export async function recordMissedCall(
         missed: true,
         simulated: Boolean(call.simulated),
       },
-      { onConflict: "call_sid", ignoreDuplicates: true },
+      { onConflict: "call_sid" },
     )
     .select("id");
-  if (error) throw new Error(`Could not record call: ${error.message}`);
-  if (!inserted?.length) return { lead: null, duplicate: true }; // Twilio retry
+  if (error || !inserted?.length) throw new Error(`Could not record call: ${error?.message ?? "no row"}`);
+  const callId = inserted[0].id as string;
 
-  let lead = await findRecentOpenLead(org.id, from, null);
-  let isNew = false;
+  // Withheld numbers: a fresh lead each time, with no phone, and no text-back (B-5).
+  const withheld = isWithheldNumber(call.from);
+  let lead = withheld ? null : await findRecentOpenLead(org.id, from, null);
+  // A missed-call lead with no call linked to it can only be one this call created on an earlier,
+  // failed attempt: it still counts as new, so its new-lead alerts and clock get scheduled.
+  let isNew = Boolean(lead && lead.source === "missed_call" && !(await leadHasCalls(lead.id)));
+  if (withheld && prior?.missed && !prior.lead_id) {
+    // An earlier attempt of this call may already have made its lead.
+    const { data: made } = await adminDb().from("leads").select("*").eq("org_id", org.id).eq("source", "missed_call").is("phone", null).gte("created_at", new Date(Date.now() - 2 * HOUR).toISOString()).order("created_at", { ascending: false }).limit(1);
+    const candidate = (made?.[0] as Lead) ?? null;
+    if (candidate && !(await leadHasCalls(candidate.id))) {
+      lead = candidate;
+      isNew = true;
+    }
+  }
   if (!lead) {
     const settings = settingsOf(org);
-    const customerId = await resolveCustomer(org.id, { phone: from, email: null });
+    const customerId = withheld ? null : await resolveCustomer(org.id, { phone: from, email: null });
     const assignee =
       settings.assignment.mode === "balanced"
         ? await pickAssignee(org, { urgent: false, open: isBusinessOpen(new Date(), org.timezone, settings.businessHours) })
@@ -406,7 +485,7 @@ export async function recordMissedCall(
       .from("leads")
       .insert({
         org_id: org.id,
-        phone: from,
+        phone: withheld ? null : from,
         source: "missed_call",
         service_type: "other",
         customer_id: customerId,
@@ -415,6 +494,7 @@ export async function recordMissedCall(
       })
       .select("*")
       .single();
+    if (!data) throw new Error("Could not create the lead for a missed call");
     lead = data as Lead;
     isNew = true;
     await logEvent(lead, "created", { source: "missed_call" }, "customer");
@@ -426,13 +506,12 @@ export async function recordMissedCall(
       lead = { ...lead, customer_id: customerId };
     }
   }
-  await adminDb().from("calls").update({ lead_id: lead.id }).eq("call_sid", call.callSid);
-  await ensureCallbackTask(org, lead, inserted[0].id as string);
+  await ensureCallbackTask(org, lead, callId);
   await logEvent(lead, "missed_call", { dial_status: call.dialStatus, simulated: Boolean(call.simulated) }, "customer");
 
   // One text-back per number per 2 hours, however many times they call.
   const bucket = Math.floor(Date.now() / (2 * HOUR));
-  const blocked = await isOptedOut(org.id, from);
+  const blocked = withheld || (await isOptedOut(org.id, from));
   if (!blocked) {
     await enqueue({
       orgId: org.id,
@@ -453,7 +532,45 @@ export async function recordMissedCall(
       dedupeKey: `notify:missed:${call.callSid}`,
     });
   }
+  // Last: linking the call marks it fully handled (see the duplicate check at the top).
+  await adminDb().from("calls").update({ lead_id: lead.id }).eq("call_sid", call.callSid);
   return { lead, duplicate: false };
+}
+
+/**
+ * Backstop for calls whose ending never reached ENQOR (FIX-LIST B-11), and for missed calls whose
+ * processing failed part way with no Twilio retry (B-6). Run by the every-minute job runner.
+ */
+export async function sweepUnfinishedCalls(olderThanMinutes = 5): Promise<number> {
+  const before = new Date(Date.now() - olderThanMinutes * 60_000).toISOString();
+  const dayAgo = new Date(Date.now() - 24 * HOUR).toISOString();
+  const db = adminDb();
+  const [{ data: ringing }, { data: unlinked }] = await Promise.all([
+    db.from("calls").select("*").eq("dial_status", "ringing").lt("created_at", before).gte("created_at", dayAgo).limit(50),
+    db.from("calls").select("*").eq("missed", true).is("lead_id", null).lt("created_at", before).gte("created_at", dayAgo).limit(50),
+  ]);
+  let n = 0;
+  for (const c of [...(ringing ?? []), ...(unlinked ?? [])] as Array<{ org_id: string; call_sid: string; from_number: string; to_number: string; dial_status: string | null }>) {
+    try {
+      const org = await loadOrg(c.org_id);
+      if (!org) continue;
+      const r = await recordMissedCall(org, {
+        callSid: c.call_sid,
+        from: c.from_number,
+        to: c.to_number,
+        dialStatus: c.dial_status === "ringing" ? "no-status-callback" : c.dial_status ?? "unknown",
+      });
+      if (!r.duplicate) n++;
+    } catch (e) {
+      console.error("sweepUnfinishedCalls", c.call_sid, e);
+    }
+  }
+  return n;
+}
+
+async function leadHasCalls(leadId: string): Promise<boolean> {
+  const { data } = await adminDb().from("calls").select("id").eq("lead_id", leadId).limit(1);
+  return Boolean(data?.length);
 }
 
 // ---------------------------------------------------------------------------
@@ -470,31 +587,61 @@ export async function isOptedOut(orgId: string, phone: string): Promise<boolean>
   return Boolean(data);
 }
 
+/**
+ * Should a message from this customer join this lead? Open leads, yes. Booked work too, while it's
+ * current (a visit coming up, or booked in the last 30 days): "Can we move it to Thursday?" is about
+ * the booked job, not a new enquiry (FIX-LIST B-4). Lost leads, or old bookings, start a new lead.
+ */
+async function isOngoing(lead: Lead): Promise<boolean> {
+  if (lead.status === "lost") return false;
+  if (lead.status !== "booked") return true;
+  if (lead.booked_at && Date.now() - new Date(lead.booked_at).getTime() < 30 * 24 * HOUR) return true;
+  return hasUpcomingVisit(lead.id);
+}
+
+async function hasUpcomingVisit(leadId: string): Promise<boolean> {
+  const { data } = await adminDb()
+    .from("appointments")
+    .select("id")
+    .eq("lead_id", leadId)
+    .eq("status", "scheduled")
+    .gte("starts_at", new Date().toISOString())
+    .limit(1);
+  return Boolean(data?.length);
+}
+
 export async function handleInboundSms(
   org: Organization,
   msg: { from: string; to: string; body: string; sid: string },
 ): Promise<{ reply: string | null }> {
   const from = normalizePhone(msg.from) ?? msg.from;
 
-  // Idempotency: Twilio may deliver the same webhook twice.
-  const { data: inserted } = await adminDb()
-    .from("messages")
-    .upsert(
-      {
-        org_id: org.id,
-        direction: "inbound",
-        channel: "sms",
-        to_addr: msg.to,
-        from_addr: from,
-        body: msg.body,
-        status: "received",
-        provider_id: msg.sid,
-      },
-      { onConflict: "provider_id", ignoreDuplicates: true },
-    )
-    .select("id");
-  if (!inserted?.length) return { reply: null };
-  const messageId = inserted[0].id as string;
+  // Idempotency: Twilio may deliver the same webhook twice. A message only counts as handled once
+  // it's linked to its lead (done last), so a retry after a failure part way finishes the job (B-6).
+  const { data: seen } = await adminDb().from("messages").select("id, lead_id").eq("provider_id", msg.sid).maybeSingle();
+  if ((seen as { lead_id: string | null } | null)?.lead_id) return { reply: null };
+  let messageId = (seen as { id: string } | null)?.id;
+  if (!messageId) {
+    const { data: inserted, error } = await adminDb()
+      .from("messages")
+      .upsert(
+        {
+          org_id: org.id,
+          direction: "inbound",
+          channel: "sms",
+          to_addr: msg.to,
+          from_addr: from,
+          body: msg.body,
+          status: "received",
+          provider_id: msg.sid,
+        },
+        { onConflict: "provider_id", ignoreDuplicates: true },
+      )
+      .select("id");
+    if (error) throw new Error(`Could not record text: ${error.message}`);
+    if (!inserted?.length) return { reply: null }; // a simultaneous delivery got there first
+    messageId = inserted[0].id as string;
+  }
 
   const { data: leads } = await adminDb()
     .from("leads")
@@ -503,6 +650,15 @@ export async function handleInboundSms(
     .eq("phone", from)
     .order("created_at", { ascending: false });
   let lead = (leads?.[0] as Lead) ?? null;
+
+  if (isHelpKeyword(msg.body)) {
+    // Twilio sends the help reply. Keep the message on the customer's lead if they have one.
+    if (lead) {
+      await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
+      await logEvent(lead, "asked_for_help", { text: msg.body }, "customer");
+    }
+    return { reply: null };
+  }
 
   const optOut = parseOptOut(msg.body);
   if (optOut === "stop") {
@@ -514,19 +670,53 @@ export async function handleInboundSms(
       await cancelPendingJobs(l.id, { kinds: ["customer_message"] }, "customer opted out");
       await logEvent(l, "opted_out", { text: msg.body }, "customer");
     }
-    if (lead) await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
-    // Carrier-level STOP replies are sent by Twilio itself for standard keywords;
-    // for plain-language opt-outs we confirm once.
-    const keyword = /^\s*(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout)\s*$/i.test(msg.body);
-    return { reply: keyword ? null : `You've been unsubscribed from ${org.name} texts. No more messages will be sent.` };
+    // Opting out is about texts, not about the job (FIX-LIST B-1). "No heat, don't text, call me"
+    // is still an enquiry, and "CANCEL" the day before a visit may mean the visit. So unless the
+    // message is a bare keyword with nothing open, the team sees exactly what they wrote.
+    const bare = isBareStopKeyword(msg.body);
+    const openLead = lead && lead.status !== "booked" && lead.status !== "lost" ? lead : null;
+    if (!bare && !openLead) {
+      // A new enquiry. The opt-out is already on record, so no acknowledgement text goes out.
+      const { lead: created } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
+      await adminDb().from("leads").update({ automation: "stopped" }).eq("id", created.id);
+      await logEvent(created, "opted_out", { text: msg.body }, "customer");
+      lead = { ...created, automation: "stopped" };
+    }
+    if (lead) {
+      await adminDb().from("leads").update({ last_inbound_at: new Date().toISOString() }).eq("id", lead.id);
+      if (!bare || openLead || (await hasUpcomingVisit(lead.id))) {
+        await enqueue({
+          orgId: org.id,
+          leadId: lead.id,
+          kind: "staff_notify",
+          payload: { reason: "opted_out" },
+          dedupeKey: `notify:optout:${messageId}`,
+        });
+      }
+      // Last, so a failure before this point is finished by Twilio's retry.
+      await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
+    }
+    // Carriers and Twilio answer the standard keywords themselves; plain-language opt-outs get one
+    // confirmation, with the number to call since we can't text them any more.
+    if (bare) return { reply: null };
+    const callUs = org.office_phone ?? org.sms_number;
+    return {
+      reply: `${org.name}: you've been unsubscribed and won't get any more texts from us.${callUs ? ` To reach us, call ${formatUsPhone(callUs)}.` : ""}`,
+    };
   }
   if (optOut === "start") {
     await adminDb().from("opt_outs").delete().eq("org_id", org.id).eq("phone", from).eq("channel", "sms");
+    // Opting out stopped automation on every lead for this number. Undo that (FIX-LIST B-3), as
+    // "paused": replies, missed-call text-backs and visit texts work again; cancelled follow-up
+    // sequences don't restart on their own.
+    for (const l of (leads ?? []) as Lead[]) {
+      if (l.automation === "stopped") await adminDb().from("leads").update({ automation: "paused" }).eq("id", l.id);
+    }
     if (lead) await logEvent(lead, "opted_in", { text: msg.body }, "customer");
     return { reply: null };
   }
 
-  if (!lead || lead.status === "booked" || lead.status === "lost") {
+  if (!lead || !(await isOngoing(lead))) {
     const { lead: created } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
     lead = created;
   } else {
@@ -567,7 +757,7 @@ async function onCustomerReply(org: Organization, lead: Lead, text: string, chan
         orgId: org.id,
         leadId: lead.id,
         kind: "sla_check",
-        payload: { level: 1 },
+        payload: { level: 1, run: "urgent" },
         runAt: new Date(now.getTime() + 10 * 60_000),
         dedupeKey: `sla:urgent:1:${lead.id}`,
       });
@@ -627,7 +817,7 @@ export async function handleInboundEmail(
 
   const { data: leads } = await adminDb().from("leads").select("*").eq("org_id", org.id).eq("email", email).order("created_at", { ascending: false });
   let lead = (leads?.[0] as Lead) ?? null;
-  if (!lead || lead.status === "booked" || lead.status === "lost") {
+  if (!lead || !(await isOngoing(lead))) {
     const { lead: created } = await captureEnquiry(org, { email, name, message: body, source: "email" });
     lead = created;
   } else {
@@ -724,7 +914,52 @@ export async function setAutomation(lead: Lead, state: "active" | "paused", user
   if (lead.automation === "stopped") throw new UserError("This contact opted out; automation can't be resumed.");
   await adminDb().from("leads").update({ automation: state }).eq("id", lead.id);
   if (state === "paused") await cancelPendingJobs(lead.id, { purposes: FOLLOWUP_PURPOSES }, "paused by staff");
-  await logEvent(lead, state === "active" ? "automation_resumed" : "automation_paused", {}, "user", userId);
+  const restarted = state === "active" && lead.automation !== "active" ? await restartFollowups(lead) : 0;
+  await logEvent(lead, state === "active" ? "automation_resumed" : "automation_paused", restarted ? { restarted } : {}, "user", userId);
+}
+
+/** Reasons a follow-up gets cancelled when automation pauses; resuming brings these back (L-1). */
+const PAUSE_REASONS = ["paused by staff", "customer replied", "handed off to staff"];
+
+/**
+ * Resuming a paused lead re-queues the follow-up steps that were cancelled by the pause and never
+ * sent. Steps keep their spacing; if the first one is already overdue, the rest shift so it goes out
+ * in an hour instead of all of them at once. The runner still skips any that no longer apply (the
+ * customer replied, the quote was answered, the lead was booked).
+ */
+async function restartFollowups(lead: Lead): Promise<number> {
+  const { data } = await adminDb()
+    .from("jobs")
+    .select("id, org_id, payload, run_at, status, result")
+    .eq("lead_id", lead.id)
+    .eq("kind", "customer_message");
+  const jobs = ((data ?? []) as Array<Pick<Job, "id" | "org_id" | "payload" | "run_at" | "status"> & { result: string | null }>).filter((j) =>
+    FOLLOWUP_PURPOSES.includes(j.payload?.purpose as Purpose),
+  );
+  const idOf = (j: (typeof jobs)[number]) => `${j.payload.sequence}:${j.payload.quoteId ?? ""}:${j.payload.step}`;
+  const settled = new Set(jobs.filter((j) => j.status !== "cancelled").map(idOf));
+  const todo = new Map<string, (typeof jobs)[number]>();
+  for (const j of jobs) {
+    if (j.status !== "cancelled" || !PAUSE_REASONS.includes(j.result ?? "") || settled.has(idOf(j))) continue;
+    const seen = todo.get(idOf(j));
+    if (!seen || j.run_at < seen.run_at) todo.set(idOf(j), j);
+  }
+  const steps = [...todo.values()].sort((a, b) => a.run_at.localeCompare(b.run_at));
+  if (!steps.length) return 0;
+  const earliest = Date.now() + HOUR;
+  const shift = Math.max(0, earliest - new Date(steps[0]!.run_at).getTime());
+  const stamp = crypto.randomUUID(); // each resume gets new keys; the cancelled ones keep theirs forever
+  for (const j of steps) {
+    await enqueue({
+      orgId: j.org_id,
+      leadId: lead.id,
+      kind: "customer_message",
+      payload: j.payload,
+      runAt: new Date(new Date(j.run_at).getTime() + shift),
+      dedupeKey: `${idOf(j)}:${lead.id}:resume:${stamp}`,
+    });
+  }
+  return steps.length;
 }
 
 export async function changeStatus(
@@ -992,7 +1227,7 @@ export async function addNote(lead: Lead, userId: string, note: string) {
 export async function sendManualSms(org: Organization, lead: Lead, userId: string, body: string) {
   if (!lead.phone) throw new UserError("This lead has no phone number.");
   if (await isOptedOut(org.id, lead.phone)) throw new UserError("This contact has opted out of texts.");
-  const res = await sendSms({ to: lead.phone, from: org.sms_number, body });
+  const res = await sendSms({ to: lead.phone, from: org.sms_number, body, orgId: org.id });
   const now = new Date().toISOString();
   await adminDb().from("messages").insert({
     org_id: org.id,
@@ -1096,8 +1331,10 @@ export async function closeTasksForLead(lead: Pick<Lead, "id" | "org_id">, byUse
 const DAY_BEFORE_MS = 24 * HOUR;
 
 /** Customer texts for a visit: a confirmation now and a reminder the day before (if that's still ahead). */
-async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: boolean }) {
+async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: boolean; move?: string }) {
   if (!appt.notify_customer || appt.status !== "scheduled") return;
+  // Each move gets its own keys, so moving a visit away and back still confirms the time again (L-3).
+  const move = opts.move ? `:moved:${opts.move}` : "";
   const now = Date.now();
   const start = new Date(appt.starts_at).getTime();
   if (opts.confirm) {
@@ -1107,7 +1344,7 @@ async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: b
       kind: "customer_message",
       payload: { channel: "sms", purpose: "appointment", template: "appt_confirm_sms", appointmentId: appt.id, startsAt: appt.starts_at },
       runAt: new Date(now),
-      dedupeKey: `appt:${appt.id}:confirm:${appt.starts_at}`,
+      dedupeKey: `appt:${appt.id}:confirm:${appt.starts_at}${move}`,
     });
   }
   const remindAt = start - DAY_BEFORE_MS;
@@ -1119,12 +1356,12 @@ async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: b
       kind: "customer_message",
       payload: { channel: "sms", purpose: "appointment", template: "appt_reminder_sms", appointmentId: appt.id, startsAt: appt.starts_at },
       runAt: new Date(remindAt),
-      dedupeKey: `appt:${appt.id}:remind:${appt.starts_at}`,
+      dedupeKey: `appt:${appt.id}:remind:${appt.starts_at}${move}`,
     });
   }
 }
 
-async function notifyTechnician(appt: Appointment, byUserId: string) {
+async function notifyTechnician(appt: Appointment, byUserId: string, move?: string) {
   if (!appt.technician_id || appt.technician_id === byUserId) return;
   await enqueue({
     orgId: appt.org_id,
@@ -1132,7 +1369,7 @@ async function notifyTechnician(appt: Appointment, byUserId: string) {
     kind: "staff_notify",
     payload: { reason: "appointment", appointmentId: appt.id, startsAt: appt.starts_at, assigner: byUserId },
     runAt: new Date(),
-    dedupeKey: `notify:appt:${appt.id}:${appt.technician_id}:${appt.starts_at}`,
+    dedupeKey: `notify:appt:${appt.id}:${appt.technician_id}:${appt.starts_at}${move ? `:moved:${move}` : ""}`,
   });
 }
 
@@ -1184,10 +1421,11 @@ export async function rescheduleAppointment(appt: Appointment, startsAt: Date, e
   if (appt.status !== "scheduled") return;
   if (endsAt.getTime() <= startsAt.getTime()) throw new UserError("The window must end after it starts.");
   const next = { ...appt, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString() };
+  if (next.starts_at === appt.starts_at && next.ends_at === appt.ends_at) return; // nothing moved (or a double submit)
   await adminDb().from("appointments").update({ starts_at: next.starts_at, ends_at: next.ends_at }).eq("id", appt.id);
   await logEvent({ id: appt.lead_id, org_id: appt.org_id }, "appointment_moved", { appointment: appt.id, from: appt.starts_at, to: next.starts_at }, "user", byUserId);
-  await notifyTechnician(next, byUserId);
-  await scheduleAppointmentMessages(next, { confirm: true });
+  await notifyTechnician(next, byUserId, appt.updated_at);
+  await scheduleAppointmentMessages(next, { confirm: true, move: appt.updated_at });
 }
 
 /** Changes who's going. The new technician gets an alert. */

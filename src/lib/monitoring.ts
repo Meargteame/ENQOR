@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { adminDb } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/integrations/email";
 import { isUserError } from "@/lib/errors";
-import { isProduction, smsConfigProblem } from "@/lib/env";
+import { baseUrlProblem, emailConfigProblem, isProduction, smsConfigProblem } from "@/lib/env";
 
 export type ErrorKind = "server" | "client" | "job" | "cron";
 
@@ -218,9 +218,20 @@ export function summarize(checks: Record<string, Check>): HealthStatus {
  * occurrences, and again if it comes back after being marked fixed). Never throws.
  */
 export async function configCheck(): Promise<Check> {
-  const problem = smsConfigProblem();
+  const problem = smsConfigProblem() ?? baseUrlProblem();
   if (!problem) return { ok: true, detail: isProduction() ? "Live texting (Twilio)" : "Demo mode (not production)" };
   await captureError(new Error(`ENQOR is misconfigured: ${problem}`), { kind: "server", route: "config:sms" });
+  return { ok: false, detail: problem };
+}
+
+/**
+ * Email settings (FIX-LIST M-1). If email itself is broken the alert email can't arrive either, which
+ * is why this also fails /api/health: the outside uptime check is what tells you. Never throws.
+ */
+export async function emailConfigCheck(): Promise<Check> {
+  const problem = emailConfigProblem();
+  if (!problem) return { ok: true, detail: isProduction() ? "Live email (Resend)" : "Demo mode (not production)" };
+  await captureError(new Error(`ENQOR is misconfigured: ${problem}`), { kind: "server", route: "config:email" });
   return { ok: false, detail: problem };
 }
 
@@ -228,6 +239,7 @@ export async function healthReport(now = new Date()): Promise<{ status: HealthSt
   const db = adminDb();
   const checks: Record<string, Check> = {};
   checks.config = await configCheck();
+  checks.email = await emailConfigCheck();
   const t0 = Date.now();
   try {
     const { error } = await db.from("organizations").select("id", { count: "exact", head: true });

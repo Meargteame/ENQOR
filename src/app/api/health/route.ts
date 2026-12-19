@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { healthReport } from "@/lib/monitoring";
+import { bearerMatches } from "@/lib/http/secret";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export async function GET(req: Request) {
     at: new Date().toISOString(),
   }));
   const secret = process.env.CRON_SECRET;
-  const detailed = Boolean(secret) && req.headers.get("authorization") === `Bearer ${secret}`;
+  const detailed = bearerMatches(req.headers.get("authorization"), secret);
   const body = detailed
     ? r
     : { status: r.status, checks: Object.fromEntries(Object.entries(r.checks).map(([k, c]) => [k, c.ok])), at: r.at };

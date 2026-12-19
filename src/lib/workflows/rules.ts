@@ -119,21 +119,43 @@ export function describeTime(target: Date, now: Date, tz: string): string {
 // ---------------------------------------------------------------------------
 const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT", "OPT OUT", "STOP ALL"]);
 const START_WORDS = new Set(["START", "UNSTOP", "SUBSCRIBE"]);
+// Plain-language opt-outs. Each must be about texting/contacting *them*: "stop sending the tech
+// tomorrow" or "do not contact my tenant" are requests about the job, not opt-outs (FIX-LIST B-1).
 const STOP_PHRASES = [
-  /\b(stop|quit) (texting|messaging|contacting|sending)\b/i,
-  /\b(do not|don'?t|dont) (text|message|contact)\b/i,
+  /\b(stop|quit) (texting|messaging)\b/i,
+  /\b(stop|quit) contacting me\b/i,
+  /\b(stop|quit) sending (me )?(texts|text messages|messages|these)\b/i,
+  /\b(do not|don'?t|dont) (text|message)\b/i,
+  /\b(do not|don'?t|dont) contact me\b/i,
   /\bremove me\b/i,
   /\bunsubscribe\b/i,
   /\bleave me alone\b/i,
 ];
 
+const normalizeKeyword = (body: string) => body.trim().toUpperCase().replace(/[^A-Z ]/g, "").replace(/\s+/g, " ").trim();
+
 /** Returns "stop" for any opt-out request, keyword or plain language; "start" to resubscribe. */
 export function parseOptOut(body: string): "stop" | "start" | null {
-  const normalized = body.trim().toUpperCase().replace(/[^A-Z ]/g, "").replace(/\s+/g, " ").trim();
+  const normalized = normalizeKeyword(body);
   if (STOP_WORDS.has(normalized)) return "stop";
   if (START_WORDS.has(normalized)) return "start";
   if (STOP_PHRASES.some((re) => re.test(body))) return "stop";
   return null;
+}
+
+const HELP_WORDS = new Set(["HELP", "INFO"]);
+
+/**
+ * "HELP" / "INFO" on its own (FIX-LIST A-4). Twilio answers these itself with the help message set
+ * in the Messaging Service, so ENQOR must not reply too, and must not turn them into leads.
+ */
+export function isHelpKeyword(body: string): boolean {
+  return HELP_WORDS.has(normalizeKeyword(body));
+}
+
+/** The whole message is just an opt-out keyword ("STOP", "cancel"), with nothing else to read. */
+export function isBareStopKeyword(body: string): boolean {
+  return STOP_WORDS.has(normalizeKeyword(body));
 }
 
 // ---------------------------------------------------------------------------
@@ -237,9 +259,18 @@ export function firstName(name: string | null | undefined): string {
 }
 
 /** Normalizes North American numbers to E.164; keeps numbers already in +E.164 form. */
+/** Matches a trailing extension: "ext 3", "ext. 12", "extension 4", "x12", "#5" (FIX-LIST L-2). */
+const EXTENSION = /\s*[,;]?\s*(?:ext\.?|extension|x|#)\s*(\d{1,6})\s*$/i;
+
+/** The extension typed after a phone number, if any. normalizePhone drops it so the number itself still works. */
+export function phoneExtension(input: string | null | undefined): string | null {
+  if (!input || !/\d{7}/.test(input.replace(/\D/g, ""))) return null;
+  return input.trim().match(EXTENSION)?.[1] ?? null;
+}
+
 export function normalizePhone(input: string | null | undefined): string | null {
   if (!input) return null;
-  const trimmed = input.trim();
+  const trimmed = input.trim().replace(EXTENSION, "");
   const digits = trimmed.replace(/\D/g, "");
   if (trimmed.startsWith("+")) return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
   if (digits.length === 10) return `+1${digits}`;
@@ -247,9 +278,72 @@ export function normalizePhone(input: string | null | undefined): string | null 
   return null;
 }
 
+/**
+ * +1 area codes outside the US and Canada (the Caribbean and Bermuda). They share the +1 prefix
+ * but are billed as international, and they're a favourite target for SMS pumping fraud.
+ * US territories (Puerto Rico, USVI, Guam, Northern Marianas, American Samoa) are left in.
+ */
+const NON_US_CA_AREA_CODES = new Set([
+  "242", "246", "264", "268", "284", "345", "441", "473", "649", "658", "664",
+  "721", "758", "767", "784", "809", "829", "849", "868", "869", "876",
+]);
+
+/**
+ * ENQOR only texts US and Canadian numbers (FIX-LIST S-4). Anything else, whether it came from a
+ * web form, an API call or a spoofed caller ID, is refused before it can cost the business money.
+ */
+export function isTextableNumber(e164: string | null | undefined): boolean {
+  if (!e164) return false;
+  const m = /^\+1([2-9]\d{2})\d{7}$/.exec(e164);
+  return !!m && !NON_US_CA_AREA_CODES.has(m[1]);
+}
+
+/**
+ * A customer's name goes into texts ("Hi {{first_name}}…") and staff alerts, so a name can't be
+ * used to smuggle a link into a message sent from the business's own number (FIX-LIST S-4).
+ */
+const LINK_TLDS = new Set([
+  "com", "net", "org", "io", "co", "ly", "me", "us", "ca", "info", "biz", "xyz", "link", "click", "top", "site", "online",
+  "app", "dev", "ru", "cn", "tk", "gl", "gg", "to", "cc", "ws", "su", "ml", "ga", "cf", "gq", "pw", "shop", "store",
+  "live", "life", "win", "bid", "vip", "icu", "buzz", "cam", "loan", "work", "ai", "tv", "uk", "de", "fr", "in",
+]);
+
+export function cleanName(input: string | null | undefined): string | null {
+  if (!input) return null;
+  const cleaned = input
+    .replace(/\b(?:https?:\/\/|www\.)\S*/gi, " ")
+    // Bare domains ("bit.ly/x", "evil.com"), but not names like "St.John".
+    .replace(/\b[\w-]+(?:\.[\w-]+)*\.([a-z]{2,24})\b(?:\/\S*)?/gi, (m, tld: string) => (LINK_TLDS.has(tld.toLowerCase()) ? " " : m))
+    .replace(/[<>{}[\]\\|^`]/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, 80);
+  return cleaned || null;
+}
+
+/** "+15125550100" → "(512) 555-0100" for text in messages; anything else unchanged. */
+export function formatUsPhone(e164: string): string {
+  const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(e164);
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : e164;
+}
+
+// Twilio's stand-in numbers for withheld / unknown caller ID.
+const ANONYMOUS_NUMBERS = new Set(["+266696687", "+7378742833", "+2562533", "+8656696", "+86282452253"]);
+
+/**
+ * The caller hid their number ("Anonymous", "Restricted", or one of Twilio's stand-in numbers).
+ * There's nobody to text back, and every such call must not merge into one lead (FIX-LIST B-5).
+ */
+export function isWithheldNumber(raw: string | null | undefined): boolean {
+  const n = normalizePhone(raw);
+  return !n || ANONYMOUS_NUMBERS.has(n);
+}
+
 export function normalizeEmail(input: string | null | undefined): string | null {
   const e = (input ?? "").trim().toLowerCase();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : null;
+  // No commas, quotes, brackets or backslashes: they never appear in a real address and are
+  // what a crafted "email" would need to change a database filter (FIX-LIST S-5).
+  return /^[^\s@,;:()<>[\]"'\\]+@[^\s@,;:()<>[\]"'\\]+\.[^\s@,;:()<>[\]"'\\]+$/.test(e) ? e : null;
 }
 
 export { DAYS };
@@ -344,4 +438,27 @@ export function quoteNeedsNudge(
   if (q.status !== "sent" || !q.sent_at || q.responded_at) return false;
   const from = lastContactAt && lastContactAt > q.sent_at ? lastContactAt : q.sent_at;
   return now.getTime() - new Date(from).getTime() >= nudgeDays * 86_400_000;
+}
+
+/**
+ * Checks a "Name <address>" or bare address typed as a business's email sender. Returns the cleaned
+ * value, or null when it isn't a usable sender (FIX-LIST L-7).
+ */
+export function cleanEmailSender(raw: string | null | undefined): string | null {
+  const { email, name } = parseEmailAddress(raw);
+  if (!email) return null;
+  const display = name?.replace(/["<>\r\n]/g, "").trim().slice(0, 80);
+  return display ? `${display} <${email}>` : email;
+}
+
+/**
+ * Who customer emails come from. A business without its own sender gets its name on ENQOR's
+ * address ("Rivera Heating <alerts@enqor.site>"), not "ENQOR" (FIX-LIST L-8).
+ */
+export function customerEmailSender(org: { name: string; email_from: string | null }, platformFrom: string): string {
+  const own = cleanEmailSender(org.email_from);
+  if (own) return own;
+  const address = parseEmailAddress(platformFrom).email;
+  const name = org.name.replace(/["<>\r\n]/g, "").trim().slice(0, 80);
+  return address && name ? `${name} <${address}>` : platformFrom;
 }

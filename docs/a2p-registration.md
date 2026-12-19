@@ -52,7 +52,7 @@ Then add the phone number to the campaign's **Messaging Service**.
 Why mixed: ENQOR sends both conversational replies and appointment/quote updates. Registering only "Customer Care" and then sending appointment reminders can get the campaign flagged later. If the business will never use visit texts or quote follow-ups, plain **Customer Care** is fine.
 
 ### Campaign description (paste)
-> [BUSINESS] is a heating and air-conditioning (HVAC) company. We text customers who contact us first: when someone calls our business line and we can't answer, we text them once to ask how we can help and when we'll call back; when someone texts our business number, we reply; and when someone submits a service request on our website and ticks the text-message consent box, we confirm the request, follow up about it, and send appointment confirmations and reminders for visits they book. All messages are about the customer's own service request. We never send marketing or promotional texts, never buy or share phone numbers, and every automated text includes "Reply STOP to opt out". Messages are sent through ENQOR, our lead follow-up software.
+> [BUSINESS] is a heating and air-conditioning (HVAC) company. We text customers who contact us first: when someone calls our business line and we can't answer, we text them once to ask how we can help and when we'll call back; when someone texts our business number, we reply; and when someone submits a service request on our website and ticks the text-message consent box, we confirm the request, follow up about it, and send appointment confirmations and reminders for visits they book. All messages are about the customer's own service request. We never send marketing or promotional texts, never buy or share phone numbers, and every automated text to a customer includes "Reply STOP to opt out". We also send internal alerts to our own employees about new requests, with a link to the request in ENQOR, our lead follow-up software, which sends all of these messages.
 
 ### Sample messages (paste 3–5)
 These are ENQOR's real templates, with example values filled in. Each names the business and includes opt-out wording.
@@ -65,11 +65,14 @@ These are ENQOR's real templates, with example values filled in. Each names the 
    > Hi Maria, [BUSINESS] here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas, leave the home and call 911 or your gas utility. Reply STOP to opt out.
 4. Follow-up:
    > Hi Maria, [BUSINESS] here following up on your request. Still need help? Reply here and we'll get you booked in. Reply STOP to opt out.
-5. Appointment confirmation (see fix C: add the opt-out line to this template first):
+5. Appointment confirmation:
    > Hi Maria, you're booked with [BUSINESS]: repair visit, Tue Dec 22, 10 AM–12 PM. Reply here if anything changes. Reply STOP to opt out.
 
+If the form allows a sixth, add a team alert, so the link isn't a surprise:
+   > New enquiry: Maria Lopez (No heat) via Website form. (512) 555-0142 https://www.enqor.site/leads/8f3c…
+
 ### Message contents (checkboxes)
-- Embedded links: **No.** (Customer texts contain no links by default. Leave it unticked unless the business adds links to its templates.)
+- Embedded links: **Yes.** Customer texts contain no links by default, but the alerts to the business's own team link to the request in ENQOR (`https://www.enqor.site/leads/…`) and go out from the same number. Declaring "No" and then sending links is a common reason for filtering.
 - Embedded phone numbers: **No** (unless the business adds its number to a template)
 - Age-gated content: **No**. Direct lending / loans: **No**
 
@@ -78,9 +81,10 @@ These are ENQOR's real templates, with example values filled in. Each names the 
 > (1) Phone calls: when a customer calls our business number and we can't answer, the call ends with a recorded message: "[BUSINESS] will text you right away and call you back as soon as possible." We then send ONE text to the number that called, replying to their call. We send no further automated texts to callers unless they reply or opt in on our website form.
 > (2) Texts: when a customer texts our business number, we reply to their message.
 > (3) Website and online request form: the form at [FORM URL, e.g. https://www.enqor.site/f/xxxx or the business website's form] has an unticked, optional checkbox next to this statement: "I agree to receive text messages from [BUSINESS] about my request, including replies, appointment updates and follow-ups. Message frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out. Consent is not required to receive service. See our SMS Terms and Privacy Policy." We only send automated follow-ups and appointment texts to customers who ticked it. We store the exact consent wording, the time, and the page it was given on.
+> (4) In person or on the phone: if a customer asks us to text them about their job, our staff record that request in ENQOR, which stores it as verbal consent with the time and the staff member who recorded it.
 > Privacy Policy: https://www.enqor.site/privacy. SMS Terms: https://www.enqor.site/sms-terms
 
-(The checkbox wording above is the **fixed** version from fix A below. Apply that fix before you submit.)
+(The checkbox wording above is what the hosted form shows since fix A, 2026-12-18.)
 
 ### Keywords and messages
 | Field | Paste |
@@ -113,9 +117,9 @@ Also paste the opt-out and help messages into the Messaging Service → **Opt-Ou
 
 | # | Problem | Smallest fix | Who |
 |---|---|---|---|
-| A | The form's consent text says **"Up to 5 messages per request"**, but follow-ups, visit texts and quote follow-ups can exceed 5, and it contradicts the SMS Terms ("frequency varies"). It also doesn't mention HELP or link to the SMS Terms / Privacy Policy, which reviewers check for. | Change the one consent sentence in `src/app/f/[key]/page.tsx` to the wording in section 3, with links to `/sms-terms` and `/privacy`. About 5 lines. | Me (say "go") |
-| B | **HELP isn't handled.** A customer texting "HELP" today becomes a new lead and gets no help reply. The SMS Terms promise one. | Recognise HELP / INFO in the inbound-text handler: reply with the help message and don't create a lead. About 15 lines plus tests. (Advanced Opt-Out in Twilio also answers HELP, but ENQOR would still make a junk lead.) | Me (say "go") |
-| C | **Appointment texts don't carry "Reply STOP to opt out".** Fine legally after consent, but reviewers compare the samples against the templates. | No code: in ENQOR **Settings → Messages**, add " Reply STOP to opt out." to the visit confirmation and reminder texts. | You |
+| A | ~~The form's consent text said "Up to 5 messages per request" and had no HELP line or policy links.~~ | **Done 2026-12-18:** the hosted form uses the section 3 wording, with links to `/sms-terms` and `/privacy`. | Done |
+| B | ~~HELP wasn't handled: "HELP" became a junk lead.~~ | **Done 2026-12-18:** HELP / INFO no longer create leads. Twilio sends the help reply itself (by default, or with your wording once Advanced Opt-Out is on), so ENQOR doesn't reply on top of it. **Paste the help message into Advanced Opt-Out** so it names the business. | Done; paste the message |
+| C | ~~Appointment texts didn't carry "Reply STOP to opt out".~~ | **Done 2026-12-18** in the default templates. A business that already edited its visit texts must add the line in **Settings → Messages**. | Done |
 | D | The live **/privacy and /sms-terms pages still show `[COMPANY LEGAL NAME]`** and the other placeholders. Reviewers open these links. Placeholder text is an automatic rejection. | Send me the values (listed at the end of this file) and I'll fill them in. | You → me |
 | E | **The business's own website.** Reviewers check that the brand's website exists, matches the business name, and has a privacy policy saying phone numbers and opt-in data aren't shared for marketing. | Add a "Privacy" link on the business website footer pointing to https://www.enqor.site/privacy, or paste the "Text messages: no selling, no sharing" section into its own privacy page. If the business has **no website**, use the hosted form page plus a Google Business Profile, and expect more questions. | Business |
 | F | **If the business uses its own website form** (sending enquiries to ENQOR's API instead of the hosted form), its form must show the same unticked checkbox and wording, and send `sms_consent` and `consent_text`. ENQOR can't see their page. | Give their web person the wording in section 3. | Business |

@@ -1,6 +1,15 @@
 "use client";
 import { useState } from "react";
+import Script from "next/script";
+
+declare global {
+  interface Window {
+    turnstile?: { reset: (widget?: string) => void };
+  }
+}
 import type { OpenStatus } from "./hours";
+
+const CONSENT_LINKS = "See our SMS Terms and Privacy Policy.";
 
 type Service = { value: string; title: string; hint: string; tile: string; icon: React.ReactNode };
 
@@ -37,8 +46,10 @@ export function EnquiryForm({
   phone,
   orgName,
   status,
+  captchaSiteKey = null,
 }: {
   publicKey: string;
+  captchaSiteKey?: string | null;
   consentText: string;
   phone: string | null;
   orgName: string;
@@ -69,6 +80,7 @@ export function EnquiryForm({
       consent_text: consentText,
       page_url: window.location.href,
       website: fd.get("website"),
+      captcha: fd.get("cf-turnstile-response"),
     };
     try {
       const res = await fetch("/api/enquiries", {
@@ -85,6 +97,7 @@ export function EnquiryForm({
         return setState("done");
       }
       setError(json.error ?? "Something went wrong.");
+      if (captchaSiteKey) window.turnstile?.reset(); // a token works once
     } catch {
       setError("We couldn’t send that. Check your connection and try again.");
     }
@@ -182,13 +195,30 @@ export function EnquiryForm({
         <textarea id="ef-message" name="message" rows={4} className="textarea text-[16px]" placeholder="System age, what it’s doing, when it started" />
       </fieldset>
 
+      {captchaSiteKey ? (
+        <>
+          <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js" strategy="afterInteractive" />
+          <div className="cf-turnstile" data-sitekey={captchaSiteKey} data-size="flexible" />
+        </>
+      ) : null}
+
       {/* honeypot */}
       <input name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden />
 
       <div className="space-y-5 border-t border-line pt-6">
         <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-5 text-muted">
           <input type="checkbox" name="sms_consent" className="mt-0.5 h-4 w-4 flex-none accent-black" />
-          <span>{consentText}</span>
+          <span>
+            {consentText.endsWith(CONSENT_LINKS) ? (
+              <>
+                {consentText.slice(0, -CONSENT_LINKS.length)}See our{" "}
+                <a href="/sms-terms" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-ink">SMS Terms</a> and{" "}
+                <a href="/privacy" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-ink">Privacy Policy</a>.
+              </>
+            ) : (
+              consentText
+            )}
+          </span>
         </label>
         <button className="btn-primary h-14 w-full text-[16px]" disabled={state === "sending"}>
           {state === "sending" ? "Sending…" : "Send request"}

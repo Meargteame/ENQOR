@@ -6,6 +6,8 @@ import { dateToZonedInput, zonedInputToDate } from "@/lib/workflows/rules";
 import { switchOrg, toggleEmergencyStop } from "./actions";
 import { AppShell } from "@/components/app-shell";
 import { SubmitButton } from "@/components/submit-button";
+import { InvitationBanner } from "@/components/invitation-banner";
+import { pendingInvitations } from "@/lib/invitations";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { org, orgs, membership, user, perms } = await requireMember();
@@ -30,7 +32,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     const local = dateToZonedInput(new Date(), org.timezone).slice(0, 10);
     return zonedInputToDate(`${local}T00:00`, org.timezone)!.toISOString();
   })();
-  const [{ count: openAlerts }, { count: waiting, data: oldest }, { count: tasksDue }, { count: visitsToday }] = await Promise.all([
+  const [{ count: openAlerts }, { count: waiting, data: oldest }, { count: tasksDue }, { count: visitsToday }, invitations] = await Promise.all([
     db.from("alerts").select("id", { count: "exact", head: true }).eq("org_id", org.id).is("resolved_at", null),
     waitingQuery().order("created_at", { ascending: true }).limit(1),
     db
@@ -48,10 +50,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       .eq("technician_id", user.id)
       .gte("starts_at", startOfToday)
       .lte("starts_at", endOfToday),
+    pendingInvitations(user.email),
   ]);
 
   const banners = (
     <>
+      <InvitationBanner invitations={invitations} />
       {org.automation_paused ? (
         <div className="border-b border-negative/30 bg-negative-bg">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-6 lg:px-10">

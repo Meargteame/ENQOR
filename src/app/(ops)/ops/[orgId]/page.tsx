@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { businessDetail } from "@/lib/ops";
+import { businessDetail, requireOperator } from "@/lib/ops";
 import { PageHeader, StatTiles } from "@/components/ui";
 import { resolveErrorAction } from "../actions";
 import { SubmitButton } from "@/components/submit-button";
@@ -12,6 +12,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROVIDER = { twilio: "Twilio", resend: "Resend" } as Record<string, string>;
 
 export default async function OpsBusiness({ params }: { params: Promise<{ orgId: string }> }) {
+  // Each page checks access itself: Next.js can skip re-running the layout (FIX-LIST S-2).
+  await requireOperator();
   const { orgId } = await params;
   if (!UUID.test(orgId)) notFound();
   const d = await businessDetail(orgId);

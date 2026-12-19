@@ -275,3 +275,23 @@ describe("R.4 actions and log", () => {
     expect(r).toMatchObject({ ok: false, text: "INTEGRATIONS_ENCRYPTION_KEY isn't set on this server." });
   });
 });
+
+describe("every console page checks access itself (FIX-LIST S-2)", () => {
+  // Next.js can skip re-running a layout when the client says it already has it, so a check in
+  // the layout alone doesn't protect the pages under it. Each page must call requireOperator().
+  it("calls requireOperator() before loading anything", async () => {
+    const { readdirSync, readFileSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const pages: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (name === "page.tsx") pages.push(p);
+      }
+    };
+    walk(join(__dirname, "..", "src", "app", "(ops)"));
+    expect(pages.length).toBeGreaterThanOrEqual(3);
+    for (const p of pages) expect(readFileSync(p, "utf8"), p).toMatch(/await requireOperator\(\)/);
+  });
+});

@@ -5,6 +5,7 @@ import { resolveSettings } from "@/lib/settings";
 import { fmtPhone } from "@/components/ui";
 import { EnquiryForm } from "./form";
 import { openStatus, type OpenStatus } from "./hours";
+import { captchaSiteKey } from "@/lib/http/captcha";
 
 export const dynamic = "force-dynamic";
 
@@ -18,11 +19,15 @@ export async function generateMetadata({ params }: { params: Promise<{ key: stri
  * open/closed line and a big call button, the form on a white sheet below. Phone first: most people
  * arrive from a text or a search on their phone.
  */
+const CONSENT_LINKS = "See our SMS Terms and Privacy Policy.";
+
 export default async function HostedForm({ params }: { params: Promise<{ key: string }> }) {
   const { key } = await params;
   const org = await loadOrgByKey(key);
   if (!org) notFound();
-  const consentText = `I agree to receive text messages from ${org.name} about my request, including appointment updates and follow-ups. Up to 5 messages per request. Msg & data rates may apply. Reply STOP to opt out. Consent is not required to receive service.`;
+  // Must match the opt-in wording registered with carriers (docs/a2p-registration.md section 3,
+  // FIX-LIST A-3). This exact text is stored with each lead that ticks the box.
+  const consentText = `I agree to receive text messages from ${org.name} about my request, including replies, appointment updates and follow-ups. Message frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out. Consent is not required to receive service. ${CONSENT_LINKS}`;
   const phone = org.office_phone ?? org.sms_number;
   const status = openStatus(new Date(), org.timezone, resolveSettings(org.settings).businessHours);
   const initial = org.name.trim().charAt(0).toUpperCase() || "•";
@@ -62,7 +67,7 @@ export default async function HostedForm({ params }: { params: Promise<{ key: st
       </header>
       <main className="relative -mt-8 rounded-t-[28px] bg-white px-4 pt-2 pb-16 sm:px-6">
         <div className="mx-auto max-w-[680px]">
-          <EnquiryForm publicKey={org.public_key} consentText={consentText} phone={phone ? fmtPhone(phone) : null} orgName={org.name} status={status} />
+          <EnquiryForm publicKey={org.public_key} consentText={consentText} phone={phone ? fmtPhone(phone) : null} orgName={org.name} status={status} captchaSiteKey={captchaSiteKey()} />
         </div>
       </main>
     </div>

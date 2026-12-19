@@ -7,7 +7,7 @@ import { APPT_LABEL, SERVICE_LABEL, SOURCE_LABEL, TASK_LABEL, type Appointment, 
 import type { OrgSettings } from "@/lib/settings";
 import { maybeSendWeeklySummaries } from "./summary";
 import { enqueue, expireQuotes, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
-import { describeTime, firstName, fmtVisitWindow, isBusinessOpen, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
+import { customerEmailSender, describeTime, firstName, fmtVisitWindow, isBusinessOpen, isTextableNumber, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
 import { captureError, heartbeat } from "@/lib/monitoring";
 
 const MINUTE = 60_000;
@@ -136,7 +136,7 @@ function templateVars(org: Organization, settings: OrgSettings, lead: Lead, extr
     first_name: firstName(lead.name),
     name: lead.name || lead.phone || lead.email || "Unknown caller",
     name_suffix: lead.name ? ` (${lead.name})` : "",
-    phone: lead.phone ?? "",
+    phone: lead.phone ?? (lead.source === "missed_call" ? "a withheld number" : ""),
     service: SERVICE_LABEL[lead.service_type] ?? lead.service_type,
     source: SOURCE_LABEL[lead.source] ?? lead.source,
     urgency_word: lead.urgency === "emergency" ? "URGENT " : "",
@@ -226,6 +226,13 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     if (isFollowup && (await automatedSmsInLast24h(lead.id)) >= settings.maxFollowupSmsPerDay) {
       return { kind: "reschedule", at: new Date(now.getTime() + 24 * 60 * MINUTE), result: "held: daily SMS cap reached" };
     }
+  } else if (isFollowup) {
+    // Follow-up emails keep the same quiet hours and no-Sunday rule as texts (FIX-LIST B-9).
+    // Replies to someone who just wrote in still go straight away.
+    const allowedAt = nextAllowedSendTime(now, org.timezone, settings, { followup: true });
+    if (allowedAt.getTime() - now.getTime() > MINUTE) {
+      return { kind: "reschedule", at: allowedAt, result: "held for quiet hours" };
+    }
   }
 
   // --- render and send -------------------------------------------------------
@@ -247,12 +254,12 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
   if (channel === "sms") {
     body = renderTemplate(settings.templates[templateKey] ?? "", vars);
     if (!body) return { kind: "skipped", result: `template ${templateKey} is empty` };
-    res = await sendSms({ to: lead.phone!, from: org.sms_number, body });
+    res = await sendSms({ to: lead.phone!, from: org.sms_number, body, orgId: org.id });
   } else {
     subject = renderTemplate(settings.templates[`${templateKey}_subject`] ?? `Message from ${org.name}`, vars);
     body = renderTemplate(settings.templates[`${templateKey}_body`] ?? "", vars);
     if (!body) return { kind: "skipped", result: `template ${templateKey}_body is empty` };
-    res = await sendEmail({ to: lead.email!, from: org.email_from, subject, text: body });
+    res = await sendEmail({ to: lead.email!, from: customerEmailSender(org, env.defaultEmailFrom()), subject, text: body });
   }
 
   await adminDb().from("messages").insert({
@@ -262,7 +269,7 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     channel,
     audience: "customer",
     to_addr: channel === "sms" ? lead.phone : lead.email,
-    from_addr: channel === "sms" ? org.sms_number : org.email_from,
+    from_addr: channel === "sms" ? org.sms_number : customerEmailSender(org, env.defaultEmailFrom()),
     subject,
     body,
     status: res.status,
@@ -316,6 +323,23 @@ async function staffActedSince(leadId: string, since: string): Promise<boolean> 
     .in("type", ["contact_attempt", "manual_sms", "status_changed", "claimed", "appointment_booked"])
     .limit(1);
   return Boolean(data?.length);
+}
+
+/**
+ * What happened to the caller's text-back, for the team's missed-call alert (FIX-LIST B-8). Worked
+ * out when the alert goes out: the alert used to say "Text-back sent" even when it wasn't.
+ */
+async function textbackNote(org: Organization, lead: Lead): Promise<string> {
+  if (!lead.phone) return "No text-back: their number was withheld.";
+  if (await isOptedOut(org.id, lead.phone)) return "No text-back: they opted out of texts.";
+  if (org.automation_paused) return "No text-back: the emergency stop is on.";
+  if (!isTextableNumber(lead.phone)) return "No text-back: not a US or Canadian number.";
+  return "Text-back sent.";
+}
+
+/** Corrects the fixed "Text-back sent." line in templates written before {{textback}} existed. */
+function withTextbackLine(body: string, note: string): string {
+  return body.replace("Text-back sent.", note);
 }
 
 async function staffNotify(job: Job, org: Organization, settings: OrgSettings, lead: Lead): Promise<Outcome> {
@@ -380,13 +404,16 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     task_due: "staff_task_due",
     appointment: "staff_appointment",
     reply_unanswered: "staff_reply_unanswered",
+    opted_out: "staff_opted_out",
   }[reason];
-  const body = renderTemplate(settings.templates[templateKey] ?? "", vars);
+  const textback = reason === "missed_call" ? await textbackNote(org, lead) : "";
+  let body = renderTemplate(settings.templates[templateKey] ?? "", { ...vars, textback });
+  if (textback) body = withTextbackLine(body, textback);
 
   // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
   // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
   const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
-  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned"].includes(reason);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out"].includes(reason);
   let people: Membership[];
   const taskOwner = task?.assigned_to ?? lead.assigned_to;
   if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);
@@ -408,7 +435,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     const sends: Array<Promise<void>> = [];
     if (p.notify_sms && p.phone) {
       sends.push(
-        sendSms({ to: p.phone, from: org.sms_number, body }).then(async (r) => {
+        sendSms({ to: p.phone, from: org.sms_number, body, orgId: org.id }).then(async (r) => {
           await adminDb().from("messages").insert({
             org_id: org.id, lead_id: lead.id, direction: "outbound", channel: "sms", audience: "staff",
             to_addr: p.phone, from_addr: org.sms_number, body, status: r.status, provider_id: r.providerId, automated: true, job_id: job.id,
@@ -457,12 +484,15 @@ async function slaCheck(job: Job, org: Organization, settings: OrgSettings, lead
   if (!step) return { kind: "skipped", result: "end of the escalation ladder" };
 
   const reason = chain === "reply" ? "reply_unanswered" : level === 1 ? "unanswered" : "escalation";
+  // A restarted ladder (e.g. after an urgent reply) needs its own keys: dedupe keys are unique
+  // forever, so reusing the first ladder's keys would silently drop every alert (FIX-LIST B-2).
+  const run = job.payload.run ? `${job.payload.run}:` : "";
   await enqueue({
     orgId: org.id,
     leadId: lead.id,
     kind: "staff_notify",
     payload: { reason, to: step.to, since },
-    dedupeKey: chain === "new" ? (level === 1 ? `notify:unanswered:${lead.id}` : `notify:escalation:${level}:${lead.id}`) : `notify:reply:${level}:${lead.id}:${since}`,
+    dedupeKey: chain === "new" ? (level === 1 ? `notify:unanswered:${run}${lead.id}` : `notify:escalation:${level}:${run}${lead.id}`) : `notify:reply:${level}:${lead.id}:${since}`,
   });
   const next = steps[level];
   if (next) {
@@ -470,9 +500,9 @@ async function slaCheck(job: Job, org: Organization, settings: OrgSettings, lead
       orgId: org.id,
       leadId: lead.id,
       kind: "sla_check",
-      payload: { level: level + 1, chain, since },
+      payload: { level: level + 1, chain, since, ...(job.payload.run ? { run: job.payload.run } : {}) },
       runAt: new Date(Date.now() + Math.max(1, next.afterMinutes - step.afterMinutes) * MINUTE),
-      dedupeKey: chain === "new" ? `sla:${level + 1}:${lead.id}` : `sla:reply:${level + 1}:${lead.id}:${since}`,
+      dedupeKey: chain === "new" ? `sla:${level + 1}:${run}${lead.id}` : `sla:reply:${level + 1}:${lead.id}:${since}`,
     });
   }
   if (level > 1) {

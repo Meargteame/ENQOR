@@ -75,7 +75,7 @@ Once the domain works, make sure `PUBLIC_BASE_URL` and the Supabase Site URL / R
 Automatic texts, follow-ups, reminders and webhook deliveries are run by `/api/cron/run`. It needs calling **every minute**.
 
 - Vercel's free plan only allows a **daily** cron, which `vercel.json` already sets. That's a backup, not enough on its own.
-- Use Supabase instead: open `supabase/cron.sql` and replace `YOUR-APP.vercel.app` with your domain and `YOUR_CRON_SECRET` with your `CRON_SECRET`. Run it in **SQL Editor**.
+- Use Supabase instead: open `supabase/cron.sql` and replace `YOUR-DOMAIN` with `www.enqor.site` and `YOUR_CRON_SECRET` with your `CRON_SECRET`. Run it in **SQL Editor**.
 
 **Check:** after a few minutes, the operator console's **System** page (`/ops/system`) shows "Job runner · Ran in the last minute", and `https://app.yourdomain.com/api/health` reports an ok status. That public address shows the status only; full details need the `CRON_SECRET`.
 

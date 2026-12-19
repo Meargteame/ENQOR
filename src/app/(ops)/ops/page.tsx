@@ -1,11 +1,13 @@
 import Link from "next/link";
-import { businessState, lastActive, listBusinesses } from "@/lib/ops";
+import { businessState, lastActive, listBusinesses, requireOperator } from "@/lib/ops";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { Ago, plural, StateLabel } from "./_components/bits";
 
 export const dynamic = "force-dynamic";
 
 export default async function OpsBusinesses({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  // Each page checks access itself: Next.js can skip re-running the layout (FIX-LIST S-2).
+  await requireOperator();
   const { q = "" } = await searchParams;
   const { rows, total } = await listBusinesses(q);
   const now = new Date();

@@ -17,19 +17,16 @@ import "server-only";
 import twilio from "twilio";
 import { env } from "@/lib/env";
 import { adminDb } from "@/lib/supabase/admin";
-import { normalizePhone } from "@/lib/workflows/rules";
+import { isWithheldNumber, normalizePhone } from "@/lib/workflows/rules";
 
 export const WHISPER = "ENQOR call. Press 1 to accept.";
 export const RING_SECONDS = 20;
 const ACCEPTED = "accepted";
 
-// Twilio's stand-in numbers for withheld / unknown caller ID. Can't be shown as caller ID.
-const ANONYMOUS = new Set(["+266696687", "+7378742833", "+2562533", "+8656696", "+86282452253"]);
 
 /** Show the office the caller's real number; fall back to the ENQOR number when it's withheld. */
 export function callerIdFor(from: string | undefined, enqorNumber: string): string {
-  const n = from ? normalizePhone(from) : null;
-  return n && n.startsWith("+") && !ANONYMOUS.has(n) ? n : enqorNumber;
+  return isWithheldNumber(from) ? enqorNumber : normalizePhone(from)!;
 }
 
 const screenUrl = (orgId: string, step: "screen" | "screen-result") =>
@@ -73,12 +70,41 @@ export function screenResultTwiml(digits: string | undefined): string {
  * the real numbers and duration when the call ends.
  */
 export async function markAccepted(orgId: string, parentCallSid: string, legFrom: string, legTo: string) {
+  // The call was usually recorded as "ringing" when it came in; flip that row to accepted.
+  const { data: updated } = await adminDb()
+    .from("calls")
+    .update({ dial_status: ACCEPTED, missed: false })
+    .eq("org_id", orgId)
+    .eq("call_sid", parentCallSid)
+    .select("id");
+  if (updated?.length) return;
   await adminDb()
     .from("calls")
     .upsert(
       { org_id: orgId, call_sid: parentCallSid, from_number: legFrom || "unknown", to_number: legTo || "unknown", dial_status: ACCEPTED, missed: false },
       { onConflict: "call_sid", ignoreDuplicates: true },
     );
+}
+
+export const RINGING = "ringing";
+
+/**
+ * Step 0: note the call as soon as it comes in (FIX-LIST B-11). If Twilio's end-of-call request to
+ * /dial-status never arrives, the job runner finds the call still "ringing" and records it as missed:
+ * nobody pressed 1 (that would have made it "accepted"), so it can't have been answered.
+ * Never throws: failing to note the call must not stop it ringing through.
+ */
+export async function noteIncomingCall(orgId: string, callSid: string, from: string, to: string) {
+  try {
+    await adminDb()
+      .from("calls")
+      .upsert(
+        { org_id: orgId, call_sid: callSid, from_number: normalizePhone(from) ?? (from || "unknown"), to_number: to || "unknown", dial_status: RINGING, missed: false },
+        { onConflict: "call_sid", ignoreDuplicates: true },
+      );
+  } catch (e) {
+    console.error("couldn't note incoming call", e);
+  }
 }
 
 export type DialOutcome = { answered: true } | { answered: false; reason: string };

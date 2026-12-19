@@ -1,5 +1,5 @@
 import { healthReport, listErrorGroups } from "@/lib/monitoring";
-import { recentOpsActions, redactContact, webhookQueue } from "@/lib/ops";
+import { recentOpsActions, redactContact, requireOperator, webhookQueue } from "@/lib/ops";
 import { currentKeyId, hasEncryptionKey } from "@/lib/integrations/crypto";
 import { reencryptStatus } from "@/lib/integrations/credentials";
 import { PageHeader } from "@/components/ui";
@@ -25,6 +25,8 @@ const STATUS = {
 } as const;
 
 export default async function OpsSystem() {
+  // Each page checks access itself: Next.js can skip re-running the layout (FIX-LIST S-2).
+  await requireOperator();
   const keyOk = hasEncryptionKey();
   const [health, errors, queue, enc, log] = await Promise.all([
     healthReport(),

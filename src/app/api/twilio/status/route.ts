@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { forbidden, readTwilio } from "@/lib/http/twilio";
+import { forbidden, readTwilio, twilioMayActFor } from "@/lib/http/twilio";
 import { adminDb } from "@/lib/supabase/admin";
 import { raiseAlert } from "@/lib/workflows/engine";
 
@@ -8,6 +8,9 @@ export async function POST(req: Request) {
   const p = await readTwilio(req);
   if (!p) return forbidden();
   const status = p.MessageStatus;
+  // Only the account that sent the message may report on it.
+  const { data: msg } = await adminDb().from("messages").select("org_id").eq("provider_id", p.MessageSid ?? "").maybeSingle();
+  if (!msg || !(await twilioMayActFor(p, msg.org_id))) return new NextResponse(null, { status: 204 });
   const { data } = await adminDb()
     .from("messages")
     .update({ status, error: p.ErrorCode ? `Twilio ${p.ErrorCode}` : null })

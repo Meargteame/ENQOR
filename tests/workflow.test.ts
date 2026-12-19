@@ -810,7 +810,7 @@ describe("outcomes and quotes", () => {
     await handleInboundSms(await org(), { from: CUSTOMER, to: "+15125550199", body: "Can we do it in January?", sid: "SM7" });
     advance(7 * 24 * 60);
     await drain();
-    expect(customerSms(l.id).filter((m) => m.body.includes("openings next week"))).toHaveLength(0);
+    expect(customerSms(l.id).filter((m) => m.body.includes("go ahead with the quote"))).toHaveLength(0);
   });
 });
 
@@ -1041,5 +1041,49 @@ describe("reliability", () => {
     advance(16);
     await drain();
     expect(customerSms(l.id)).toHaveLength(1);
+  });
+});
+
+describe("an urgent reply after the first reminder (FIX-LIST B-2)", () => {
+  it("restarts on the 10-minute clock and keeps escalating instead of going silent", async () => {
+    const { lead: l } = await webEnquiry({ message: "Need a quote for a new furnace", serviceType: null });
+    await drain();
+    advance(16);
+    await drain(); // the 15-minute "Not contacted yet" reminder fired; the owner escalation is pending
+    expect(staffMsgs(l.id).some((m) => /Not contacted yet/.test(m.body))).toBe(true);
+
+    const o = await org();
+    await handleInboundSms(o, { from: CUSTOMER, to: o.sms_number!, body: "now there's no heat and a baby at home", sid: "SM-B2" });
+    await drain();
+    const afterReply = staffMsgs(l.id).length;
+
+    advance(11); // past the urgent 10-minute target
+    await drain();
+    const urgentAlert = staffMsgs(l.id).slice(afterReply);
+    expect(urgentAlert.length).toBeGreaterThan(0);
+
+    advance(60); // and the ladder carries on to the owners
+    await drain();
+    expect(staffMsgs(l.id).length).toBeGreaterThan(afterReply + urgentAlert.length);
+    const ignored = db.rows("jobs").filter((j) => j.lead_id === l.id && j.kind === "sla_check" && j.status === "pending");
+    expect(ignored).toHaveLength(0);
+  });
+});
+
+describe("quote follow-up emails respect quiet hours and Sundays (FIX-LIST B-9)", () => {
+  it("the 72-hour email for a quote sent Thursday 10 PM waits until Monday morning", async () => {
+    const o = db.rows("organizations")[0];
+    o.settings = { sequences: { quoteSent: { enabled: true } } };
+    setNow(new Date("2026-12-03T16:00:00Z")); // Thu 10:00 Chicago
+    const { lead: l } = await webEnquiry();
+    await drain();
+    setNow(new Date("2026-12-04T04:00:00Z")); // Thu 22:00 Chicago
+    await changeStatus(await org(), await lead(l.id), "quote_sent", OWNER, { quoteAmount: 8900 });
+    setNow(new Date("2026-12-07T04:30:00Z")); // Sun 22:30 Chicago: 72 h later
+    await drain();
+    const email = jobs(l.id).find((j) => j.payload.purpose === "quote_followup" && j.payload.channel === "email")!;
+    expect(email.status).toBe("pending");
+    expect(new Date(email.run_at).toISOString()).toBe("2026-12-07T14:00:00.000Z"); // Mon 08:00 Chicago
+    expect(db.rows("messages").filter((m) => m.lead_id === l.id && m.channel === "email" && m.audience === "customer" && /quote/i.test(m.subject ?? ""))).toHaveLength(0);
   });
 });

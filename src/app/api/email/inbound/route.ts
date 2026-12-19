@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { after } from "next/server";
-import { isSimulated } from "@/lib/env";
+import { acceptsUnsignedWebhooks } from "@/lib/env";
 import { handleInboundEmail, loadOrgByKey } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
 
@@ -47,7 +47,7 @@ export async function POST(req: Request) {
 
 function authorised(token: string | null) {
   const secret = process.env.INBOUND_EMAIL_SECRET;
-  if (!secret) return isSimulated(); // never open in production without a secret
+  if (!secret) return acceptsUnsignedWebhooks(); // never open in production or on a preview without a secret
   if (!token) return false;
   const a = Buffer.from(token);
   const b = Buffer.from(secret);

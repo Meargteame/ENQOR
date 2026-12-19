@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+export type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const DEFAULTS: Record<string, () => Row> = {
   organizations: () => ({ id: randomUUID(), automation_paused: false, settings: {}, timezone: "America/Chicago", public_key: randomUUID() }),
@@ -73,6 +73,32 @@ export class FakeDb {
   }
 
   async rpc(name: string, args: Row) {
+    if (name === "acquire_contact_lock") {
+      const key = `${args.p_org}:${args.p_contact}`;
+      const now = Date.now();
+      const hit = this.rows("contact_locks").find((r) => r.key === key);
+      if (hit && hit.until > now) return { data: false, error: null };
+      if (hit) hit.until = now + args.p_seconds * 1000;
+      else this.rows("contact_locks").push({ key, until: now + args.p_seconds * 1000 });
+      return { data: true, error: null };
+    }
+    if (name === "release_contact_lock") {
+      const key = `${args.p_org}:${args.p_contact}`;
+      this.tables.contact_locks = this.rows("contact_locks").filter((r) => r.key !== key);
+      return { data: null, error: null };
+    }
+    if (name === "hit_rate_limit") {
+      // Same fixed-window counting as the SQL function.
+      const start = Math.floor(Date.now() / 1000 / args.p_window_seconds) * args.p_window_seconds;
+      const key = `${args.p_bucket}@${start}`;
+      const row = this.rows("rate_limits").find((r) => r.key === key) ?? this.rows("rate_limits")[this.rows("rate_limits").push({ key, hits: 0 }) - 1];
+      row.hits += 1;
+      return { data: row.hits <= args.p_limit, error: null };
+    }
+    if (name === "auth_user_id_by_email") {
+      const hit = this.rows("auth_users").find((u) => u.email?.toLowerCase() === String(args.p_email).trim().toLowerCase());
+      return { data: hit?.id ?? null, error: null };
+    }
     if (name !== "claim_jobs") throw new Error(`rpc ${name} not faked`);
     const now = Date.now();
     const due = this.rows("jobs")
@@ -127,10 +153,13 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
     return this;
   }
   or(expr: string) {
-    const parts = expr.split(",").map((p) => {
+    // Split on commas outside double quotes and unquote values, as PostgREST does.
+    const parts = (expr.match(/(?:[^,"]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((p) => {
       const [col, op, ...rest] = p.split(".");
       if (op !== "eq") throw new Error("or() only fakes eq");
-      return { col, val: rest.join(".") };
+      let val = rest.join(".");
+      if (val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1).replace(/\\(.)/g, "$1");
+      return { col, val };
     });
     this.filters.push((r) => parts.some((p) => r[p.col] === p.val));
     return this;

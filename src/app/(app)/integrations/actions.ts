@@ -4,6 +4,10 @@ import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/auth";
 import { createApiKey, revokeApiKey } from "@/lib/integrations/api-keys";
 import { PROVIDERS, deleteCredentials, saveCredentials, testCredentials } from "@/lib/integrations/credentials";
+import { connectTwilioNumber } from "@/lib/integrations/twilio-account";
+import { baseUrlProblem, isProduction } from "@/lib/env";
+import { actorOf, logAudit } from "@/lib/audit";
+import { formatUsPhone } from "@/lib/workflows/rules";
 import { createEndpoint, deleteEndpoint, retryDelivery, sendTestEvent, updateEndpoint } from "@/lib/integrations/webhooks";
 
 const msg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -121,4 +125,55 @@ export async function deleteCredentialsAction(fd: FormData): Promise<void> {
   await deleteCredentials(org.id, String(fd.get("provider") ?? ""));
   revalidatePath("/integrations", "layout");
   redirect("/integrations");
+}
+
+// ---- Twilio: connect in one step (BACKLOG §1) ---------------------------------------------------
+
+export type ConnectState = {
+  ok?: boolean;
+  text?: string;
+  at?: number;
+  choose?: Array<{ sid: string; phone: string; name: string }>;
+  values?: Record<string, string>;
+};
+
+/**
+ * Saves the Twilio details (if typed), then connects: checks them, finds the number, points it at
+ * ENQOR and makes it this business's number. With several numbers, returns them to pick from.
+ */
+export async function connectTwilioAction(_prev: ConnectState, fd: FormData): Promise<ConnectState> {
+  const typed = { account_sid: String(fd.get("account_sid") ?? ""), messaging_service_sid: String(fd.get("messaging_service_sid") ?? "") };
+  try {
+    const { org, user, membership } = await requireMember({ admin: true });
+    if (fd.get("account_sid") !== null) {
+      await saveCredentials(org.id, "twilio", Object.fromEntries(fd.entries()), user.id);
+    }
+    const r = await connectTwilioNumber(org, String(fd.get("number_sid") ?? "") || null, { setWebhooks: !baseUrlProblem() && isProduction() });
+    revalidatePath("/integrations", "layout");
+    revalidatePath("/settings");
+    if ("choose" in r) {
+      return { ok: true, text: "Your Twilio account has more than one number. Which one should customers call and text?", at: Date.now(), choose: r.choose.map(({ sid, phone, name }) => ({ sid, phone, name })) };
+    }
+    if (!r.ok) return { ok: false, text: r.error, at: Date.now(), values: typed };
+    if (org.sms_number !== r.phone) {
+      await logAudit({
+        orgId: org.id,
+        actor: actorOf(user, membership),
+        action: "settings.changed",
+        targetType: "organization",
+        targetId: org.id,
+        summary: `Connected Twilio number ${r.phone}`,
+        changes: { sms_number: [org.sms_number, r.phone] },
+      });
+    }
+    return {
+      ok: true,
+      at: Date.now(),
+      text: r.webhooksSet
+        ? `Connected. Calls and texts to ${formatUsPhone(r.phone) ?? r.phone} now come to ENQOR.`
+        : `Saved ${formatUsPhone(r.phone) ?? r.phone} as your number. ${r.note ?? ""}`.trim(),
+    };
+  } catch (e) {
+    return { ok: false, text: msg(e, "Couldn't connect."), at: Date.now(), values: typed };
+  }
 }

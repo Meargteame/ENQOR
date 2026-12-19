@@ -12,8 +12,6 @@ export const metadata: Metadata = {
 // SAMPLE PRICES — confirm before launch
 const PRICING: Pricing = {
   annualMonthsFree: 2,
-  includedTexts: 1000,
-  extraTextPrice: 0.02,
   plans: [
     {
       id: "starter",
@@ -23,7 +21,7 @@ const PRICING: Pricing = {
       unit: "/mo",
       cta: "Start with Starter",
       features: [
-        "1 business, 1 ENQOR number",
+        "1 business, 1 number on your Twilio account",
         "Up to 3 team members",
         "Missed-call text-back from your business name",
         "Texts and website forms in one lead list",
@@ -72,15 +70,15 @@ const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
 type Cell = boolean | string;
 type Row = [feature: string, starter: Cell, pro: Cell, multi: Cell];
 
-const texts = `${PRICING.includedTexts.toLocaleString("en-US")}`;
+const texts = "Billed by Twilio at cost";
 
 const COMPARE: Array<{ group: string; rows: Row[] }> = [
   {
     group: "Capture",
     rows: [
-      ["ENQOR phone number", "1", "1", "1 per location"],
+      ["Phone number on your own Twilio account", "1", "1", "1 per location"],
       ["Rings your office phone for 20 seconds first", true, true, true],
-      ["Instant text-back on every missed call", true, true, true],
+      ["Instant text-back on missed calls from mobile numbers", true, true, true],
       ["Inbound texts become leads", true, true, true],
       ["Hosted enquiry page and website form endpoint", true, true, true],
       ["Repeat enquiries merged for 30 days", true, true, true],
@@ -127,7 +125,7 @@ const COMPARE: Array<{ group: string; rows: Row[] }> = [
       ["Emergency stop for all automatic messages", true, true, true],
       ["Pause automation on a single lead", true, true, true],
       ["Demo mode: messages logged, not sent", true, true, true],
-      ["Texts included each month", texts, texts, `${texts} per location`],
+      ["Text and call charges", texts, texts, texts],
     ],
   },
 ];
@@ -139,16 +137,14 @@ const PILLARS: Array<[string, string, string]> = [
   ["004", "Control", "Quiet hours, STOP handling, an emergency stop switch and demo mode before you go live."],
 ];
 
-const extra = `$${PRICING.extraTextPrice.toFixed(2)}`;
-
 const FAQ: Array<[string, string]> = [
   [
     "What counts as a text?",
-    `Each text ENQOR sends for your business: the missed-call text-back, acknowledgements, follow-ups, texts your team sends from a lead and team alerts. Every plan includes ${texts} a month per business.`,
+    "Each text ENQOR sends for your business: the missed-call text-back, acknowledgements, follow-ups, texts your team sends from a lead and team alerts. They go through your own Twilio account, so Twilio bills you for them directly at its usual rates. ENQOR adds nothing on top.",
   ],
   [
-    "What if we send more than the included texts?",
-    `Texts beyond the ${texts} included each month are ${extra} each. Reports show how many automatic messages went out, so you can see where you stand.`,
+    "Is there a limit on texts?",
+    "No ENQOR limit. You pay Twilio for what you send. Reports show how many automatic messages went out, so you can see where you stand.",
   ],
   [
     "Can we try it without texting real customers?",
@@ -156,7 +152,7 @@ const FAQ: Array<[string, string]> = [
   ],
   [
     "We run more than one business. Does that work?",
-    "Yes. One account can hold several businesses, each with its own ENQOR number, opening hours, team, urgent keywords and message templates.",
+    "Yes. One account can hold several businesses, each with its own number, opening hours, team, urgent keywords and message templates.",
   ],
   [
     "Who on my team can change settings?",
@@ -286,7 +282,7 @@ export default function PricingPage() {
             Every plan includes
           </h2>
           <p className="lead muted">
-            {texts} texts a month, then {extra} each. Runs in the browser on desktop and phone, sign-in by emailed link.
+            Texts and calls run through your own Twilio account and are billed by Twilio at cost. Runs in the browser on desktop and phone, sign-in by emailed link.
           </p>
         </div>
         <ol className="pc-pillars">

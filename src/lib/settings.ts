@@ -137,7 +137,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     quote_2_email_body:
       "Hi {{first_name}},\n\nJust checking in on the quote we sent. If you have questions about what's included, timing or financing, reply to this email and we'll help.\n\n{{company}}",
     quote_3_sms:
-      "Hi {{first_name}}, we have openings next week if you'd like to go ahead with your quote. Reply here to book. Reply STOP to opt out.",
+      "Hi {{first_name}}, {{company}} here. Would you like to go ahead with the quote we sent? Reply here with any questions. Reply STOP to opt out.",
     staff_new_lead:
       "New {{urgency_word}}enquiry: {{name}} ({{service}}) via {{source}}. {{phone}} {{link}}",
     staff_unanswered:
@@ -148,11 +148,12 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     staff_task_due: "Follow-up due: {{task}} with {{name}}{{attempt}}. {{link}}",
     staff_assigned: "{{assigner}} assigned you {{name}} ({{service}}). {{link}}",
     staff_appointment: "New visit for you: {{visit_kind}} at {{name}}, {{visit}}. {{link}}",
-    appt_confirm_sms: "Hi {{first_name}}, you're booked with {{company}}: {{visit_kind}}, {{visit}}. Reply here if anything changes.",
-    appt_reminder_sms: "Hi {{first_name}}, a reminder from {{company}}: we'll see you {{visit}}. Reply here if you need to change it.",
+    appt_confirm_sms: "Hi {{first_name}}, you're booked with {{company}}: {{visit_kind}}, {{visit}}. Reply here if anything changes. Reply STOP to opt out.",
+    appt_reminder_sms: "Hi {{first_name}}, a reminder from {{company}}: we'll see you {{visit}}. Reply here if you need to change it. Reply STOP to opt out.",
     staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
-    staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. Text-back sent. Call them back: {{link}}",
+    staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. {{textback}} Call them back: {{link}}",
     staff_automation_failed: "ENQOR could not send a message to {{name}}: {{error}}. {{link}}",
+    staff_opted_out: "{{urgency_word}}{{name}} asked not to be texted: \"{{reply}}\" Call them instead. {{link}}",
   },
   sequences: {
     newLead: {

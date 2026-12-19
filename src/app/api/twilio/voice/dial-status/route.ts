@@ -1,7 +1,7 @@
 import twilio from "twilio";
 import { after } from "next/server";
-import { forbidden, readTwilio, twiml } from "@/lib/http/twilio";
-import { loadOrgByNumber, recordMissedCall } from "@/lib/workflows/engine";
+import { forbidden, orgForTwilio, readTwilio, twiml } from "@/lib/http/twilio";
+import { recordMissedCall } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
 import { adminDb } from "@/lib/supabase/admin";
 import { normalizePhone } from "@/lib/workflows/rules";
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   const p = await readTwilio(req);
   if (!p) return forbidden();
   const vr = new twilio.twiml.VoiceResponse();
-  const org = await loadOrgByNumber(p.To);
+  const org = await orgForTwilio(p);
   if (!org) {
     vr.hangup();
     return twiml(vr.toString());

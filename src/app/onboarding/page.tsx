@@ -5,6 +5,8 @@ import { userDb } from "@/lib/supabase/server";
 import { Mark } from "@/components/ui";
 import { SetupRail } from "./_components/business-setup";
 import { ZONES } from "./zones";
+import { InvitationBanner } from "@/components/invitation-banner";
+import { pendingInvitations } from "@/lib/invitations";
 
 async function createOrg(formData: FormData) {
   "use server";
@@ -35,11 +37,19 @@ function FrameWide({ children }: { children: React.ReactNode }) {
 
 /** D.7: name the business and pick its time zone, with the rest of setup shown as a checklist. */
 export default async function Onboarding() {
-  await requireUser();
+  const user = await requireUser();
   if ((await myOrgs()).length) redirect("/leads");
+  const invitations = await pendingInvitations(user.email);
   return (
     <FrameWide>
-      <SetupRail action={createOrg} />
+      {invitations.length ? (
+        <div className="w-full">
+          <InvitationBanner invitations={invitations} tone="dark" />
+          <SetupRail action={createOrg} />
+        </div>
+      ) : (
+        <SetupRail action={createOrg} />
+      )}
     </FrameWide>
   );
 }

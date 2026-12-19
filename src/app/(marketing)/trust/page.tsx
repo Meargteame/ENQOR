@@ -5,7 +5,7 @@ import "./trust.css";
 export const metadata: Metadata = {
   title: { absolute: "Trust · ENQOR" },
   description:
-    "How ENQOR texts your customers: only people who contacted you or opted in, never during quiet hours, and never after STOP. Plus how each business's data is kept apart.",
+    "How ENQOR texts your customers: only people who contacted you or agreed to texts, no follow-ups during quiet hours, and never after STOP. Plus how each business's data is kept apart.",
 };
 
 const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
@@ -123,7 +123,7 @@ export default function TrustPage() {
             by default.
           </h1>
           <p className="lead muted tr-hero-lead">
-            ENQOR texts people who reached out to you, at hours a person would, and stops the moment they ask. The rules
+            ENQOR texts people who contacted you or agreed to hear from you, follows up at hours a person would, and stops the moment they ask. The rules
             are on from day one, and you can see every message it sent.
           </p>
           <nav className="tr-jump" aria-label="On this page" data-reveal style={d(180)}>
@@ -205,7 +205,7 @@ export default function TrustPage() {
               Only people who asked
             </h2>
             <p className="tr-intro" data-reveal style={d(80)}>
-              Every customer ENQOR texts reached out to you first, and every one of them can end it with a word.
+              Every customer ENQOR texts either contacted you first or agreed to texts, and every one of them can end it with a word.
             </p>
             <Rows
               rows={[
@@ -438,7 +438,7 @@ export default function TrustPage() {
           <ol className="tr-never-list">
             {(
               [
-                ["Text a stranger", "No texts to anyone who hasn't contacted your business or ticked the consent box."],
+                ["Text a stranger", "No texts to anyone who hasn't contacted your business or agreed to texts."],
                 ["Follow up overnight", "No automatic follow-ups between 8 PM and 8 AM, and none on Sundays."],
                 ["Text after STOP", "One confirmation, then nothing automatic, until they text START."],
               ] as const

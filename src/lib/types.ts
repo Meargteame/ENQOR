@@ -109,7 +109,7 @@ export interface JobPayload {
   sequence?: string;
   step?: number;
   /** staff_notify */
-  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered";
+  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out";
   /** task_due: which task, and the due time this reminder was scheduled for (a reschedule makes it stale). */
   taskId?: string;
   dueAt?: string;
@@ -121,6 +121,8 @@ export interface JobPayload {
   /** sla_check: step of the escalation ladder, which ladder, and (replies) when the customer wrote. */
   level?: number;
   chain?: "new" | "reply";
+  /** sla_check: a restarted ladder (e.g. "urgent" after an urgent reply) gets its own dedupe keys. */
+  run?: string;
   since?: string;
   /** staff_notify: who to tell (an escalation step target). */
   to?: string;

@@ -1,20 +1,31 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
+import { bearerMatches } from "@/lib/http/secret";
 import { runDueJobs } from "@/lib/workflows/runner";
-import { captureError, configCheck } from "@/lib/monitoring";
+import { sweepUnfinishedCalls } from "@/lib/workflows/engine";
+import { captureError, configCheck, emailConfigCheck } from "@/lib/monitoring";
+import { checkTwilioConnections } from "@/lib/integrations/twilio-health";
+import { withinRateLimit } from "@/lib/http/rate-limit";
 
 export const maxDuration = 60;
 
 /** Runs due jobs. Call every minute (Vercel Cron, Supabase pg_cron, or any scheduler). */
 async function handle(req: Request) {
-  if (req.headers.get("authorization") !== `Bearer ${env.cronSecret()}`) {
+  if (!bearerMatches(req.headers.get("authorization"), env.cronSecret())) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const started = Date.now();
   // Runs every minute, so a demo-mode production site raises an ops alert even if nobody checks /api/health.
   await configCheck();
+  await emailConfigCheck();
   let processed = 0;
   let failed = 0;
+  // Calls whose end never reached us become missed calls (FIX-LIST B-11). Before the queue runs, so
+  // their text-backs go out in this same run.
+  const sweptCalls = await sweepUnfinishedCalls().catch(async (e) => {
+    await captureError(e, { kind: "cron", route: "/api/cron/run:calls" });
+    return 0;
+  });
   // Drain the queue for up to ~45s.
   try {
     while (Date.now() - started < 45_000) {
@@ -27,7 +38,15 @@ async function handle(req: Request) {
     await captureError(e, { kind: "cron", route: "/api/cron/run" });
     return NextResponse.json({ error: "runner failed", processed, failed }, { status: 500 });
   }
-  return NextResponse.json({ processed, failed, ms: Date.now() - started });
+  // Once an hour: is every business's own Twilio connection still pointing here?
+  let twilio: { checked: number; broken: number } | null = null;
+  if (Date.now() - started < 50_000 && (await withinRateLimit("cron:twilio-health", 1, 3600))) {
+    twilio = await checkTwilioConnections().catch(async (e) => {
+      await captureError(e, { kind: "cron", route: "/api/cron/run:twilio" });
+      return null;
+    });
+  }
+  return NextResponse.json({ processed, failed, sweptCalls, twilio, ms: Date.now() - started });
 }
 
 export const GET = handle;

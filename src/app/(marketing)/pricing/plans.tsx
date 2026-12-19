@@ -15,8 +15,6 @@ export type Plan = {
 
 export type Pricing = {
   annualMonthsFree: number;
-  includedTexts: number;
-  extraTextPrice: number;
   plans: Plan[];
 };
 
@@ -91,8 +89,7 @@ export function Plans({ pricing }: { pricing: Pricing }) {
         })}
       </div>
       <p className="small faint pc-note" data-reveal style={{ "--d": "420ms" } as React.CSSProperties}>
-        Each business includes {pricing.includedTexts.toLocaleString("en-US")} texts a month, then $
-        {pricing.extraTextPrice.toFixed(2)} each. Prices in US dollars. Launch prices are still being set and may change.
+        Texts and calls go through your own Twilio account and are billed by Twilio at cost. Prices in US dollars. Launch prices are still being set and may change.
       </p>
     </div>
   );

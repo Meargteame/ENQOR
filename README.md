@@ -56,8 +56,8 @@ Next.js 15 (App Router) · Supabase (Postgres, Auth, RLS) · Twilio (voice + SMS
      public URL (signature checks depend on it).
    - In ENQOR Settings, set the Twilio number and the office phone calls should forward to.
 5. **Email**: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and verify the sending domain in Resend.
-6. **Scheduler**: deploy to Vercel; `vercel.json` calls `/api/cron/run` every minute (needs Vercel Pro).
-   On the free plan use `supabase/cron.sql` instead. Set `CRON_SECRET` in both places.
+6. **Scheduler**: run `supabase/cron.sql` in Supabase so `/api/cron/run` is called every minute. `vercel.json` only calls it once a day, as a backup.
+   Set `CRON_SECRET` in Vercel and in `cron.sql`.
    Immediate messages don't wait for the scheduler; they're sent right after each webhook.
 
 ## Tests

@@ -1,0 +1,204 @@
+import "server-only";
+import { adminDb } from "@/lib/supabase/admin";
+import { env } from "@/lib/env";
+import { getCredentials } from "./credentials";
+
+/**
+ * Bring your own Twilio (docs/BACKLOG.md §1): each business connects its own Twilio account and
+ * number. ENQOR sends with that account and checks its webhooks with that account's token.
+ * A business that hasn't connected one falls back to the platform account in the env vars
+ * (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN), if those are set.
+ */
+
+export type TwilioAccount = { sid: string; token: string; messagingServiceSid?: string; own: boolean };
+
+/** "platform" = the env account; an AC… sid = a business's own account; "demo" = unsigned demo request. */
+export type VerifiedBy = "platform" | "demo" | string;
+
+export async function twilioAccountFor(orgId: string): Promise<TwilioAccount | null> {
+  const own = await getCredentials(orgId, "twilio").catch(() => null);
+  if (own?.account_sid && own.auth_token) {
+    return { sid: own.account_sid, token: own.auth_token, messagingServiceSid: own.messaging_service_sid || undefined, own: true };
+  }
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  return sid && token ? { sid, token, messagingServiceSid: env.twilioMessagingServiceSid(), own: false } : null;
+}
+
+/** Businesses that connected this Twilio account themselves (an agency may connect one account to several). */
+async function orgsWithOwnAccount(accountSid: string): Promise<string[]> {
+  const { data } = await adminDb().from("integration_credentials").select("org_id, hints").eq("provider", "twilio");
+  return ((data ?? []) as Array<{ org_id: string; hints: Record<string, string> | null }>)
+    .filter((r) => r.hints?.account_sid === accountSid)
+    .map((r) => r.org_id);
+}
+
+/**
+ * The tokens a webhook claiming to come from this Account SID may be signed with: the business's
+ * own token when a business connected that account, else the platform token.
+ */
+export async function tokensForAccount(accountSid: string | undefined): Promise<Array<{ token: string; by: VerifiedBy }>> {
+  const out: Array<{ token: string; by: VerifiedBy }> = [];
+  if (accountSid && /^AC[0-9a-fA-F]{32}$/.test(accountSid)) {
+    for (const orgId of await orgsWithOwnAccount(accountSid)) {
+      const c = await getCredentials(orgId, "twilio").catch(() => null);
+      if (c?.account_sid === accountSid && c.auth_token && !out.some((t) => t.token === c.auth_token)) out.push({ token: c.auth_token, by: accountSid });
+    }
+  }
+  const platform = process.env.TWILIO_AUTH_TOKEN;
+  const platformSid = process.env.TWILIO_ACCOUNT_SID;
+  if (platform && (!accountSid || !platformSid || accountSid === platformSid)) out.push({ token: platform, by: "platform" });
+  return out;
+}
+
+/**
+ * A verified webhook may only act for a business on the account that signed it, so one business's
+ * Twilio account can't post calls or texts into another business.
+ */
+export async function webhookMayActFor(orgId: string, verifiedBy: VerifiedBy | undefined): Promise<boolean> {
+  if (verifiedBy === "demo") return true;
+  if (!verifiedBy) return false;
+  const own = await getCredentials(orgId, "twilio").catch(() => null);
+  if (own?.account_sid) return verifiedBy === own.account_sid;
+  return verifiedBy === "platform";
+}
+
+// ---------------------------------------------------------------------------
+// One-step connect: list the account's numbers and point one at ENQOR.
+// ---------------------------------------------------------------------------
+export type TwilioNumber = { sid: string; phone: string; name: string; voiceUrl: string | null; smsUrl: string | null };
+
+const API = "https://api.twilio.com/2010-04-01";
+const auth = (a: { sid: string; token: string }) => "Basic " + Buffer.from(`${a.sid}:${a.token}`).toString("base64");
+
+async function twilioApi(a: { sid: string; token: string }, path: string, form?: Record<string, string>) {
+  const res = await fetch(`${API}/Accounts/${encodeURIComponent(a.sid)}${path}`, {
+    method: form ? "POST" : "GET",
+    headers: { authorization: auth(a), ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}) },
+    body: form ? new URLSearchParams(form).toString() : undefined,
+    signal: AbortSignal.timeout(10_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (res.status === 401 || res.status === 403) throw new Error("Twilio rejected the Account SID or auth token. Copy both again from the Twilio Console home page.");
+  if (!res.ok) throw new Error(`Twilio answered HTTP ${res.status}${json.message ? `: ${json.message}` : ""}.`);
+  return json;
+}
+
+export async function listNumbers(a: { sid: string; token: string }): Promise<TwilioNumber[]> {
+  const json = await twilioApi(a, "/IncomingPhoneNumbers.json?PageSize=100");
+  const rows = (json.incoming_phone_numbers ?? []) as Array<Record<string, string | null>>;
+  return rows.map((n) => ({ sid: n.sid!, phone: n.phone_number!, name: n.friendly_name ?? n.phone_number!, voiceUrl: n.voice_url ?? null, smsUrl: n.sms_url ?? null }));
+}
+
+export const webhookUrls = () => ({ voice: `${env.baseUrl()}/api/twilio/voice`, sms: `${env.baseUrl()}/api/twilio/sms` });
+
+/** Points the number's "A call comes in" and "A message comes in" at ENQOR. */
+export async function pointNumberAtEnqor(a: { sid: string; token: string }, numberSid: string): Promise<void> {
+  const urls = webhookUrls();
+  await twilioApi(a, `/IncomingPhoneNumbers/${encodeURIComponent(numberSid)}.json`, {
+    VoiceUrl: urls.voice,
+    VoiceMethod: "POST",
+    SmsUrl: urls.sms,
+    SmsMethod: "POST",
+  });
+}
+
+export type ConnectResult =
+  | { ok: true; phone: string; webhooksSet: boolean; note?: string }
+  | { ok: false; error: string }
+  | { ok: false; choose: TwilioNumber[] };
+
+/**
+ * The whole setup in one step (BACKLOG §1): with the business's saved Twilio details, find its
+ * number, point the number's calls and texts at ENQOR, and make it this business's number.
+ * With several numbers on the account, the caller picks one (numberSid) and calls again.
+ * Owning the number in your own Twilio account is the proof it's yours, so no operator is needed.
+ */
+export async function connectTwilioNumber(
+  org: { id: string; sms_number: string | null },
+  numberSid?: string | null,
+  opts: { setWebhooks: boolean } = { setWebhooks: true },
+): Promise<ConnectResult> {
+  const own = await getCredentials(org.id, "twilio");
+  if (!own?.account_sid || !own.auth_token) return { ok: false, error: "Enter your Twilio Account SID and auth token first." };
+  const account = { sid: own.account_sid, token: own.auth_token };
+  const db = adminDb();
+  const mark = (status: "ok" | "failed", err: string | null) =>
+    db.from("integration_credentials").update({ status, last_checked_at: new Date().toISOString(), last_error: err }).eq("org_id", org.id).eq("provider", "twilio");
+
+  let numbers: TwilioNumber[];
+  try {
+    numbers = await listNumbers(account);
+  } catch (e) {
+    const error = e instanceof Error ? e.message : "Couldn't reach Twilio.";
+    await mark("failed", error.slice(0, 300));
+    return { ok: false, error };
+  }
+  if (!numbers.length) {
+    const error = "This Twilio account has no phone number yet. In Twilio, go to Phone Numbers → Buy a number, pick a local number, then press Connect again.";
+    await mark("failed", error);
+    return { ok: false, error };
+  }
+  const chosen =
+    (numberSid && numbers.find((n) => n.sid === numberSid)) ||
+    numbers.find((n) => n.phone === org.sms_number) ||
+    (numbers.length === 1 ? numbers[0] : null);
+  if (!chosen) {
+    if (numberSid) return { ok: false, error: "That number isn't on this Twilio account any more. Pick another." };
+    await mark("ok", null);
+    return { ok: false, choose: numbers };
+  }
+
+  const { data: taken } = await db.from("organizations").select("id").eq("sms_number", chosen.phone).neq("id", org.id).maybeSingle();
+  if (taken) return { ok: false, error: `${chosen.phone} is already connected to another business on ENQOR. Pick a different number.` };
+
+  let webhooksSet = false;
+  let note: string | undefined;
+  if (opts.setWebhooks) {
+    try {
+      await pointNumberAtEnqor(account, chosen.sid);
+      webhooksSet = true;
+    } catch (e) {
+      const error = `Couldn't update the number in Twilio: ${e instanceof Error ? e.message : "unknown error"}`;
+      await mark("failed", error.slice(0, 300));
+      return { ok: false, error };
+    }
+  } else {
+    note = "ENQOR isn't on a public https address here, so the number's webhooks were left as they are.";
+  }
+  const { error } = await db.from("organizations").update({ sms_number: chosen.phone }).eq("id", org.id);
+  if (error) return { ok: false, error: "Couldn't save the number. Please try again." };
+  await mark("ok", null);
+  return { ok: true, phone: chosen.phone, webhooksSet, note };
+}
+
+// ---------------------------------------------------------------------------
+// Connection health: if a business's Twilio connection breaks, its calls and texts stop reaching
+// ENQOR without anyone noticing. Checked hourly from the cron (see checkTwilioConnections).
+// ---------------------------------------------------------------------------
+
+/** What's wrong with this business's Twilio connection, or null when it's fine. Throws on a passing network error. */
+export async function twilioConnectionProblem(
+  account: { sid: string; token: string },
+  smsNumber: string | null,
+  checkWebhooks: boolean,
+): Promise<string | null> {
+  let numbers: TwilioNumber[];
+  try {
+    numbers = await listNumbers(account);
+  } catch (e) {
+    const m = e instanceof Error ? e.message : "";
+    if (/rejected the Account SID/.test(m)) return "Twilio no longer accepts the saved Account SID and auth token (the token may have been changed). Enter the new auth token and press Reconnect.";
+    throw e;
+  }
+  if (!smsNumber) return "No phone number is connected yet. Press Connect.";
+  const n = numbers.find((x) => x.phone === smsNumber);
+  if (!n) return `${smsNumber} is no longer on your Twilio account, so calls and texts to it can't reach ENQOR. Press Reconnect to pick your number.`;
+  if (checkWebhooks) {
+    const urls = webhookUrls();
+    if (n.voiceUrl !== urls.voice || n.smsUrl !== urls.sms) {
+      return `${smsNumber}'s call or text settings in Twilio were changed and no longer point to ENQOR. Press Reconnect to fix them.`;
+    }
+  }
+  return null;
+}

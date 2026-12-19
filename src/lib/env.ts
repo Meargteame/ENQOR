@@ -40,11 +40,57 @@ export function smsConfigProblem(): string | null {
   const provider = process.env.SMS_PROVIDER;
   if (!provider) return "SMS_PROVIDER is not set, so texting would run in demo mode. Set SMS_PROVIDER=twilio.";
   if (provider !== "twilio") return `SMS_PROVIDER is "${provider}", so texting would run in demo mode. Set SMS_PROVIDER=twilio.`;
-  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) {
-    return "SMS_PROVIDER is twilio but TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN is missing.";
+  // TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN are optional now: each business connects its own Twilio
+  // account (Integrations → Twilio); the env account is only a fallback for businesses that haven't.
+  if (Boolean(process.env.TWILIO_ACCOUNT_SID) !== Boolean(process.env.TWILIO_AUTH_TOKEN)) {
+    return "Only one of TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN is set. Set both, or neither (each business connects its own Twilio).";
+  }
+  return null;
+}
+
+/**
+ * In production, why PUBLIC_BASE_URL is wrong (null when it's fine). Twilio signs each webhook with
+ * the exact address it called, so a missing or wrong base URL makes every call and text fail the
+ * signature check, silently (FIX-LIST M-2).
+ */
+export function baseUrlProblem(): string | null {
+  if (!isProduction()) return null;
+  const base = process.env.PUBLIC_BASE_URL;
+  if (!base) return "PUBLIC_BASE_URL is not set, so every Twilio call and text is rejected. Set it to https://www.enqor.site.";
+  if (!/^https:\/\//i.test(base)) return `PUBLIC_BASE_URL is "${base}". It must start with https://, or Twilio requests are rejected.`;
+  if (/\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(base)) return `PUBLIC_BASE_URL is "${base}", a local address. Twilio requests are rejected.`;
+  return null;
+}
+
+/**
+ * In production, why email isn't really live (null when it is): customer emails, staff alerts,
+ * invites and the ops alerts themselves would go nowhere (FIX-LIST M-1).
+ */
+export function emailConfigProblem(): string | null {
+  if (!isProduction()) return null;
+  const provider = process.env.EMAIL_PROVIDER;
+  if (provider !== "resend") {
+    return `EMAIL_PROVIDER is ${provider ? `"${provider}"` : "not set"}, so emails run in demo mode and nobody receives them. Set EMAIL_PROVIDER=resend.`;
+  }
+  if (!process.env.RESEND_API_KEY) return "EMAIL_PROVIDER is resend but RESEND_API_KEY is missing.";
+  const from = process.env.DEFAULT_EMAIL_FROM;
+  if (!from || /@example\.(com|org|net)\b/i.test(from)) {
+    return "DEFAULT_EMAIL_FROM is not set to an address on a domain verified in Resend (e.g. ENQOR <alerts@enqor.site>), so Resend rejects every email.";
+  }
+  if (!process.env.OPS_ALERT_EMAIL && !process.env.OPS_ALERT_WEBHOOK) {
+    return "Neither OPS_ALERT_EMAIL nor OPS_ALERT_WEBHOOK is set, so nobody is told when something breaks.";
   }
   return null;
 }
 
 /** Demo mode: never in production, whatever SMS_PROVIDER says. */
 export const isSimulated = () => !isProduction() && env.smsProvider() === "simulated";
+
+/**
+ * Demo mode lets webhooks in without a signature, so the demo tools can fake calls and texts. On a
+ * Vercel preview that usually shares the production database, that would let anyone forge calls and
+ * texts into real businesses (FIX-LIST L-5), so deployed previews refuse unsigned webhooks unless
+ * ALLOW_UNSIGNED_WEBHOOKS=true is set, which should only be done with a separate Supabase project.
+ */
+export const acceptsUnsignedWebhooks = () =>
+  isSimulated() && (!process.env.VERCEL_ENV || process.env.ALLOW_UNSIGNED_WEBHOOKS === "true");

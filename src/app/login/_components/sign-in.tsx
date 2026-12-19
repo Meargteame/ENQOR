@@ -30,6 +30,9 @@ export function SignIn() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("mode") === "signup") setMode("signup");
+    // Team invites link here with the invitee's address filled in.
+    const invited = q.get("email");
+    if (invited && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invited)) setEmail(invited);
     // /auth/callback sends people back with ?link=failed when a link is expired, already used,
     // or was opened in a different browser from the one that asked for it.
     if (q.get("link") === "failed") {

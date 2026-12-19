@@ -128,7 +128,7 @@ export function SiteFooter() {
       </div>
       <div className="wrap foot-base">
         <span className="faint">© 2026 ENQOR</span>
-        <span className="faint">Built for heating and cooling companies in the US and Canada.</span>
+        <span className="faint">Built for heating and cooling companies in the US.</span>
       </div>
       <div className="foot-word" aria-hidden>
         <div className="wrap">

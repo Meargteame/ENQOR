@@ -819,7 +819,7 @@ export function Dock() {
       <a href="#start" className="hm-dock-a" tabIndex={show ? 0 : -1}>
         <span className="hm-dock-t">
           <b>Get started with ENQOR</b>
-          <span>Set up in about ten minutes</span>
+          <span>We help you set it up</span>
         </span>
         <span className="hm-dock-arrow" aria-hidden>→</span>
       </a>

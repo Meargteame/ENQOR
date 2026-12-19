@@ -29,6 +29,7 @@ const EVENT_TEXT: Record<string, string> = {
   flagged_urgent: "Reply sounded urgent: flagged urgent",
   customer_replied: "Customer replied — follow-ups stopped",
   opted_out: "Opted out of texts",
+  asked_for_help: "Texted HELP (Twilio sent the help message)",
   opted_in: "Opted back in to texts",
   automation_paused: "Automation paused",
   automation_resumed: "Automation resumed",

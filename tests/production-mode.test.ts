@@ -21,7 +21,8 @@ function query(table: string) {
 vi.mock("@/lib/supabase/admin", () => ({
   adminDb: () => ({
     from: (t: string) => query(t),
-    rpc: async (_n: string, args: Record<string, unknown>) => {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      if (name === "hit_rate_limit") return { data: true, error: null };
       rpcCalls.push(args);
       return { data: [{ is_new: rpcCalls.length === 1, reopened: false, total: rpcCalls.length, notified_at: null }], error: null };
     },
@@ -50,6 +51,10 @@ function live(sms: { provider?: string; sid?: string; token?: string } = {}) {
   vi.stubEnv("SMS_PROVIDER", sms.provider);
   vi.stubEnv("TWILIO_ACCOUNT_SID", sms.sid);
   vi.stubEnv("TWILIO_AUTH_TOKEN", sms.token);
+  // Email set up correctly unless a test says otherwise.
+  vi.stubEnv("EMAIL_PROVIDER", "resend");
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("DEFAULT_EMAIL_FROM", "ENQOR <alerts@enqor.site>");
 }
 const liveTwilio = () => live({ provider: "twilio", sid: "AC123", token: TOKEN });
 
@@ -102,7 +107,7 @@ describe("texting setup check", () => {
     [{}, /SMS_PROVIDER is not set/],
     [{ provider: "simulated" }, /SMS_PROVIDER is "simulated"/],
     [{ provider: "demo" }, /SMS_PROVIDER is "demo"/],
-    [{ provider: "twilio", sid: "AC123" }, /TWILIO_AUTH_TOKEN is missing/],
+    [{ provider: "twilio", sid: "AC123" }, /Only one of TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN/],
   ])("in production, %j is a problem", (sms, msg) => {
     live(sms);
     expect(smsConfigProblem()).toMatch(msg);
@@ -154,6 +159,49 @@ describe("/api/health", () => {
   });
 });
 
+describe("email and site address settings (FIX-LIST M-1, M-2)", () => {
+  it("health fails and an alert is recorded when email would run in demo mode", async () => {
+    liveTwilio();
+    vi.stubEnv("EMAIL_PROVIDER", undefined);
+    const res = await health(new Request(`${BASE}/api/health`, { headers: { authorization: "Bearer cron-secret" } }));
+    expect(res.status).toBe(503);
+    expect((await res.json()).checks.email).toEqual({ ok: false, detail: expect.stringMatching(/EMAIL_PROVIDER is not set/) });
+    expect(emails[0]?.subject).toMatch(/misconfigured: EMAIL_PROVIDER/);
+  });
+
+  it("catches the example.com sender and a missing Resend key", async () => {
+    const { emailConfigProblem } = await import("@/lib/env");
+    liveTwilio();
+    vi.stubEnv("DEFAULT_EMAIL_FROM", undefined);
+    expect(emailConfigProblem()).toMatch(/DEFAULT_EMAIL_FROM/);
+    vi.stubEnv("DEFAULT_EMAIL_FROM", "ENQOR <alerts@example.com>");
+    expect(emailConfigProblem()).toMatch(/DEFAULT_EMAIL_FROM/);
+    vi.stubEnv("DEFAULT_EMAIL_FROM", "ENQOR <alerts@enqor.site>");
+    vi.stubEnv("RESEND_API_KEY", undefined);
+    expect(emailConfigProblem()).toMatch(/RESEND_API_KEY/);
+  });
+
+  it("catches a missing, http or localhost PUBLIC_BASE_URL", async () => {
+    const { baseUrlProblem } = await import("@/lib/env");
+    liveTwilio();
+    expect(baseUrlProblem()).toBeNull();
+    vi.stubEnv("PUBLIC_BASE_URL", undefined);
+    expect(baseUrlProblem()).toMatch(/not set/);
+    vi.stubEnv("PUBLIC_BASE_URL", "http://www.enqor.site");
+    expect(baseUrlProblem()).toMatch(/https/);
+    vi.stubEnv("PUBLIC_BASE_URL", "https://localhost:3000");
+    expect(baseUrlProblem()).toMatch(/local address/);
+  });
+
+  it("a missing PUBLIC_BASE_URL fails health on the live site", async () => {
+    liveTwilio();
+    vi.stubEnv("PUBLIC_BASE_URL", undefined);
+    const res = await health(new Request(`${BASE}/api/health`, { headers: { authorization: "Bearer cron-secret" } }));
+    expect(res.status).toBe(503);
+    expect((await res.json()).checks.config.detail).toMatch(/PUBLIC_BASE_URL/);
+  });
+});
+
 describe("the every-minute job runner", () => {
   it("raises the alert even if nobody looks at /api/health", async () => {
     live();
@@ -181,23 +229,23 @@ describe("Twilio webhooks in production", () => {
   it("reject unsigned requests even when SMS_PROVIDER says simulated", async () => {
     live({ provider: "simulated", token: TOKEN });
     expect((await smsWebhook(twilioPost("/api/twilio/sms", { ...CALL, Body: "hi", MessageSid: "SM1" }))).status).toBe(403);
-    expect(verifyTwilioRequest("/api/twilio/sms", null, CALL)).toBe(false);
+    expect(await verifyTwilioRequest("/api/twilio/sms", null, CALL)).toBeNull();
   });
 
   it("reject everything, without crashing, when there is no auth token to check against", async () => {
     live({ provider: "twilio", sid: "AC123" });
     const sig = sign("/api/twilio/voice", CALL);
-    expect(verifyTwilioRequest("/api/twilio/voice", sig, CALL)).toBe(false);
+    expect(await verifyTwilioRequest("/api/twilio/voice", sig, CALL)).toBeNull();
     expect((await voiceWebhook(twilioPost("/api/twilio/voice", CALL, sig))).status).toBe(403);
   });
 
-  it("accept a correctly signed request, and reject forged or tampered ones", () => {
+  it("accept a correctly signed request, and reject forged or tampered ones", async () => {
     liveTwilio();
     const path = "/api/twilio/voice";
-    expect(verifyTwilioRequest(path, sign(path, CALL), CALL)).toBe(true);
-    expect(verifyTwilioRequest(path, sign(path, CALL, "wrong-token"), CALL)).toBe(false);
-    expect(verifyTwilioRequest(path, sign(path, CALL), { ...CALL, From: "+15550000000" })).toBe(false);
-    expect(verifyTwilioRequest(path, null, CALL)).toBe(false);
+    expect(await verifyTwilioRequest(path, sign(path, CALL), CALL)).toBe("platform");
+    expect(await verifyTwilioRequest(path, sign(path, CALL, "wrong-token"), CALL)).toBeNull();
+    expect(await verifyTwilioRequest(path, sign(path, CALL), { ...CALL, From: "+15550000000" })).toBeNull();
+    expect(await verifyTwilioRequest(path, null, CALL)).toBeNull();
   });
 
   it("forged requests on a correctly set up site are rejected without paging anyone", async () => {
@@ -206,9 +254,9 @@ describe("Twilio webhooks in production", () => {
     expect(emails).toHaveLength(0);
   });
 
-  it("local demo mode still accepts unsigned requests (for the demo tools)", () => {
+  it("local demo mode still accepts unsigned requests (for the demo tools)", async () => {
     vi.stubEnv("SMS_PROVIDER", "simulated");
-    expect(verifyTwilioRequest("/api/twilio/voice", null, CALL)).toBe(true);
+    expect(await verifyTwilioRequest("/api/twilio/voice", null, CALL)).toBe("demo");
   });
 });
 

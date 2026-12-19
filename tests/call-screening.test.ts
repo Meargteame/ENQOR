@@ -209,3 +209,113 @@ describe("in production the screening webhooks are signature-checked too", () =>
     expect(calls()).toEqual([expect.objectContaining({ call_sid: CALL, dial_status: "accepted", missed: false })]);
   });
 });
+
+describe("a call is never lost (FIX-LIST B-6, B-11)", () => {
+  const sweep = async () => (await import("@/lib/workflows/engine")).sweepUnfinishedCalls(5);
+  const minutesLater = (m: number) => {
+    for (const c of calls()) c.created_at = new Date(Date.now() - m * 60_000).toISOString();
+  };
+
+  it("the call is noted as ringing the moment it comes in", async () => {
+    await callComesIn();
+    expect(calls()).toEqual([expect.objectContaining({ call_sid: CALL, dial_status: "ringing", missed: false, from_number: CALLER })]);
+  });
+
+  it("if Twilio's end-of-call request never arrives, the runner records it as missed", async () => {
+    await callComesIn();
+    await officePicksUp();
+    await officePresses("");
+    // ...and /dial-status never comes.
+    expect(await sweep()).toBe(0); // too soon: the call may still be ringing
+    minutesLater(6);
+    expect(await sweep()).toBe(1);
+    await expectMissedCall("no-status-callback");
+    expect(await sweep()).toBe(0); // only once
+  });
+
+  it("an accepted call whose end never arrives is not turned into a missed call", async () => {
+    await callComesIn();
+    await officePicksUp();
+    await officePresses("1");
+    expect(calls()[0].dial_status).toBe("accepted");
+    minutesLater(30);
+    expect(await sweep()).toBe(0);
+    expect(leads()).toHaveLength(0);
+  });
+
+  it("the normal flow still works on top of the ringing row: answered", async () => {
+    await callComesIn();
+    await officePicksUp();
+    await officePresses("1");
+    await callEnds("completed", "95");
+    await drain();
+    expect(calls()).toEqual([expect.objectContaining({ dial_status: "completed", missed: false, duration_s: 95 })]);
+    expect(leads()).toHaveLength(0);
+  });
+
+  it("the normal flow still works on top of the ringing row: missed", async () => {
+    await callComesIn();
+    await callEnds("no-answer");
+    await expectMissedCall("no-answer");
+  });
+
+  it("a failure part way through is finished by Twilio's retry instead of being skipped", async () => {
+    await callComesIn();
+    const realFrom = db.from.bind(db);
+    let failTasks = true;
+    db.from = ((t: string) => {
+      if (t === "tasks" && failTasks) {
+        failTasks = false;
+        throw new Error("db blip");
+      }
+      return realFrom(t);
+    }) as typeof db.from;
+    await expect(callEnds("no-answer")).rejects.toThrow("db blip");
+    expect(calls()[0].lead_id ?? null).toBeNull();
+    await callEnds("no-answer"); // Twilio's retry
+    await expectMissedCall("no-answer");
+    // One alert (sent by text and by email), not two.
+    expect(staffAlerts().filter((m) => /Missed call from/.test(m.body) && m.channel === "sms")).toHaveLength(1);
+  });
+
+  it("a duplicate delivery after success is still ignored", async () => {
+    await callComesIn();
+    await callEnds("busy");
+    await callEnds("busy");
+    await expectMissedCall("busy");
+  });
+});
+
+describe("withheld numbers and the text-back line (FIX-LIST B-5, B-8)", () => {
+  const withheldCall = (sid: string, from: string) =>
+    dialStatus(post("/api/twilio/voice/dial-status", { CallSid: sid, From: from, To: ENQOR_NUMBER, DialCallStatus: "no-answer" }));
+
+  it("each withheld call gets its own lead, no text is sent, and the team is told why", async () => {
+    await withheldCall("CA-w1", "+266696687");
+    await withheldCall("CA-w2", "Anonymous");
+    await drain();
+    const missed = db.rows("leads").filter((l) => l.source === "missed_call");
+    expect(missed).toHaveLength(2);
+    expect(missed.every((l) => l.phone === null)).toBe(true);
+    expect(db.rows("messages").filter((m) => m.audience === "customer" && m.direction === "outbound")).toHaveLength(0);
+    const alerts = staffAlerts().filter((m) => m.channel === "sms").map((m) => m.body);
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toMatch(/^Missed call from a withheld number\. No text-back: their number was withheld\./);
+  });
+
+  it("says no text-back was sent when the caller had opted out", async () => {
+    db.rows("opt_outs").push(db.insertRow("opt_outs", { org_id: ORG_ID, phone: CALLER, channel: "sms" }));
+    await callComesIn();
+    await callEnds("no-answer");
+    await drain();
+    expect(textsToCaller()).toHaveLength(0);
+    expect(staffAlerts().find((m) => m.channel === "sms")?.body).toMatch(/No text-back: they opted out of texts\./);
+  });
+
+  it("still says 'Text-back sent.' when it was", async () => {
+    await callComesIn();
+    await callEnds("no-answer");
+    await drain();
+    expect(staffAlerts().find((m) => m.channel === "sms")?.body).toMatch(/\. Text-back sent\. Call them back/);
+  });
+});

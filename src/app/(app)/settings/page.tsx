@@ -1,8 +1,11 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { Select } from "@/components/select";
 import { requireMember } from "@/lib/auth";
+import { isOperator } from "@/lib/ops";
 import { adminDb } from "@/lib/supabase/admin";
 import { env, isSimulated } from "@/lib/env";
+import { captchaSiteKey } from "@/lib/http/captcha";
 import { DEFAULT_SETTINGS, resolveSettings, type Day, type Sequence } from "@/lib/settings";
 import type { Membership } from "@/lib/types";
 import { userDb } from "@/lib/supabase/server";
@@ -13,6 +16,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { Badge, PageHeader, fmtPhone } from "@/components/ui";
 import {
   inviteMember,
+  cancelInvitation,
   removeMember,
   saveBusinessSettings,
   saveMember,
@@ -78,8 +82,14 @@ export default async function SettingsPage() {
   const { org, membership, user } = await requireMember();
   const s = resolveSettings(org.settings);
   const isAdmin = membership.role !== "staff";
+  // The texting number decides which business gets a number's calls and texts, so only the people
+  // running ENQOR can set it (FIX-LIST S-3).
+  const canSetNumber = isAdmin && isOperator(user.email);
   const { data: memberRows } = await adminDb().from("memberships").select("*").eq("org_id", org.id).order("created_at");
   const members = (memberRows ?? []) as Membership[];
+  // Waiting for an existing account to accept (L-7). Empty before the invitations migration runs.
+  const { data: inviteRows } = await adminDb().from("invitations").select("id, email, role").eq("org_id", org.id).order("created_at");
+  const invitations = (inviteRows ?? []) as Array<{ id: string; email: string; role: string }>;
   const base = env.baseUrl();
   const formUrl = `${base}/f/${org.public_key}`;
   const zones = TIME_ZONES.some(([z]) => z === org.timezone) ? TIME_ZONES : [[org.timezone, org.timezone] as const, ...TIME_ZONES];
@@ -95,6 +105,9 @@ export default async function SettingsPage() {
     page_url: location.href
   })
 });`;
+  // With the captcha on, the API refuses form posts without a token, so websites embed the hosted form instead.
+  const captchaOn = Boolean(captchaSiteKey());
+  const embed = `<iframe src="${formUrl}" title="Request service" style="width:100%;height:1500px;border:0"></iframe>`;
   const webhooks = `A call comes in     POST ${base}/api/twilio/voice\nA message comes in  POST ${base}/api/twilio/sms`;
 
   const scheduledNow = scheduledOnCall(new Date(), org.timezone, s.onCall);
@@ -135,6 +148,7 @@ export default async function SettingsPage() {
     minutes: String(s.slaMinutes),
     reply: "Tomorrow morning works",
     name_suffix: " (Dana Whitfield)",
+    textback: "Text-back sent.",
     error: "the number can't receive texts",
   };
 
@@ -233,9 +247,24 @@ export default async function SettingsPage() {
                       <Select id="timezone" name="timezone" defaultValue={org.timezone} options={zones.map(([z, l]) => ({ value: z, label: l }))} />
                     </div>
                     <Field label="Office phone (calls ring here)" name="office_phone" type="tel" defaultValue={fmtPhone(org.office_phone)} placeholder="(512) 555-0100" />
-                    <Field label="Twilio number" name="sms_number" type="tel" defaultValue={fmtPhone(org.sms_number)} placeholder="(512) 555-0199" />
+                    <Field
+                      label="Twilio number"
+                      name="sms_number"
+                      type="tel"
+                      defaultValue={fmtPhone(org.sms_number)}
+                      placeholder={canSetNumber ? "(512) 555-0199" : "Not connected yet"}
+                      readOnly={!canSetNumber}
+                      hint={canSetNumber ? undefined : "Set automatically when you connect your Twilio account (Integrations → Twilio)."}
+                    />
                     <div className="md:col-span-2">
-                      <Field label="Customer emails come from" name="email_from" defaultValue={org.email_from ?? ""} placeholder="Rivera Heating & Air <hello@riverahvac.com>" />
+                      <Field
+                        label="Customer emails come from"
+                        name="email_from"
+                        defaultValue={org.email_from ?? ""}
+                        placeholder={canSetNumber ? "Rivera Heating & Air <hello@riverahvac.com>" : `${org.name} (ENQOR's address)`}
+                        readOnly={!canSetNumber}
+                        hint={canSetNumber ? undefined : "Want emails to come from your own address? Contact us and we'll set it up."}
+                      />
                     </div>
                   </div>
                 </Panel>
@@ -394,6 +423,20 @@ export default async function SettingsPage() {
             <Panel
               footer={
                 isAdmin ? (
+                  <>
+                  {invitations.length ? (
+                    <ul className="divide-y divide-line border-t border-line">
+                      {invitations.map((inv) => (
+                        <li key={inv.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
+                          <span className="text-ink">{inv.email}</span>
+                          <span className="text-muted">Invited as {inv.role === "admin" ? "admin" : "staff"}, waiting for them to accept</span>
+                          <form action={cancelInvitation.bind(null, inv.id)} className="ml-auto">
+                            <SubmitButton className="btn-secondary btn-sm" pending="…">Cancel invite</SubmitButton>
+                          </form>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                   <form action={inviteMember} className="grid items-end gap-3 border-t border-line bg-paper px-5 pt-4 pb-5 md:grid-cols-[1.3fr_1fr_0.7fr_auto]">
                     <Field label="Invite by email" name="email" type="email" required placeholder="tech@riverahvac.com" />
                     <Field label="Name" name="full_name" />
@@ -411,6 +454,7 @@ export default async function SettingsPage() {
                     </div>
                     <SubmitButton pending="Sending…">Send invite</SubmitButton>
                   </form>
+                  </>
                 ) : null
               }
             >
@@ -442,7 +486,7 @@ export default async function SettingsPage() {
             </form>
           </Section>
 
-          <Section id="sources" title="Enquiry sources" note="Share the hosted form, post enquiries from your own website, and point your Twilio number here.">
+          <Section id="sources" title="Enquiry sources" note="Share the hosted form, post enquiries from your own website, and connect your Twilio number.">
             <Panel>
               <div className="divide-y divide-line">
                 <div className="p-5">
@@ -462,17 +506,26 @@ export default async function SettingsPage() {
                 </div>
                 <div className="p-5">
                   <div className="mb-2 flex items-end justify-between gap-3">
-                    <div className="label mb-0">From your own website form (POST JSON or form data)</div>
-                    <CopyButton text={snippet} />
+                    <div className="label mb-0">{captchaOn ? "On your own website (embed the form)" : "From your own website form (POST JSON or form data)"}</div>
+                    <CopyButton text={captchaOn ? embed : snippet} />
                   </div>
-                  <CodeBlock code={snippet} />
+                  <CodeBlock code={captchaOn ? embed : snippet} />
+                  {captchaOn ? (
+                    <p className="mt-2 text-[13px] text-faint">The spam check is on, so website forms that post straight to ENQOR are refused. Embed this form instead, or send enquiries from your server with an API key.</p>
+                  ) : null}
                 </div>
                 <div className="p-5">
                   <div className="mb-2 flex items-end justify-between gap-3">
-                    <div className="label mb-0">Twilio number webhooks</div>
+                    <div className="label mb-0">Your Twilio number</div>
+                    <Link href="/integrations/accounts/twilio" className="btn-secondary btn-sm">{org.sms_number ? "Manage" : "Connect Twilio"}</Link>
+                  </div>
+                  <p className="text-[13px] text-muted">
+                    Connecting your Twilio account points your number here automatically. Only if you set it up by hand in Twilio, use these:
+                  </p>
+                  <div className="mt-2 flex items-start gap-3">
+                    <div className="min-w-0 flex-1"><CodeBlock code={webhooks} /></div>
                     <CopyButton text={webhooks} />
                   </div>
-                  <CodeBlock code={webhooks} />
                 </div>
               </div>
             </Panel>
@@ -638,6 +691,8 @@ function Field(props: {
   placeholder?: string;
   type?: string;
   required?: boolean;
+  readOnly?: boolean;
+  hint?: string;
 }) {
   const id = `f-${props.name}-${props.label.length}`;
   return (
@@ -648,10 +703,13 @@ function Field(props: {
         name={props.name}
         type={props.type ?? "text"}
         required={props.required}
+        readOnly={props.readOnly}
+        aria-describedby={props.hint ? `${id}-hint` : undefined}
         defaultValue={props.defaultValue}
         placeholder={props.placeholder}
-        className={`input ${props.type === "tel" ? "num" : ""}`}
+        className={`input ${props.type === "tel" ? "num" : ""} ${props.readOnly ? "cursor-default opacity-70" : ""}`}
       />
+      {props.hint ? <p id={`${id}-hint`} className="mt-1.5 text-[12px] text-ink/60">{props.hint}</p> : null}
     </div>
   );
 }

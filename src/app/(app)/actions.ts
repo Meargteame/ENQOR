@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { ORG_COOKIE, requireLead, requireMember } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/admin";
-import { isSimulated } from "@/lib/env";
+import { env, isSimulated } from "@/lib/env";
+import { sendEmail } from "@/lib/integrations/email";
 import { resolveSettings, type Day, type EscalationStep, type OrgSettings, type Sequence, type Window } from "@/lib/settings";
 import {
   APPT_KINDS,
@@ -55,12 +56,20 @@ import { runDueJobs } from "@/lib/workflows/runner";
 import { actorOf, diff, logAudit } from "@/lib/audit";
 import { assertCan, canSeeLead, PERMISSIONS, type Perms } from "@/lib/permissions";
 import { deliverSummary, renderWeeklySummary, weekStats } from "@/lib/workflows/summary";
-import { cleanKeywords, normalizePhone, zonedInputToDate } from "@/lib/workflows/rules";
+import { cleanEmailSender, cleanKeywords, normalizeEmail, normalizePhone, zonedInputToDate } from "@/lib/workflows/rules";
 import { UserError } from "@/lib/errors";
+import { isOperator } from "@/lib/ops";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
   return typeof v === "string" && v.trim() ? v.trim() : null;
+};
+/** Blank clears the sender; anything else must be "Name <address>" or an address. */
+const emailSenderInput = (raw: string | null) => {
+  if (!raw) return null;
+  const sender = cleanEmailSender(raw);
+  if (!sender) throw new UserError('The email sender should look like "Rivera Heating <hello@riverahvac.com>".');
+  return sender;
 };
 const num = (f: FormData, k: string) => {
   const v = str(f, k);
@@ -292,6 +301,14 @@ function parseWindows(input: string | null): Window[] {
     .map((s) => {
       const m = s.match(/^(\d{1,2}):?(\d{2})\s*-\s*(\d{1,2}):?(\d{2})$/);
       if (!m) throw new UserError(`Couldn't read hours "${s}". Use 08:00-17:00.`);
+      const [h1, m1, h2, m2] = [m[1], m[2], m[3], m[4]].map(Number);
+      if (h1 > 23 || h2 > 24 || m1 > 59 || m2 > 59 || (h2 === 24 && m2 > 0)) {
+        throw new UserError(`"${s}" isn't a real time. Use 24-hour times like 08:00-17:00.`);
+      }
+      // "8:00-5:00" meant 8 AM to 5 PM, but saved as-is it means never open (FIX-LIST B-10).
+      if (h2 * 60 + m2 <= h1 * 60 + m1) {
+        throw new UserError(`"${s}" closes before it opens. Use 24-hour times: 5 PM is 17:00, so 08:00-17:00.`);
+      }
       const pad = (h: string) => h.padStart(2, "0");
       return [`${pad(m[1])}:${m[2]}`, `${pad(m[3])}:${m[4]}`] as Window;
     });
@@ -330,8 +347,12 @@ export async function saveBusinessSettings(formData: FormData) {
       name: str(formData, "name") ?? org.name,
       timezone,
       office_phone: normalizePhone(str(formData, "office_phone")),
-      sms_number: normalizePhone(str(formData, "sms_number")),
-      email_from: str(formData, "email_from"),
+      // Only the people running ENQOR assign texting numbers: the number decides which business
+      // receives its calls and texts, so a business must not be able to claim one (FIX-LIST S-3).
+      sms_number: isOperator(ctx.user.email) ? normalizePhone(str(formData, "sms_number")) : org.sms_number,
+      // The sender address must be on a domain verified in ENQOR's email account, which only we can set
+      // up, and a free-text sender could borrow another business's domain, so only operators change it (L-7).
+      email_from: isOperator(ctx.user.email) ? emailSenderInput(str(formData, "email_from")) : org.email_from,
       settings,
     });
   revalidatePath("/settings");
@@ -362,8 +383,16 @@ export async function saveMember(userId: string, formData: FormData) {
     on_call: formData.get("on_call") === "on",
     in_rotation: formData.get("in_rotation") === "on",
   };
-  if (isAdmin && str(formData, "role") && userId !== user.id) patch.role = str(formData, "role");
   const { data: before } = await adminDb().from("memberships").select("*").eq("org_id", org.id).eq("user_id", userId).maybeSingle();
+  const role = str(formData, "role");
+  if (isAdmin && role && userId !== user.id && before && role !== before.role) {
+    if (!["owner", "admin", "staff"].includes(role)) throw new UserError("Unknown role.");
+    // Only an owner can make someone an owner, or change an owner's role (FIX-LIST S-7).
+    if ((role === "owner" || before.role === "owner") && membership.role !== "owner") {
+      throw new UserError("Only an owner can change who owns the business.");
+    }
+    patch.role = role;
+  }
   await adminDb().from("memberships").update(patch).eq("org_id", org.id).eq("user_id", userId);
   if (before) {
     const changes = diff(Object.fromEntries(Object.keys(patch).map((k) => [k, before[k]])), patch);
@@ -383,34 +412,108 @@ export async function saveMember(userId: string, formData: FormData) {
   revalidatePath("/settings");
 }
 
+/**
+ * The account for an email, if one exists. Uses the auth_user_id_by_email lookup (L-7); before that
+ * migration runs, falls back to listing accounts, which only sees the first 1,000.
+ */
+async function existingUserId(email: string): Promise<string | undefined> {
+  const admin = adminDb();
+  const { data, error } = await admin.rpc("auth_user_id_by_email", { p_email: email });
+  if (!error) return (data as string | null) ?? undefined;
+  const { data: list } = await admin.auth.admin.listUsers({ perPage: 1000 });
+  return list?.users.find((u) => u.email?.toLowerCase() === email)?.id;
+}
+
 export async function inviteMember(formData: FormData) {
   const { org, user: me, membership } = await requireMember({ admin: true });
   const email = str(formData, "email")?.toLowerCase();
   if (!email) return;
   const role = str(formData, "role") === "admin" ? "admin" : "staff";
   const admin = adminDb();
-  // Reuse an existing account (e.g. agency staff on several clients) or send an invite.
-  const { data: list } = await admin.auth.admin.listUsers({ perPage: 1000 });
-  let userId = list?.users.find((u) => u.email?.toLowerCase() === email)?.id;
-  if (!userId) {
-    const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
-      redirectTo: `${process.env.PUBLIC_BASE_URL ?? ""}/auth/callback`,
-    });
-    if (error) throw new Error(error.message);
-    userId = data.user.id;
+  if (!normalizeEmail(email)) throw new UserError("That doesn't look like an email address.");
+  // Reuse an existing account (e.g. agency staff on several clients) or create one.
+  //
+  // We don't use Supabase's own invite email: its link can't complete the secure sign-in flow
+  // /auth/callback uses, so invitees landed on "That sign-in link didn't work" (FIX-LIST G-3).
+  // Instead the account is created here and we send our own email pointing at /login, where the
+  // normal sign-in link works. This also keeps working when public sign-up is switched off.
+  const userId = await existingUserId(email);
+  const fullName = str(formData, "full_name");
+  if (userId) {
+    // Re-inviting someone already on the team would overwrite their role (and could demote the
+    // owner, S-7), so it's refused; roles change in the team list.
+    const { data: already } = await admin.from("memberships").select("user_id").eq("org_id", org.id).eq("user_id", userId).maybeSingle();
+    if (already) throw new UserError(`${email} is already on the team. To change their role, use the team list in Settings.`);
   }
-  await admin
-    .from("memberships")
-    .upsert({ org_id: org.id, user_id: userId, role, email, full_name: str(formData, "full_name") }, { onConflict: "org_id,user_id" });
+  // Someone with an existing account is asked first: they accept or decline when they next sign
+  // in (FIX-LIST L-7). A new account is added directly; signing in from this email is the yes.
+  let invited = false;
+  if (userId) {
+    const { error } = await admin
+      .from("invitations")
+      .upsert({ org_id: org.id, email, role, full_name: fullName, invited_by: me.id }, { onConflict: "org_id,email" });
+    if (!error) invited = true;
+    // Before the invitations migration runs, fall back to adding them directly.
+    else console.warn("invitations table unavailable, adding member directly:", error.message);
+  }
+  let memberId = userId;
+  if (!memberId) {
+    const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
+    if (error || !data.user) throw new Error(error?.message ?? "Couldn't create the account");
+    memberId = data.user.id;
+  }
+  if (!invited) {
+    await admin
+      .from("memberships")
+      .upsert({ org_id: org.id, user_id: memberId, role, email, full_name: fullName }, { onConflict: "org_id,user_id" });
+  }
+  let inviteEmailFailed = false;
+  const inviter = membership.full_name || me.email || "Your team";
+  const signIn = `${env.baseUrl()}/login?email=${encodeURIComponent(email)}`;
+  await sendEmail({
+    to: email,
+    subject: invited ? `${inviter} invited you to join ${org.name} on ENQOR` : `${inviter} added you to ${org.name} on ENQOR`,
+    text: [
+      `Hi${fullName ? ` ${fullName.split(/\s+/)[0]}` : ""},`,
+      "",
+      invited
+        ? `${inviter} invited you to join ${org.name} on ENQOR. Sign in to accept or decline:`
+        : `${inviter} added you to ${org.name} on ENQOR, where the team sees new enquiries and missed calls and who's calling them back.`,
+      ...(invited ? [] : ["", "To sign in, open this page and ask for a sign-in link (there's no password):"]),
+      signIn,
+      "",
+      "If you weren't expecting this, you can ignore this email.",
+    ].join("\n"),
+  }).catch((e) => {
+    console.error("invite email failed", e);
+    inviteEmailFailed = true;
+  });
   await logAudit({
     orgId: org.id,
     actor: actorOf(me, membership),
     action: "team.invited",
     targetType: "member",
-    targetId: userId,
-    summary: `Added ${email} as ${role === "admin" ? "an admin" : "staff"}`,
+    targetId: memberId,
+    summary: invited ? `Invited ${email} as ${role === "admin" ? "an admin" : "staff"}` : `Added ${email} as ${role === "admin" ? "an admin" : "staff"}`,
     changes: { role: [null, role] },
   });
+  revalidatePath("/settings");
+  if (inviteEmailFailed) {
+    throw new UserError(
+      invited
+        ? `${email} was invited, but the email didn't send. Ask them to sign in at ${env.baseUrl()}/login to accept.`
+        : `${email} was added to the team, but the invite email didn't send. Ask them to sign in at ${env.baseUrl()}/login with that address.`,
+    );
+  }
+}
+
+/** Withdraws an invitation that hasn't been answered yet. */
+export async function cancelInvitation(invitationId: string) {
+  const { org, user, membership } = await requireMember({ admin: true });
+  const { data: inv } = await adminDb().from("invitations").select("email").eq("id", invitationId).eq("org_id", org.id).maybeSingle();
+  if (!inv) return;
+  await adminDb().from("invitations").delete().eq("id", invitationId).eq("org_id", org.id);
+  await logAudit({ orgId: org.id, actor: actorOf(user, membership), action: "team.removed", targetType: "member", targetId: null, summary: `Cancelled the invitation to ${inv.email}` });
   revalidatePath("/settings");
 }
 
@@ -418,6 +521,12 @@ export async function removeMember(userId: string) {
   const { org, user, membership } = await requireMember({ admin: true });
   if (userId === user.id) throw new UserError("You can't remove yourself.");
   const { data: gone } = await adminDb().from("memberships").select("full_name, email, role").eq("org_id", org.id).eq("user_id", userId).maybeSingle();
+  // Only an owner can remove an owner, and a business always keeps at least one (FIX-LIST S-7).
+  if (gone?.role === "owner") {
+    if (membership.role !== "owner") throw new UserError("Only an owner can remove an owner.");
+    const { data: owners } = await adminDb().from("memberships").select("user_id").eq("org_id", org.id).eq("role", "owner");
+    if ((owners ?? []).length <= 1) throw new UserError("A business needs at least one owner.");
+  }
   await adminDb().from("memberships").delete().eq("org_id", org.id).eq("user_id", userId);
   if (gone) {
     await logAudit({
