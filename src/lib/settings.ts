@@ -79,6 +79,13 @@ export interface OrgSettings {
    * urgent leads go to an on-call teammate in the rotation when there is one.
    */
   assignment: { mode: "off" | "balanced" };
+  /**
+   * How calls reach ENQOR. "ring_office": customers call the ENQOR number, which rings the office first
+   * (press-1 screening) and only unanswered calls become missed calls. "forwarded": the business keeps
+   * its existing number and its phone company forwards unanswered/busy calls to the ENQOR number, so
+   * every call that arrives is already missed and is texted back straight away (R-2).
+   */
+  calls: { mode: "ring_office" | "forwarded" };
   templates: Record<string, string>;
   sequences: {
     newLead: Sequence;
@@ -116,6 +123,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   roi: { monthlyCost: null },
   staff: { allLeads: true, reports: true, closeLeads: true, editCustomers: true, deleteLeads: false },
   assignment: { mode: "off" },
+  calls: { mode: "ring_office" },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "carbon monoxide", "co alarm", "no hot water", "emergency"],
   templates: {
     ack_sms_open:
@@ -179,6 +187,7 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     businessHours: { ...DEFAULT_SETTINGS.businessHours, ...(s.businessHours ?? {}) },
     quietHours: { ...DEFAULT_SETTINGS.quietHours, ...(s.quietHours ?? {}) },
     assignment: { ...DEFAULT_SETTINGS.assignment, ...(s.assignment ?? {}) },
+    calls: { mode: s.calls?.mode === "forwarded" ? "forwarded" : "ring_office" },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
     weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },
     roi: { ...DEFAULT_SETTINGS.roi, ...(s.roi ?? {}) },

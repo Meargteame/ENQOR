@@ -9,6 +9,14 @@ website form, manual entry) becomes a lead with a reply already sent, the team a
 clock running. Runs in the browser (desktop and phone). Sign-in is by emailed magic link, no password.
 
 ## Calls
+- Two ways to use it (Settings → Calls, 2026-12-19):
+  - **Customers call the ENQOR number** (default): calls ring the office phone first, as below.
+  - **Keep your existing number**: the business's phone company forwards calls it doesn't answer (or busy) to
+    the ENQOR number. Every call that arrives is already missed: the caller hears "Sorry we missed your call.
+    {company} will text you right away…", gets the missed-call text, and a lead and alert are made. The office
+    is never rung (that would loop). Settings shows the carrier codes with the number filled in (Verizon `*71`,
+    off `*73`; AT&T/T-Mobile `**004*…#`, off `##004#`). Texts come from the ENQOR number unless the business
+    ports its number into Twilio.
 - The business gets an ENQOR (Twilio) phone number. Calls to it ring the office phone for **20 seconds**.
 - Call screening (2026-12-18): when the office phone picks up it hears "ENQOR call. Press 1 to accept." Only
   pressing 1 connects the caller and counts as answered. The office sees the caller's real number as caller ID

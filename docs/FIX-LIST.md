@@ -277,7 +277,7 @@ Priority:
 
 ## Product roadmap after the pilot (in order)
 - [x] **R-1. Bring-your-own Twilio per business** *(built 2026-12-19: one-step connect, per-business sending and webhook checks, hourly connection health with alerts, setup guide; see docs/BACKLOG.md §1.)* (`docs/BACKLOG.md`), with a guided setup wizard and live status checks. Move staff alerts to email or web push to cut SMS cost and the link problem.
-- [ ] **R-2. Keep the existing number.** Carrier no-answer/busy forwarding into the ENQOR number, treated as missed immediately, plus porting guidance. This is the biggest sales blocker today.
+- [x] **R-2. Keep the existing number.** *(built 2026-12-19: Settings → Calls → "My number forwards missed calls to ENQOR"; every forwarded call is a missed call, texted back at once, office never rung; loop guard via Twilio ForwardedFrom; a forward showing the business's own caller ID is treated as withheld; in-app carrier codes (Verizon *71/*73, GSM **004*/##004#), landline/VoIP note and porting note. tests/keep-number.test.ts.)* Carrier no-answer/busy forwarding into the ENQOR number, treated as missed immediately, plus porting guidance. This is the biggest sales blocker today.
 - [ ] **R-3. Voicemail capture and transcription,** instead of the text-to-speech line and hang-up (`src/app/api/twilio/voice/dial-status/route.ts:45`).
 - [ ] **R-4. Push into Jobber and Housecall Pro** (create the customer and the job), or at least an outbound webhook or Zapier.
 - [ ] **R-5. AI text qualification of missed callers** before any AI voice. Add review requests later for retention.

@@ -86,6 +86,40 @@ export async function markAccepted(orgId: string, parentCallSid: string, legFrom
     );
 }
 
+export type CallRoute =
+  | { ring: true }
+  | { ring: false; dialStatus: "forwarded" | "forwarded-back" | "no-forwarding"; say: string };
+
+/**
+ * What to do with a call arriving at the ENQOR number (R-2).
+ * - "forwarded" mode: the business's own number forwarded an unanswered call here, so it is already
+ *   missed. Ringing the office would loop straight back, so text back at once instead.
+ * - Twilio's ForwardedFrom equal to the office phone means the office forwarded the call back to us
+ *   (forwarding set up without switching the mode): treat it as missed too, never ring again.
+ * - No office phone: nothing to ring, so it's missed.
+ */
+export function routeIncomingCall(
+  org: { name: string; office_phone: string | null; settings?: { calls?: { mode?: string } } | null },
+  p: { ForwardedFrom?: string },
+): CallRoute {
+  const sorry = `Sorry we missed your call. ${org.name} will text you right away and call you back as soon as possible.`;
+  if (org.settings?.calls?.mode === "forwarded") return { ring: false, dialStatus: "forwarded", say: sorry };
+  if (!org.office_phone) return { ring: false, dialStatus: "no-forwarding", say: `Thanks for calling ${org.name}. We'll text you right back.` };
+  const forwardedFrom = normalizePhone(p.ForwardedFrom);
+  if (forwardedFrom && forwardedFrom === normalizePhone(org.office_phone)) return { ring: false, dialStatus: "forwarded-back", say: sorry };
+  return { ring: true };
+}
+
+/**
+ * Some phone systems forward a call showing the business's own number as the caller ID. Texting that
+ * "caller" would text the business itself, so treat it like a withheld number (lead + alert, no text).
+ */
+export function realCaller(org: { office_phone: string | null; sms_number: string | null }, from: string | undefined): string {
+  const n = normalizePhone(from);
+  if (n && (n === normalizePhone(org.office_phone) || n === normalizePhone(org.sms_number))) return "anonymous";
+  return from ?? "";
+}
+
 export const RINGING = "ringing";
 
 /**

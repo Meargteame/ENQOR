@@ -35,6 +35,7 @@ import { HoursEditor } from "./_components/hours-editor";
 import { TemplateEditor } from "./_components/template-editor";
 import { TeamTable, type TeamRow } from "./_components/team-table";
 import { CopyButton } from "./_components/copy-button";
+import { CallForwardingGuide } from "./_components/call-forwarding";
 import { SequenceEditor, type EditStep } from "./_components/sequence-editor";
 import { UrgentWords } from "./_components/urgent-words";
 import { EscalationLadder, OnCallSchedule } from "./_components/escalation-editor";
@@ -179,6 +180,7 @@ export default async function SettingsPage() {
   // Same order as the sections on the page.
   const nav: NavItem[] = [
     { id: "business", label: "Business", group: "Your business" },
+    { id: "calls", label: "Calls", group: "Your business" },
     { id: "hours", label: "Hours", group: "Your business" },
     { id: "rules", label: "Response rules", group: "Your business" },
     ...(isAdmin
@@ -238,7 +240,7 @@ export default async function SettingsPage() {
         <div className="mt-6 min-w-0 space-y-14 lg:mt-0">
           <form action={saveBusinessSettings}>
             <fieldset disabled={!isAdmin} className="min-w-0 space-y-14">
-              <Section id="business" title="Business" note="Your Twilio number is the one customers call and text. Calls ring through to the office phone.">
+              <Section id="business" title="Business" note="Your Twilio number is the one ENQOR texts from. The office phone is your main business number.">
                 <Panel footer={isAdmin ? <Footer note={saveNote}><SubmitButton>Save settings</SubmitButton></Footer> : null}>
                   <div className="grid gap-x-5 gap-y-4 p-5 md:grid-cols-2">
                     <Field label="Business name" name="name" defaultValue={org.name} required />
@@ -246,7 +248,7 @@ export default async function SettingsPage() {
                       <label className="label" htmlFor="timezone">Time zone</label>
                       <Select id="timezone" name="timezone" defaultValue={org.timezone} options={zones.map(([z, l]) => ({ value: z, label: l }))} />
                     </div>
-                    <Field label="Office phone (calls ring here)" name="office_phone" type="tel" defaultValue={fmtPhone(org.office_phone)} placeholder="(512) 555-0100" />
+                    <Field label="Office phone (your main business number)" name="office_phone" type="tel" defaultValue={fmtPhone(org.office_phone)} placeholder="(512) 555-0100" />
                     <Field
                       label="Twilio number"
                       name="sms_number"
@@ -265,6 +267,29 @@ export default async function SettingsPage() {
                         readOnly={!canSetNumber}
                         hint={canSetNumber ? undefined : "Want emails to come from your own address? Contact us and we'll set it up."}
                       />
+                    </div>
+                  </div>
+                </Panel>
+              </Section>
+
+              <Section id="calls" title="Calls" note="Keep your existing business number: your phone company forwards the calls you miss to ENQOR, and ENQOR texts the caller back.">
+                <Panel footer={isAdmin ? <Footer note={saveNote}><SubmitButton>Save settings</SubmitButton></Footer> : null}>
+                  <div className="divide-y divide-line">
+                    <RuleRow id="call_mode" title="How calls reach ENQOR" hint="Pick the second option if customers keep calling your usual number and only missed calls are forwarded to ENQOR.">
+                      <Select
+                        id="call_mode"
+                        name="call_mode"
+                        defaultValue={s.calls.mode}
+                        className="w-[300px]"
+                        options={[
+                          { value: "ring_office", label: "Customers call the ENQOR number", hint: "ENQOR rings your office phone first" },
+                          { value: "forwarded", label: "My number forwards missed calls to ENQOR", hint: "Every forwarded call gets a text back" },
+                        ]}
+                      />
+                    </RuleRow>
+                    <div className="p-5">
+                      <p className="mb-3 text-[13px] font-medium text-ink">Set up forwarding from your existing number</p>
+                      <CallForwardingGuide enqorNumber={org.sms_number} mode={s.calls.mode} />
                     </div>
                   </div>
                 </Panel>
