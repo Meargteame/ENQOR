@@ -89,7 +89,7 @@ export interface Job {
   id: string;
   org_id: string;
   lead_id: string | null;
-  kind: "customer_message" | "staff_notify" | "sla_check";
+  kind: "customer_message" | "staff_notify" | "sla_check" | "crm_push";
   payload: JobPayload;
   run_at: string;
   status: "pending" | "running" | "done" | "failed" | "cancelled" | "skipped";
@@ -130,6 +130,8 @@ export interface JobPayload {
   quoteId?: string;
   /** staff_notify "voicemail": the call whose voicemail this is about. */
   callSid?: string;
+  /** crm_push: which connected CRM to create the lead in. */
+  provider?: "housecallpro" | "jobber";
 }
 
 export const STATUS_LABEL: Record<LeadStatus, string> = {

@@ -99,6 +99,29 @@ export async function logEvent(
   // Outgoing webhooks (Zapier, Make, CRMs): queue a delivery for each subscribed endpoint. Never
   // throws; the every-minute cron sends and retries what's queued.
   await emitIntegrationEvent(lead, type, data);
+  if (type === "created") await queueCrmPushes(lead);
+}
+
+/**
+ * R-4: a new lead goes to every CRM the business connected (Housecall Pro, Jobber), 2 minutes later
+ * so a voicemail left on the missed call makes it into the notes. See src/lib/integrations/crm.ts.
+ */
+async function queueCrmPushes(lead: Pick<Lead, "id" | "org_id">) {
+  try {
+    const { data } = await adminDb().from("integration_credentials").select("provider").eq("org_id", lead.org_id).in("provider", ["housecallpro", "jobber"]);
+    for (const { provider } of (data ?? []) as Array<{ provider: "housecallpro" | "jobber" }>) {
+      await enqueue({
+        orgId: lead.org_id,
+        leadId: lead.id,
+        kind: "crm_push",
+        payload: { provider },
+        runAt: new Date(Date.now() + 2 * 60_000),
+        dedupeKey: `crm:${provider}:${lead.id}`,
+      });
+    }
+  } catch (e) {
+    console.error("couldn't queue CRM push", e);
+  }
 }
 
 export async function raiseAlert(a: {

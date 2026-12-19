@@ -11,6 +11,7 @@ import { customerEmailSender, describeTime, firstName, fmtVisitWindow, isBusines
 import { captureError, heartbeat } from "@/lib/monitoring";
 import { findVoicemail, transcriptLine } from "./voicemail";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
+import { pushLeadToCrm } from "@/lib/integrations/crm";
 
 const MINUTE = 60_000;
 const BACKOFF_MIN = [1, 5, 25, 60];
@@ -89,6 +90,7 @@ export async function runJob(job: Job): Promise<boolean> {
 export function describeJob(job: Pick<Job, "kind" | "payload">): string {
   if (job.kind === "customer_message") return `Customer ${job.payload.channel ?? ""} (${job.payload.purpose ?? "message"})`;
   if (job.kind === "staff_notify") return `Staff alert (${job.payload.reason ?? "notice"})`;
+  if (job.kind === "crm_push") return `Sending the lead to ${job.payload.provider === "jobber" ? "Jobber" : "Housecall Pro"}`;
   return `Response-time check (level ${job.payload.level ?? 1})`;
 }
 
@@ -108,6 +110,10 @@ async function processJob(job: Job, org: Organization): Promise<Outcome> {
     case "sla_check":
       if (!lead) return { kind: "skipped", result: "lead deleted" };
       return slaCheck(job, org, settings, lead);
+    case "crm_push":
+      if (!lead) return { kind: "skipped", result: "lead deleted" };
+      if (!job.payload.provider) return { kind: "skipped", result: "no CRM named" };
+      return pushLeadToCrm(lead, job.payload.provider);
     default:
       return { kind: "skipped", result: `unknown job kind ${job.kind}` };
   }

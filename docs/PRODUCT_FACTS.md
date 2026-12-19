@@ -164,6 +164,16 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   deleting leads (off by default). Takes effect straight away.
 - Demo mode: texts/emails are logged on the lead instead of sent.
 
+## CRM (R-4, Integrations → CRM)
+- Direct: Housecall Pro (the business pastes its API key; Housecall Pro gives API keys on its MAX plan) and
+  Jobber (Connect with Jobber sign-in). Each new lead is sent 2 minutes after it arrives as a customer + lead
+  (Housecall Pro) or client + request (Jobber), with phone, email, service, urgency, address, message, the
+  voicemail transcript if there is one, and a link back to ENQOR. Sent once; repeat callers reuse the same CRM
+  customer. The lead's history shows "Sent to the CRM". A failed send retries or raises an alert.
+- Anything else: signed outgoing webhooks (Zapier, Make, own systems), events for new leads, status changes,
+  voicemails and more.
+- Only new leads are sent; later changes (booked, lost) are not written back to the CRM.
+
 ## Reports
 - 7 / 30 / 90-day ranges. Enquiries, booked (count and value), recovered by follow-up (value), lost,
   median first reply, median time to first person, automatic messages sent, missed calls (and how many
@@ -189,5 +199,6 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 
 ## Not facts (do not claim)
 - No customer names, logos, testimonials, ratings, uptime, user counts, revenue figures.
-- No integrations beyond: Twilio (calls/texts), email sending, website forms via the hosted page or API.
+- No integrations beyond: Twilio (calls/texts), email sending, website forms via the hosted page or API,
+  Housecall Pro, Jobber, and outgoing webhooks (Zapier/Make). No ServiceTitan or other CRMs.
 - Pricing is not decided: any prices are SAMPLES and must be labelled as such in the report to the owner.

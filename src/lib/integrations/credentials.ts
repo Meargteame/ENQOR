@@ -21,7 +21,7 @@ export type FieldSpec = {
 };
 
 export type ProviderSpec = {
-  id: "twilio" | "resend";
+  id: "twilio" | "resend" | "housecallpro" | "jobber";
   name: string;
   purpose: string;
   fields: FieldSpec[];
@@ -67,6 +67,48 @@ export const PROVIDERS: Record<ProviderSpec["id"], ProviderSpec> = {
       check(
         await fetch("https://api.resend.com/domains", { headers: { authorization: `Bearer ${f.api_key}` }, signal: AbortSignal.timeout(10_000) }),
         "Resend",
+      ),
+  },
+  // R-4: direct CRM connections. New leads are pushed by the "crm_push" job (src/lib/integrations/crm.ts).
+  housecallpro: {
+    id: "housecallpro",
+    name: "Housecall Pro",
+    purpose: "Every new ENQOR lead appears in Housecall Pro as a lead, with the customer",
+    fields: [
+      {
+        key: "api_key",
+        label: "API key",
+        secret: true,
+        required: true,
+        pattern: /^[A-Za-z0-9._-]{16,200}$/,
+        hint: "Housecall Pro → App Store → API Key Management → Generate API key, with full access. Needs the MAX plan and an admin login.",
+      },
+    ],
+    test: async (f) =>
+      check(
+        await fetch("https://api.housecallpro.com/customers?page_size=1", { headers: { authorization: `Token ${f.api_key}`, accept: "application/json" }, signal: AbortSignal.timeout(10_000) }),
+        "Housecall Pro",
+      ),
+  },
+  jobber: {
+    id: "jobber",
+    name: "Jobber",
+    purpose: "Every new ENQOR lead appears in Jobber as a client with a new request",
+    // Filled in by the "Connect with Jobber" sign-in (OAuth), never typed by hand.
+    fields: [
+      { key: "access_token", label: "Access token", secret: true, required: true, hint: "Set by Connect with Jobber." },
+      { key: "refresh_token", label: "Refresh token", secret: true, required: true, hint: "Set by Connect with Jobber." },
+      { key: "expires_at", label: "Expires", secret: false, required: false, hint: "Set by Connect with Jobber." },
+    ],
+    test: async (f) =>
+      check(
+        await fetch("https://api.getjobber.com/api/graphql", {
+          method: "POST",
+          headers: { authorization: `Bearer ${f.access_token}`, "content-type": "application/json", "x-jobber-graphql-version": process.env.JOBBER_API_VERSION || "2026-05-12" },
+          body: JSON.stringify({ query: "query { clients(first: 1) { nodes { id } } }" }),
+          signal: AbortSignal.timeout(10_000),
+        }),
+        "Jobber",
       ),
   },
 };

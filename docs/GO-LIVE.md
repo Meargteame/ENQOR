@@ -58,6 +58,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 
 Optional spam check on the public form: set both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a free Cloudflare Turnstile widget for `www.enqor.site`). Leave them unset to keep it off. When it's on, website forms that post straight to `/api/enquiries` are refused, so those businesses embed the hosted form instead (Settings shows the snippet).
 
+Optional Jobber connection: in the free Jobber Developer Center (developer.getjobber.com) create an app with callback URL `https://www.enqor.site/integrations/jobber/callback` and the scopes to read and write clients and requests, then set `JOBBER_CLIENT_ID` and `JOBBER_CLIENT_SECRET` (and optionally `JOBBER_API_VERSION`). Leave them unset to hide the Connect with Jobber button (businesses get the Zapier route instead). Housecall Pro needs nothing here: each business pastes its own API key.
+
 Leave `WEBHOOKS_ALLOW_LOCAL`, `ALLOW_UNSIGNED_WEBHOOKS` and `NEXT_DIST_DIR` unset. `TWILIO_MESSAGING_SERVICE_SID` is optional: set it after the A2P campaign is approved (step 6) if you send through the Messaging Service.
 
 Then **Deployments → ⋯ on the latest → Redeploy** (untick "Use existing build cache").

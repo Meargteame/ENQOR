@@ -14,6 +14,7 @@ const EVENT_TEXT: Record<string, string> = {
   duplicate_enquiry: "Got in touch again — merged into this lead",
   missed_call: "Missed call",
   voicemail: "Voicemail",
+  crm_synced: "Sent to the CRM",
   status_changed: "Status changed",
   claimed: "Taken over by staff — follow-ups stopped",
   note: "Note",
@@ -440,5 +441,6 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
     );
   }
   if (type === "duplicate_enquiry" && data.message) return <span className="block text-ink">{String(data.message)}</span>;
+  if (type === "crm_synced") return <span className="text-faint">: {data.provider === "jobber" ? "Jobber" : "Housecall Pro"}</span>;
   return null;
 }

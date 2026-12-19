@@ -3,6 +3,8 @@ import { PageHeader } from "@/components/ui";
 import { listEndpoints } from "@/lib/integrations/webhooks";
 import { automationService } from "@/lib/integrations/overview";
 import { requireIntegrationsAdmin } from "../_components/guard";
+import { getSummary } from "@/lib/integrations/credentials";
+import { jobberConfigured } from "@/lib/integrations/crm";
 
 export const metadata = { title: "CRM · Integrations · ENQOR" };
 
@@ -52,6 +54,11 @@ export default async function CrmPage() {
   const endpoints = await listEndpoints(ctx.org.id);
   const linked = endpoints.map((e) => ({ ...e, via: automationService(e.url) })).filter((e) => e.via);
   const live = linked.filter((e) => e.enabled);
+  const [hcp, jobber] = await Promise.all([getSummary(ctx.org.id, "housecallpro"), getSummary(ctx.org.id, "jobber")]);
+  const direct = [
+    { id: "housecallpro", name: "Housecall Pro", how: "Paste an API key (MAX plan)", s: hcp, available: true },
+    { id: "jobber", name: "Jobber", how: "Sign in to Jobber and allow access", s: jobber, available: jobberConfigured() },
+  ];
 
   return (
     <div className="mx-auto max-w-[880px] space-y-6">
@@ -61,9 +68,30 @@ export default async function CrmPage() {
         finding={
           live.length
             ? `Connected through ${[...new Set(live.map((e) => e.via))].join(" and ")}.`
-            : "Send new leads and booked jobs to HubSpot, Jobber, Housecall Pro or any CRM through Zapier or Make. No code."
+            : "Send every new lead straight into Housecall Pro or Jobber, or to any CRM through Zapier or Make. No code."
         }
       />
+
+      <section className="panel overflow-hidden">
+        <h2 className="h2 border-b border-line px-5 py-3.5">Direct connections</h2>
+        <ul>
+          {direct.map((d, i) => {
+            const on = d.s && d.s.status !== "failed";
+            return (
+              <li key={d.id} className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3.5 ${i ? "border-t border-line" : ""}`}>
+                <span className={`h-2 w-2 flex-none rounded-full ${on ? "bg-lime" : d.s ? "bg-negative" : "bg-control"}`} aria-hidden />
+                <span className="text-[15px] text-ink" style={{ fontWeight: 500 }}>{d.name}</span>
+                <span className="text-[13px] text-muted">
+                  {on ? "Connected: new leads go here automatically" : d.s ? (d.s.last_error ?? "Connection failed") : d.available ? d.how : "Coming soon (use Zapier or Make below)"}
+                </span>
+                {d.available || d.s ? (
+                  <Link href={`/integrations/accounts/${d.id}`} className="link ml-auto text-[13px]">{d.s ? "Manage" : "Connect"}</Link>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
 
       {/* The route a lead takes, as three tiles */}
       <div className="panel grid grid-cols-1 items-center gap-3 p-5 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:p-6">
