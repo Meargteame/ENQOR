@@ -40,7 +40,7 @@ export const DEFAULT_TASKS: Array<{ key: string; section: string; title: string;
 
   { key: "jobber", section: "extras", title: "Switch on “Connect with Jobber”", how: "developer.getjobber.com → free app. Callback https://www.enqor.site/integrations/jobber/callback. Then JOBBER_CLIENT_ID and JOBBER_CLIENT_SECRET in Vercel, redeploy." },
   { key: "turnstile", section: "extras", title: "Spam protection on the website form", how: "Cloudflare Turnstile widget for www.enqor.site → TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in Vercel." },
-  { key: "places", section: "extras", title: "Switch on Find companies", how: "Google Cloud → enable Places API (New) → create an API key → GOOGLE_PLACES_API_KEY in Vercel, redeploy. Google gives a free monthly credit; a card is required." },
+  { key: "places", section: "extras", title: "Switch on Find companies", how: "developer.tomtom.com → free sign-up (no card) → copy your API key → add TOMTOM_API_KEY in Vercel, redeploy. 2,500 free searches a day." },
 
   { key: "pricing", section: "later", title: "Decide pricing after the pilot", how: "Proposal on file: free pilot → $99/mo early price → $149/mo per location." },
   { key: "testimonial", section: "later", title: "Get a testimonial and numbers from the pilot", how: "“We got back X calls / $Y of jobs in a month.” This sells the next customers." },

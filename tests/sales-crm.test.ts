@@ -141,3 +141,20 @@ describe("task list", () => {
     for (const t of DEFAULT_TASKS) expect(sections.has(t.section)).toBe(true);
   });
 });
+
+describe("TomTom search mapping", () => {
+  it("maps a POI and adds https to bare websites", async () => {
+    const { mapTomTom } = await import("@/lib/sales/places");
+    expect(mapTomTom({
+      id: "abc", poi: { name: "Desert Air HVAC", phone: "+1 602-555-0100", url: "desertair.com" },
+      address: { freeformAddress: "1 Main St, Phoenix, AZ 85001", municipality: "Phoenix", countrySubdivision: "AZ" },
+    })).toMatchObject({ place_id: "tt:abc", name: "Desert Air HVAC", phone: "+1 602-555-0100", website: "https://desertair.com", city: "Phoenix", state: "AZ", reviews: null });
+    expect(mapTomTom({ id: "x" })).toBeNull();
+  });
+  it("splits 'what in where'", async () => {
+    const { splitQuery } = await import("@/lib/sales/places");
+    expect(splitQuery("HVAC in Phoenix, AZ")).toEqual({ what: "HVAC", where: "Phoenix, AZ" });
+    expect(splitQuery("air conditioning repair near Austin TX")).toEqual({ what: "air conditioning repair", where: "Austin TX" });
+    expect(splitQuery("HVAC")).toEqual({ what: "HVAC", where: null });
+  });
+});

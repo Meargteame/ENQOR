@@ -25,11 +25,11 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
       <PageHeader title="Find companies" finding="Search Google Maps for HVAC businesses and add them to your CRM in one click." />
       {!configured ? (
         <div className="card max-w-[680px]">
-          <h2 className="h2">Connect Google Places (free tier)</h2>
+          <h2 className="h2">Connect TomTom (free, no card)</h2>
           <ol className="mt-3 grid list-decimal gap-1.5 pl-5 text-[14px] text-muted">
-            <li>Open Google Cloud Console → create a project → enable <b className="text-ink">Places API (New)</b>.</li>
-            <li>Create an API key under Credentials and restrict it to the Places API.</li>
-            <li>In Vercel → Settings → Environment Variables add <code className="rounded bg-paper px-1">GOOGLE_PLACES_API_KEY</code>, then redeploy.</li>
+            <li>Sign up at <a className="link" href="https://developer.tomtom.com" target="_blank" rel="noopener noreferrer">developer.tomtom.com</a> (free plan: 2,500 searches a day).</li>
+            <li>Open your dashboard → <b className="text-ink">Keys</b> → copy the API key.</li>
+            <li>In Vercel → Settings → Environment Variables add <code className="rounded bg-paper px-1">TOMTOM_API_KEY</code>, then redeploy.</li>
           </ol>
           <p className="mt-3 text-[13px] text-faint">Until then, find companies on Google Maps by hand and use Add a company or Import.</p>
         </div>
@@ -57,7 +57,7 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
                         <div className="truncate text-[15px] text-ink" style={{ fontWeight: 500 }}>{p.name}</div>
                         <div className="truncate text-[13px] text-faint">{p.address}</div>
                         <div className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] text-muted">
-                          {p.reviews !== null ? <span>{p.rating ? `${p.rating}★ · ` : ""}{p.reviews} reviews</span> : null}
+                          {p.reviews !== null ? <span>{p.rating ? `${p.rating}★ · ` : ""}{p.reviews} reviews</span> : <a className="link" href={`https://www.google.com/maps/search/${encodeURIComponent(`${p.name} ${p.address}`)}`} target="_blank" rel="noopener noreferrer">Reviews ↗</a>}
                           {p.phone ? <span>{p.phone}</span> : null}
                           {p.website ? <a href={p.website} target="_blank" rel="noopener noreferrer" className="link">Website ↗</a> : <span>No website</span>}
                         </div>
@@ -78,7 +78,7 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
               </ul>
               {res.next ? (
                 <div className="border-t border-line px-5 py-3 text-right">
-                  <Link href={`/crm/find?${new URLSearchParams({ q: query, page: res.next })}`} className="btn-secondary btn-sm">Next 20 →</Link>
+                  <Link href={`/crm/find?${new URLSearchParams({ q: query, page: res.next })}`} className="btn-secondary btn-sm">More results →</Link>
                 </div>
               ) : null}
             </div>
