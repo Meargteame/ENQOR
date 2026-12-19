@@ -57,4 +57,4 @@ W-1 to W-8 are done. Before showing the site to prospects, read it once yourself
 - [x] **R-2.** Let the business keep its existing number. Built 2026-12-19: Settings → Calls, with the carrier forwarding codes and a porting note.
 - [x] **R-3.** Voicemail recording and transcription. Built 2026-12-19 (Settings → Calls, on by default).
 - [ ] **R-4.** Push leads into Jobber and Housecall Pro. Webhook/Zapier route fixed and working 2026-12-19 (it never fired before); native Jobber / Housecall Pro still open.
-- [ ] **R-5.** AI text qualification of missed callers. Add review requests later.
+- [ ] **R-5.** *(Deferred 2026-12-19: no AI API key or budget yet. Needs an Anthropic key, about 1 cent per conversation.)* AI text qualification of missed callers. Add review requests later.
