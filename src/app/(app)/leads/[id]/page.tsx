@@ -351,6 +351,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
         <div className="min-w-0 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:self-stretch">
           <Conversation
+            leadId={lead.id}
             items={timeline}
             createdAt={lead.created_at}
             tz={org.timezone}

@@ -13,6 +13,7 @@ const EVENT_TEXT: Record<string, string> = {
   created: "Enquiry received",
   duplicate_enquiry: "Got in touch again — merged into this lead",
   missed_call: "Missed call",
+  voicemail: "Voicemail",
   status_changed: "Status changed",
   claimed: "Taken over by staff — follow-ups stopped",
   note: "Note",
@@ -58,6 +59,7 @@ const KEY_EVENTS = new Set([
   "created",
   "duplicate_enquiry",
   "missed_call",
+  "voicemail",
   "status_changed",
   "note",
   "contact_attempt",
@@ -85,7 +87,7 @@ const catOf = (type: string): Cat =>
       ? "visit"
       : ALERT_EVENTS.has(type)
         ? "alert"
-        : ["contact_attempt", "call_started", "missed_call", "callback_task_kept", "callback_retry"].includes(type)
+        : ["contact_attempt", "call_started", "missed_call", "voicemail", "callback_task_kept", "callback_retry"].includes(type)
           ? "call"
           : ["automation_paused", "automation_resumed", "opted_in", "customer_replied"].includes(type)
             ? "auto"
@@ -136,6 +138,7 @@ function CatIcon({ cat }: { cat: Cat }) {
 }
 
 export function Conversation({
+  leadId,
   items,
   createdAt,
   tz,
@@ -143,6 +146,7 @@ export function Conversation({
   enquiry,
   composer,
 }: {
+  leadId: string;
   items: TimelineItem[];
   createdAt: string;
   tz: string;
@@ -218,7 +222,7 @@ export function Conversation({
                   </div>
                 ) : null}
                 <div className="contents" {...(minor(r) ? { "data-minor": "" } : {})}>
-                  <ThreadRow row={r} tz={tz} off={off} firstName={firstName} enquiry={enquiry} />
+                  <ThreadRow row={r} tz={tz} off={off} firstName={firstName} enquiry={enquiry} leadId={leadId} />
                 </div>
               </li>
             );
@@ -237,7 +241,9 @@ function ThreadRow({
   off,
   firstName,
   enquiry,
+  leadId,
 }: {
+  leadId: string;
   row: Row;
   tz: string;
   off: (iso: string) => number;
@@ -280,6 +286,23 @@ function ThreadRow({
           </div>
           <p className="text-[14px] leading-6 whitespace-pre-wrap text-ink">{String(row.data.note ?? "")}</p>
         </div>
+      );
+    }
+    if (row.type === "voicemail" && row.data.call_sid) {
+      const secs = Number(row.data.seconds ?? 0);
+      const transcript = typeof row.data.transcript === "string" ? row.data.transcript : null;
+      const pending = row.data.transcript_status === "pending";
+      return (
+        <Bubble
+          side="left"
+          tone="customer"
+          meta={<>{firstName} · voicemail · {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")}</>}
+          time={time}
+          chip={<TimeChip ms={off(row.at)} title={time} />}
+        >
+          {transcript ?? <span className="text-muted italic">{pending ? "Transcribing…" : "No transcript for this one. Have a listen."}</span>}
+          <audio className="mt-2 block h-9 w-full min-w-[220px]" controls preload="none" src={`/leads/${leadId}/voicemail/${encodeURIComponent(String(row.data.call_sid))}`} />
+        </Bubble>
       );
     }
     if (row.type === "duplicate_enquiry" && row.data.message) {

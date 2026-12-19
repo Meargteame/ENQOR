@@ -28,6 +28,7 @@ const GROUPS: Group[] = [
     items: [
       { kind: "sms", key: "staff_new_lead", label: "New enquiry", audience: "team" },
       { kind: "sms", key: "staff_missed_call", label: "Missed call", audience: "team" },
+      { kind: "sms", key: "staff_voicemail", label: "Voicemail left", audience: "team" },
       { kind: "sms", key: "staff_unanswered", label: "Not contacted yet", audience: "team" },
       { kind: "sms", key: "staff_escalation", label: "Escalation to the owner", audience: "team" },
       { kind: "sms", key: "staff_customer_reply", label: "Customer replied", audience: "team" },

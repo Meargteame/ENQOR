@@ -129,8 +129,8 @@ describe("pieces", () => {
 
   it("the setting defaults to ring-office and ignores junk", () => {
     expect(resolveSettings({}).calls.mode).toBe("ring_office");
-    expect(resolveSettings({ calls: { mode: "forwarded" } }).calls.mode).toBe("forwarded");
-    expect(resolveSettings({ calls: { mode: "nonsense" as never } }).calls.mode).toBe("ring_office");
+    expect(resolveSettings({ calls: { mode: "forwarded", voicemail: true } }).calls.mode).toBe("forwarded");
+    expect(resolveSettings({ calls: { mode: "nonsense" as never, voicemail: true } }).calls.mode).toBe("ring_office");
   });
 
   it("carrier codes use the 10-digit number", () => {

@@ -151,6 +151,8 @@ export default async function SettingsPage() {
     name_suffix: " (Dana Whitfield)",
     textback: "Text-back sent.",
     error: "the number can't receive texts",
+    seconds: "24",
+    transcript: "“Hi, our AC stopped blowing cold this morning, please call me back.”",
   };
 
   const editSteps = (seq: Sequence): { enabled: boolean; steps: EditStep[] } => ({
@@ -287,6 +289,14 @@ export default async function SettingsPage() {
                         ]}
                       />
                     </RuleRow>
+                    <div className="bg-white px-5 pt-4 pb-5">
+                      <Toggle
+                        name="voicemail"
+                        defaultChecked={s.calls.voicemail}
+                        title="Let missed callers leave a voicemail"
+                        hint="After the apology they hear a beep and can talk for up to 2 minutes. ENQOR adds the recording and a written transcript to the lead and alerts your team. Twilio charges a few cents per voicemail for the recording and transcript."
+                      />
+                    </div>
                     <div className="p-5">
                       <p className="mb-3 text-[13px] font-medium text-ink">Set up forwarding from your existing number</p>
                       <CallForwardingGuide enqorNumber={org.sms_number} mode={s.calls.mode} />

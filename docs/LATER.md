@@ -55,6 +55,6 @@ W-1 to W-8 are done. Before showing the site to prospects, read it once yourself
 
 - [x] **R-1.** Bring-your-own Twilio: built (one-step connect, health check, setup guide). Tested on the live site 2026-12-19 (call → lead → text → staff email).
 - [x] **R-2.** Let the business keep its existing number. Built 2026-12-19: Settings → Calls, with the carrier forwarding codes and a porting note.
-- [ ] **R-3.** Voicemail recording and transcription, instead of the caller hearing a message and being hung up on.
+- [x] **R-3.** Voicemail recording and transcription. Built 2026-12-19 (Settings → Calls, on by default).
 - [ ] **R-4.** Push leads into Jobber and Housecall Pro, or at least a webhook or Zapier.
 - [ ] **R-5.** AI text qualification of missed callers. Add review requests later.

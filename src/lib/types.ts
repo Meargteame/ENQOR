@@ -109,7 +109,7 @@ export interface JobPayload {
   sequence?: string;
   step?: number;
   /** staff_notify */
-  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out";
+  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail";
   /** task_due: which task, and the due time this reminder was scheduled for (a reschedule makes it stale). */
   taskId?: string;
   dueAt?: string;
@@ -128,6 +128,8 @@ export interface JobPayload {
   to?: string;
   /** quote_followup: the quote this nudge is about (stops once it's accepted, declined, expired or answered). */
   quoteId?: string;
+  /** staff_notify "voicemail": the call whose voicemail this is about. */
+  callSid?: string;
 }
 
 export const STATUS_LABEL: Record<LeadStatus, string> = {

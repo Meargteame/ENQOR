@@ -342,7 +342,7 @@ export async function saveBusinessSettings(formData: FormData) {
     escalationMinutes: num(formData, "escalation_minutes") ?? current.escalationMinutes,
     maxFollowupSmsPerDay: num(formData, "max_sms_day") ?? current.maxFollowupSmsPerDay,
     assignment: { mode: str(formData, "assignment_mode") === "balanced" ? "balanced" : "off" },
-    calls: { mode: str(formData, "call_mode") === "forwarded" ? "forwarded" : "ring_office" },
+    calls: { mode: str(formData, "call_mode") === "forwarded" ? "forwarded" : "ring_office", voicemail: formData.get("voicemail") === "on" },
   };
   await auditedOrgUpdate(ctx, "business details, hours and response rules", {
       name: str(formData, "name") ?? org.name,

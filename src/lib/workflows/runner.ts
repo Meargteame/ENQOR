@@ -9,6 +9,7 @@ import { maybeSendWeeklySummaries } from "./summary";
 import { enqueue, expireQuotes, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
 import { customerEmailSender, describeTime, firstName, fmtVisitWindow, isBusinessOpen, isTextableNumber, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
 import { captureError, heartbeat } from "@/lib/monitoring";
+import { findVoicemail, transcriptLine } from "./voicemail";
 
 const MINUTE = 60_000;
 const BACKOFF_MIN = [1, 5, 25, 60];
@@ -378,6 +379,8 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     appt = await liveAppointment(job);
     if (!appt) return { kind: "skipped", result: "visit cancelled or moved" };
   }
+  const voicemail = reason === "voicemail" ? (await findVoicemail(lead.id, job.payload.callSid ?? ""))?.data ?? null : null;
+  if (reason === "voicemail" && !voicemail) return { kind: "skipped", result: "voicemail not found" };
   let assigner = "Someone";
   if (job.payload.assigner) {
     const { data: a } = await adminDb().from("memberships").select("full_name, email").eq("org_id", org.id).eq("user_id", job.payload.assigner).maybeSingle();
@@ -392,6 +395,8 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     error: lastFail?.[0]?.last_error ?? "provider error",
     waited: job.payload.since ? Math.max(1, Math.round((Date.now() - new Date(job.payload.since).getTime()) / MINUTE)) : minutes,
     ...visitVars(appt, org.timezone),
+    seconds: String(voicemail?.seconds ?? ""),
+    transcript: transcriptLine(voicemail),
   });
   const templateKey = {
     new_lead: "staff_new_lead",
@@ -405,6 +410,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     appointment: "staff_appointment",
     reply_unanswered: "staff_reply_unanswered",
     opted_out: "staff_opted_out",
+    voicemail: "staff_voicemail",
   }[reason];
   const textback = reason === "missed_call" ? await textbackNote(org, lead) : "";
   let body = renderTemplate(settings.templates[templateKey] ?? "", { ...vars, textback });
@@ -413,7 +419,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
   // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
   const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
-  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out"].includes(reason);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail"].includes(reason);
   let people: Membership[];
   const taskOwner = task?.assigned_to ?? lead.assigned_to;
   if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);

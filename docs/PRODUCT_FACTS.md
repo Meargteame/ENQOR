@@ -17,6 +17,11 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
     is never rung (that would loop). Settings shows the carrier codes with the number filled in (Verizon `*71`,
     off `*73`; AT&T/T-Mobile `**004*…#`, off `##004#`). Texts come from the ENQOR number unless the business
     ports its number into Twilio.
+- **Voicemail (R-3, on by default, Settings → Calls):** every missed caller hears the apology, then "Or leave a
+  message after the beep." and can talk for up to 2 minutes. The recording and Twilio's transcript (American
+  English, 3–119 s recordings) appear on the lead with a player; the team gets "Voicemail from … (24s): “…”
+  Listen: …" about 90 s later; urgent words in the transcript flag the lead urgent. Twilio charges the business a
+  few cents per voicemail. Recordings stay in the business's Twilio account.
 - The business gets an ENQOR (Twilio) phone number. Calls to it ring the office phone for **20 seconds**.
 - Call screening (2026-12-18): when the office phone picks up it hears "ENQOR call. Press 1 to accept." Only
   pressing 1 connects the caller and counts as answered. The office sees the caller's real number as caller ID

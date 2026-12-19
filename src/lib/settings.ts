@@ -85,7 +85,11 @@ export interface OrgSettings {
    * its existing number and its phone company forwards unanswered/busy calls to the ENQOR number, so
    * every call that arrives is already missed and is texted back straight away (R-2).
    */
-  calls: { mode: "ring_office" | "forwarded" };
+  calls: {
+    mode: "ring_office" | "forwarded";
+    /** After a missed call, invite the caller to leave a voicemail, recorded and transcribed into the lead (R-3). */
+    voicemail: boolean;
+  };
   templates: Record<string, string>;
   sequences: {
     newLead: Sequence;
@@ -123,7 +127,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   roi: { monthlyCost: null },
   staff: { allLeads: true, reports: true, closeLeads: true, editCustomers: true, deleteLeads: false },
   assignment: { mode: "off" },
-  calls: { mode: "ring_office" },
+  calls: { mode: "ring_office", voicemail: true },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "carbon monoxide", "co alarm", "no hot water", "emergency"],
   templates: {
     ack_sms_open:
@@ -160,6 +164,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     appt_reminder_sms: "Hi {{first_name}}, a reminder from {{company}}: we'll see you {{visit}}. Reply here if you need to change it. Reply STOP to opt out.",
     staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
     staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. {{textback}} Call them back: {{link}}",
+    staff_voicemail: "Voicemail from {{phone}}{{name_suffix}} ({{seconds}}s): {{transcript}} Listen: {{link}}",
     staff_automation_failed: "ENQOR could not send a message to {{name}}: {{error}}. {{link}}",
     staff_opted_out: "{{urgency_word}}{{name}} asked not to be texted: \"{{reply}}\" Call them instead. {{link}}",
   },
@@ -187,7 +192,7 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     businessHours: { ...DEFAULT_SETTINGS.businessHours, ...(s.businessHours ?? {}) },
     quietHours: { ...DEFAULT_SETTINGS.quietHours, ...(s.quietHours ?? {}) },
     assignment: { ...DEFAULT_SETTINGS.assignment, ...(s.assignment ?? {}) },
-    calls: { mode: s.calls?.mode === "forwarded" ? "forwarded" : "ring_office" },
+    calls: { mode: s.calls?.mode === "forwarded" ? "forwarded" : "ring_office", voicemail: s.calls?.voicemail !== false },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
     weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },
     roi: { ...DEFAULT_SETTINGS.roi, ...(s.roi ?? {}) },

@@ -6,6 +6,7 @@ import { runDueJobs } from "@/lib/workflows/runner";
 import { adminDb } from "@/lib/supabase/admin";
 import { normalizePhone } from "@/lib/workflows/rules";
 import { classifyDial, clearAccepted, wasAccepted } from "@/lib/workflows/call-screening";
+import { missedCallTwiml } from "@/lib/workflows/voicemail";
 
 /**
  * Called by Twilio when the forwarded call ends. It only counts as answered when a person at the
@@ -42,7 +43,5 @@ export async function POST(req: Request) {
   if (accepted) await clearAccepted(org.id, p.CallSid);
   await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus: outcome.reason });
   after(() => runDueJobs().catch(console.error));
-  vr.say(`Sorry we missed your call. ${org.name} will text you right away and call you back as soon as possible.`);
-  vr.hangup();
-  return twiml(vr.toString());
+  return twiml(missedCallTwiml(org, `Sorry we missed your call. ${org.name} will text you right away and call you back as soon as possible.`));
 }
