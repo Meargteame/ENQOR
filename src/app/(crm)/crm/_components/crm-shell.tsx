@@ -102,7 +102,7 @@ export function CrmShell(props: { children: React.ReactNode; email: string; due:
 
   return (
     <div className="min-h-screen bg-white lg:grid lg:grid-cols-[248px_1fr]">
-      <aside className="sticky top-0 hidden h-screen flex-col overflow-y-auto border-r border-line bg-white px-3 pt-5 pb-3 lg:flex">
+      <aside className="sticky top-0 hidden h-screen flex-col overflow-y-auto no-scrollbar border-r border-line bg-white px-3 pt-5 pb-3 lg:flex">
         <Link href="/crm" className="flex h-8 items-center px-2.5">
           <Wordmark />
         </Link>

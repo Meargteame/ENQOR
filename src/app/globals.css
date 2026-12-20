@@ -157,3 +157,11 @@ body {
   box-shadow: 0 0 0 1px var(--color-line);
 }
 .wait-card-late { background: linear-gradient(180deg, #fff6f6, #fff 60%); }
+
+/* Scrolls, but without a visible bar (sidebars). */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

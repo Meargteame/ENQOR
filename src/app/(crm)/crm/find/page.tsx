@@ -22,7 +22,7 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
 
   return (
     <>
-      <PageHeader title="Find companies" finding="Search Google Maps for HVAC businesses and add them to your CRM in one click." />
+      <PageHeader title="Find companies" finding="Search US businesses by type and city, like “HVAC in Phoenix, AZ”, and add them to your CRM in one click." />
       {!configured ? (
         <div className="card max-w-[680px]">
           <h2 className="h2">Connect TomTom (free, no card)</h2>
