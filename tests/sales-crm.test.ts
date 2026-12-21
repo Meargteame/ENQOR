@@ -182,3 +182,13 @@ describe("WhatsApp links", () => {
     expect(whatsappUrl("123")).toBeNull();
   });
 });
+
+describe("Find search terms", () => {
+  it("fans HVAC searches out to common HVAC business names", async () => {
+    const { searchTerms } = await import("@/lib/sales/places");
+    expect(searchTerms("HVAC")).toContain("heating and cooling");
+    expect(searchTerms("hvac contractors")).toContain("air conditioning");
+    expect(searchTerms("Air Conditioning")).toHaveLength(6);
+    expect(searchTerms("plumber")).toEqual(["plumber"]);
+  });
+});

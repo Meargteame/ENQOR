@@ -198,6 +198,24 @@ export function gmailUrl(to: string, subject: string, body: string): string {
 
 export const DEFAULT_TEMPLATES: Array<Omit<Template, "id">> = [
   {
+    name: "Problem interview (no pitch)",
+    subject: "quick question about missed calls at {Company}",
+    position: -1,
+    body: `Hi {First name},
+
+I'm researching how small HVAC companies handle calls they can't pick up, and I'd really value 2 minutes of your view. I'm not selling anything in this email.
+
+1. Roughly how many calls do you miss in a busy week, and what usually happens to those callers?
+2. What do you use today when you can't pick up (voicemail, an answering service, a family member, an AI)?
+3. If missed callers got answered and booked automatically, would that be worth $99 a month to you? Why or why not?
+
+Even a one-line answer helps a lot. Thank you!
+
+{Your name}
+{Your mailing address}
+Not interested? Just reply "no" and I won't email again.`,
+  },
+  {
     name: "First email",
     subject: "missed calls at {Company}",
     position: 0,

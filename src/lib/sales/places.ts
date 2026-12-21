@@ -119,6 +119,13 @@ export function splitQuery(q: string): { what: string; where: string | null } {
 }
 
 const PAGE = 50;
+const HVAC_TERMS = ["HVAC", "air conditioning", "heating and cooling", "heating and air", "AC repair", "furnace repair"];
+/** One search for most words; HVAC-type searches fan out to the names HVAC companies actually use. */
+export function searchTerms(what: string): string[] {
+  const w = what.trim();
+  if (!w || /^(hvac|a\/?c|ac|air ?conditioning|heating( and| &)? (cooling|air)|heating|cooling)( (company|companies|contractors?|services?|repair))?$/i.test(w)) return HVAC_TERMS;
+  return [w];
+}
 async function searchTomTom(query: string, pageToken?: string): Promise<Found> {
   const key = process.env.TOMTOM_API_KEY!;
   const base = "https://api.tomtom.com/search/2";
@@ -141,10 +148,20 @@ async function searchTomTom(query: string, pageToken?: string): Promise<Found> {
       params.set("lon", String(pos.lon));
       params.set("radius", "40000");
     }
-    const data = (await get(`${base}/poiSearch/${encodeURIComponent(what || "HVAC")}.json?${params}`)) as { results?: TtResult[]; summary?: { totalResults?: number } };
-    const results = (data.results ?? []).map(mapTomTom).filter((p): p is PlaceResult => !!p);
-    const total = data.summary?.totalResults ?? 0;
-    return { results, next: ofs + PAGE < Math.min(total, 950) && results.length ? String(ofs + PAGE) : null };
+    // Name search only finds businesses with the word in their name, so for HVAC also search the
+    // words HVAC companies actually use ("Heating & Cooling", "Air Conditioning"…) and merge.
+    const terms = searchTerms(what);
+    const pages = await Promise.all(terms.map((term) => get(`${base}/poiSearch/${encodeURIComponent(term)}.json?${params}`) as Promise<{ results?: TtResult[]; summary?: { totalResults?: number } }>));
+    const seen = new Set<string>();
+    const results: PlaceResult[] = [];
+    for (const page of pages) for (const r of page.results ?? []) {
+      const pl = mapTomTom(r);
+      const k = pl && `${pl.name.toLowerCase()}|${(pl.phone ?? pl.address).toLowerCase()}`;
+      if (pl && k && !seen.has(pl.place_id) && !seen.has(k)) { seen.add(pl.place_id); seen.add(k); results.push(pl); }
+    }
+    results.sort((x, y) => Number(!!y.website) - Number(!!x.website));
+    const more = pages.some((pg) => ofs + PAGE < Math.min(pg.summary?.totalResults ?? 0, 950));
+    return { results, next: more && results.length ? String(ofs + PAGE) : null };
   } catch (e) {
     return { results: [], next: null, error: e instanceof Error ? e.message : "TomTom search failed." };
   }
