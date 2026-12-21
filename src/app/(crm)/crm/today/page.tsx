@@ -16,7 +16,7 @@ export default async function CrmToday() {
   const late = companies.filter((c) => dueState(c, today) === "late").sort(byDate);
   const now = companies.filter((c) => dueState(c, today) === "today");
   const ending = companies.filter((c) => c.stage === "pilot" && c.pilot_end && c.pilot_end <= addDays(today, 5)).sort((a, b) => (a.pilot_end ?? "").localeCompare(b.pilot_end ?? ""));
-  const fresh = companies.filter((c) => c.stage === "prospect").sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, s.daily_goal);
+  const fresh = companies.filter((c) => c.stage === "prospect" && !!c.email).sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, s.daily_goal);
 
   const block = (title: string, rows: typeof companies, empty: string, extra?: (c: (typeof companies)[number]) => React.ReactNode) => (
     <Panel title={title} aside={`${rows.length}`} className="mb-3.5">
@@ -36,7 +36,7 @@ export default async function CrmToday() {
       {block("Pilots ending within 5 days", ending, "No pilots ending soon. When one ends, ask for a testimonial and offer the paid plan.", (c) => (
         <span className="hidden text-[13px] text-muted md:inline">ends {fmtDay(c.pilot_end)}</span>
       ))}
-      {block(`Next ${s.daily_goal} to email`, fresh, "Nobody left in To contact. Add more companies.")}
+      {block(`Next ${s.daily_goal} to email`, fresh, "Nobody with an email left in To contact. Add more from Find companies.")}
     </>
   );
 }

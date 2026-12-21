@@ -9,14 +9,15 @@ export const dynamic = "force-dynamic";
 
 const SORTS = { next: "Next step", name: "Name", updated: "Last touched", added: "Added" } as const;
 
-export default async function CrmCompanies({ searchParams }: { searchParams: Promise<{ q?: string; stage?: string; sort?: string }> }) {
+export default async function CrmCompanies({ searchParams }: { searchParams: Promise<{ q?: string; stage?: string; sort?: string; email?: string }> }) {
   await requireOperator();
-  const { q = "", stage = "", sort = "next" } = await searchParams;
+  const { q = "", stage = "", sort = "next", email = "" } = await searchParams;
+  const hasEmail = email === "1";
   const s = await getSettings();
   const today = localDate(new Date(), s.timezone);
   const all = await listCompanies();
   const needle = q.trim().toLowerCase();
-  let rows = all.filter((c) => (!isStage(stage) || c.stage === stage) && (!needle || [c.name, c.owner_name, c.email, c.city, c.state, c.phone, c.tags].join(" ").toLowerCase().includes(needle)));
+  let rows = all.filter((c) => (!hasEmail || !!c.email) && (!isStage(stage) || c.stage === stage) && (!needle || [c.name, c.owner_name, c.email, c.city, c.state, c.phone, c.tags].join(" ").toLowerCase().includes(needle)));
   rows = [...rows].sort((a, b) =>
     sort === "name" ? a.name.localeCompare(b.name)
     : sort === "updated" ? b.updated_at.localeCompare(a.updated_at)
@@ -24,7 +25,7 @@ export default async function CrmCompanies({ searchParams }: { searchParams: Pro
     : (a.next_date ?? "9999").localeCompare(b.next_date ?? "9999"),
   );
   const href = (p: Record<string, string>) => {
-    const u = new URLSearchParams({ ...(q ? { q } : {}), ...(stage ? { stage } : {}), ...(sort !== "next" ? { sort } : {}), ...p });
+    const u = new URLSearchParams({ ...(q ? { q } : {}), ...(stage ? { stage } : {}), ...(sort !== "next" ? { sort } : {}), ...(hasEmail ? { email: "1" } : {}), ...p });
     for (const [k, v] of [...u.entries()]) if (!v) u.delete(k);
     return `/crm/companies${u.size ? `?${u}` : ""}`;
   };
@@ -52,9 +53,13 @@ export default async function CrmCompanies({ searchParams }: { searchParams: Pro
       <div className="mt-4 mb-4 flex flex-wrap items-center gap-3">
         <form className="w-full sm:w-[320px]" role="search">
           {stage ? <input type="hidden" name="stage" value={stage} /> : null}
+          {hasEmail ? <input type="hidden" name="email" value="1" /> : null}
           <label htmlFor="crm-q" className="sr-only">Search</label>
           <input id="crm-q" name="q" type="search" defaultValue={q} placeholder="Search name, owner, email, city" className="input" autoComplete="off" />
         </form>
+        <Link href={href({ email: hasEmail ? "" : "1" })} aria-pressed={hasEmail} className={`rounded-full border px-3 py-1 text-[13px] ${hasEmail ? "border-ink bg-ink text-white" : "border-line text-muted hover:text-ink"}`} style={{ fontWeight: 500 }}>
+          {hasEmail ? "✓ " : ""}Has email ({all.filter((c) => c.email).length})
+        </Link>
         <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-muted">
           Sort:
           {Object.entries(SORTS).map(([k, l]) => (
