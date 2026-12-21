@@ -90,6 +90,12 @@ export interface OrgSettings {
     /** After a missed call, invite the caller to leave a voicemail, recorded and transcribed into the lead (R-3). */
     voicemail: boolean;
   };
+  /**
+   * Whether US carriers will deliver this business's texts yet. A newly connected Twilio number stays
+   * off until its A2P 10DLC registration is approved (1–3 weeks). While off, ENQOR still captures
+   * missed calls and voicemails, but doesn't text callers, and staff alerts go by email instead of SMS.
+   */
+  texting: { live: boolean };
   templates: Record<string, string>;
   sequences: {
     newLead: Sequence;
@@ -128,6 +134,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   staff: { allLeads: true, reports: true, closeLeads: true, editCustomers: true, deleteLeads: false },
   assignment: { mode: "off" },
   calls: { mode: "ring_office", voicemail: true },
+  texting: { live: true },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "carbon monoxide", "co alarm", "no hot water", "emergency"],
   templates: {
     ack_sms_open:
@@ -193,6 +200,7 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     quietHours: { ...DEFAULT_SETTINGS.quietHours, ...(s.quietHours ?? {}) },
     assignment: { ...DEFAULT_SETTINGS.assignment, ...(s.assignment ?? {}) },
     calls: { mode: s.calls?.mode === "forwarded" ? "forwarded" : "ring_office", voicemail: s.calls?.voicemail !== false },
+    texting: { live: s.texting?.live !== false },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
     weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },
     roi: { ...DEFAULT_SETTINGS.roi, ...(s.roi ?? {}) },

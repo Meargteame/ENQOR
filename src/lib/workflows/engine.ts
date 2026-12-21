@@ -1257,6 +1257,9 @@ export async function addNote(lead: Lead, userId: string, note: string) {
 export async function sendManualSms(org: Organization, lead: Lead, userId: string, body: string) {
   if (!lead.phone) throw new UserError("This lead has no phone number.");
   if (await isOptedOut(org.id, lead.phone)) throw new UserError("This contact has opted out of texts.");
+  if (!settingsOf(org).texting.live) {
+    throw new UserError("Texting isn't approved for your number yet (A2P registration), so carriers would block this text. Call them instead, and switch texting on in Settings → Calls once Twilio approves it.");
+  }
   const res = await sendSms({ to: lead.phone, from: org.sms_number, body, orgId: org.id });
   const now = new Date().toISOString();
   await adminDb().from("messages").insert({

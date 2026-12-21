@@ -291,6 +291,14 @@ export default async function SettingsPage() {
                     </RuleRow>
                     <div className="bg-white px-5 pt-4 pb-5">
                       <Toggle
+                        name="texting_live"
+                        defaultChecked={s.texting.live}
+                        title="Texting is approved (A2P registration done)"
+                        hint="Turn on once Twilio shows your A2P campaign as approved. Until then ENQOR still catches missed calls and voicemails and alerts your team by email, but doesn't text callers, because carriers would block the texts."
+                      />
+                    </div>
+                    <div className="bg-white px-5 pt-4 pb-5">
+                      <Toggle
                         name="voicemail"
                         defaultChecked={s.calls.voicemail}
                         title="Let missed callers leave a voicemail"

@@ -51,6 +51,7 @@ export const SETUP_STEPS: Array<[string, string]> = [
   ["crm", "CRM connected (if they use one)"],
   ["test1", "Test enquiry worked"],
   ["test2", "Test missed call worked"],
+  ["texton", "A2P approved → texting switched on, pilot started"],
 ];
 
 export type Company = {
@@ -204,11 +205,13 @@ export const DEFAULT_TEMPLATES: Array<Omit<Template, "id">> = [
 
 When you're on a job and miss a call, most callers don't leave a message. They call the next company.
 
-I built ENQOR to fix that: when you miss a call, the caller gets a text from your business within seconds, their voicemail is turned into text (emergencies get flagged), and your tech gets an alert. It works with your existing number, and new leads can go straight into Housecall Pro.
+ENQOR catches those calls. Every missed call becomes a lead with the caller's number and their voicemail written out, and your team gets an alert right away. Once your number is approved for texting, each missed caller also gets a text from your business within seconds, so they wait for you instead of calling someone else.
+
+It works with the number you already have, and leads can go straight into Housecall Pro or Jobber.
 
 50-second tour: {YouTube link}
 
-I'm looking for 3 HVAC companies to try it free for a month, and I'll set it up with you. Would you be open to a 15-minute call this week?
+I set it all up for you on one 30-minute call, and it's free for 30 days, counted from the day texting goes live. Would you be open to a quick call this week?
 
 {Your name}
 ENQOR · enqor.site
@@ -219,33 +222,62 @@ Not interested? Just reply "no" and I won't email again.`,
     name: "Follow-up",
     subject: "Re: missed calls at {Company}",
     position: 1,
-    body: `Hi {First name}, quick follow-up on this. Happy to set up the free month for you this week if it's useful.
+    body: `Hi {First name}, quick follow-up. Roughly how many calls do you miss in a busy week?
+
+If it's more than a couple, a free 30 days of ENQOR will show you exactly how many, and win some of them back. I do the setup.
 If now's not a good time, no problem at all.
 
 {Your name}`,
   },
   {
-    name: "Call booked: confirmation",
-    subject: "ENQOR setup call",
+    name: "Call booked: what to have ready",
+    subject: "ENQOR setup call: what to have ready",
     position: 2,
     body: `Hi {First name},
 
-Thanks! Looking forward to our call. To save time, please have these ready:
-- Access to the phone your customers call
-- 10 minutes to create a Twilio account (it sends the texts; you pay Twilio directly, a few dollars a month)
-- Your Housecall Pro login, if you use it
+Thanks, looking forward to it. I'll do the setup while we talk; it takes about 30 minutes. Please have:
+- A card for Twilio, the phone company that carries the calls and texts. You pay them directly: a few dollars a month plus small one-time registration fees.
+- Your business's legal name, EIN, address and website (US carriers need these to approve your texting).
+- Your phone, so we can set up forwarding of missed calls from your current number.
+- Your Housecall Pro or Jobber login, if you use one.
+
+Missed calls and voicemails are caught from day one. Texting starts when carriers approve it, usually in 1–3 weeks, and your free 30 days start then.
+
+{Your name}`,
+  },
+  {
+    name: "Texting approved: pilot starts",
+    subject: "Your texting is live: free 30 days start today",
+    position: 3,
+    body: `Hi {First name},
+
+Good news: carriers approved your number, so from now on every missed caller gets a text from your business within seconds. Your free 30 days start today.
+
+Anything that looks off, just reply here and I'll fix it.
 
 {Your name}`,
   },
   {
     name: "Pilot check-in (week 2)",
     subject: "How's ENQOR going?",
-    position: 3,
+    position: 4,
     body: `Hi {First name},
 
-Quick check-in on your free month. How many missed calls has ENQOR caught so far, and has anything been confusing or annoying?
+Quick check-in on your free month. Has anything been confusing or annoying? And have any of the missed callers turned into jobs?
 
 Honest feedback helps a lot.
+
+{Your name}`,
+  },
+  {
+    name: "Pilot results (day 30)",
+    subject: "Your 30 days with ENQOR",
+    position: 5,
+    body: `Hi {First name},
+
+Your free 30 days are up. Before we started you said you miss about [X] calls a week. In these 30 days ENQOR caught [Y] missed calls and [Z] turned into booked jobs (about $[amount]).
+
+To keep it running it's $[price]/month, and you can cancel anytime. Want me to keep it on?
 
 {Your name}`,
   },

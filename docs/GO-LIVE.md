@@ -102,6 +102,8 @@ Supabase's built-in sender is limited to a few emails an hour and is for testing
 
 ## 6. Twilio and texting registration (A2P 10DLC)
 
+**Texting switch:** when a business connects Twilio for the first time, ENQOR keeps texting **off** (a yellow banner says so). Missed calls, voicemails and staff email alerts work straight away; callers aren't texted, because carriers would block the texts. Once Twilio shows the A2P campaign as approved, turn on **Settings → Calls → Texting is approved**.
+
 Each business uses **its own** Twilio account and connects it to ENQOR in one step. The `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` env vars are optional now (only a fallback for a business that hasn't connected its own).
 
 1. The business creates a Twilio account and **upgrades it from trial** (trial accounts can only text verified numbers and can't register).

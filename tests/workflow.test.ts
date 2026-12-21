@@ -741,6 +741,27 @@ describe("missed calls", () => {
     expect(staffMsgs(id).some((m) => m.body.startsWith("Missed call from +15125550142"))).toBe(true);
   });
 
+  it("while texting awaits A2P approval: no text to the caller, staff alerted by email", async () => {
+    db.rows("organizations")[0].settings = { texting: { live: false } };
+    const o = await org();
+    const r = await recordMissedCall(o, { callSid: "CAP1", from: CUSTOMER, to: o.sms_number!, dialStatus: "no-answer" });
+    await drain();
+    const id = r.lead!.id;
+    expect(customerSms(id)).toHaveLength(0);
+    expect(jobs(id).some((j) => j.result === "texting not approved yet (A2P pending)")).toBe(true);
+    const staff = staffMsgs(id);
+    expect(staff.some((m) => m.channel === "sms")).toBe(false);
+    expect(staff.some((m) => m.channel === "email" && m.to_addr === "owner@rivera.test")).toBe(true);
+    expect(vi.mocked(sendSms)).not.toHaveBeenCalled();
+    await expect(sendManualSms(o, await lead(id), OWNER, "Hi")).rejects.toThrow(/approved/);
+  });
+
+  it("existing businesses default to texting on", async () => {
+    const { resolveSettings } = await import("@/lib/settings");
+    expect(resolveSettings({}).texting.live).toBe(true);
+    expect(resolveSettings({ texting: { live: false } }).texting.live).toBe(false);
+  });
+
   it("marks the call recovered when the caller texts back, and pauses automation", async () => {
     const o = await org();
     const { lead: l } = await recordMissedCall(o, { callSid: "CA9", from: CUSTOMER, to: o.sms_number!, dialStatus: "no-answer" });

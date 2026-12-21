@@ -166,7 +166,15 @@ export async function connectTwilioNumber(
   } else {
     note = "ENQOR isn't on a public https address here, so the number's webhooks were left as they are.";
   }
-  const { error } = await db.from("organizations").update({ sms_number: chosen.phone }).eq("id", org.id);
+  // A first connection starts with texting off: carriers block business texts until the number's
+  // A2P registration is approved. The business switches it on in Settings → Calls once it is.
+  const patch: Record<string, unknown> = { sms_number: chosen.phone };
+  if (!org.sms_number) {
+    const { data: cur } = await db.from("organizations").select("settings").eq("id", org.id).maybeSingle();
+    const s = ((cur?.settings ?? {}) as Record<string, unknown>);
+    patch.settings = { ...s, texting: { live: false } };
+  }
+  const { error } = await db.from("organizations").update(patch).eq("id", org.id);
   if (error) return { ok: false, error: "Couldn't save the number. Please try again." };
   await mark("ok", null);
   return { ok: true, phone: chosen.phone, webhooksSet, note };

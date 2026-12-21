@@ -212,6 +212,7 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
 
   // --- channel checks --------------------------------------------------------
   if (channel === "sms") {
+    if (!settings.texting.live) return { kind: "skipped", result: "texting not approved yet (A2P pending)" };
     if (!lead.phone) return { kind: "skipped", result: "no phone number" };
     if (await isOptedOut(org.id, lead.phone)) return { kind: "skipped", result: "phone opted out" };
     // Replies to someone who just called or texted us are allowed; everything else needs consent.
@@ -444,9 +445,11 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
 
   let sent = 0;
   const errors: string[] = [];
+  // Until carriers approve the number for texting, staff texts would bounce: email them instead.
+  const smsLive = settings.texting.live;
   for (const p of people) {
     const sends: Array<Promise<void>> = [];
-    if (p.notify_sms && p.phone) {
+    if (smsLive && p.notify_sms && p.phone) {
       sends.push(
         sendSms({ to: p.phone, from: org.sms_number, body, orgId: org.id }).then(async (r) => {
           await adminDb().from("messages").insert({
@@ -457,7 +460,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
         }),
       );
     }
-    if (p.notify_email && p.email) {
+    if ((p.notify_email || (!smsLive && p.notify_sms)) && p.email) {
       const subject = body.length > 80 ? `${body.slice(0, 77)}...` : body;
       sends.push(
         sendEmail({ to: p.email, subject: `[ENQOR] ${subject}`, text: body }).then(async (r) => {

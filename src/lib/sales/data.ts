@@ -52,7 +52,9 @@ export async function ensureSeeded() {
   if (seeded) return;
   const { count } = await db().from("sales_templates").select("id", { count: "exact", head: true });
   if (!count) must(await db().from("sales_templates").insert(DEFAULT_TEMPLATES));
-  must(await db().from("sales_tasks").upsert(DEFAULT_TASKS.map((t, i) => ({ ...t, how: t.how ?? null, position: i })), { onConflict: "key", ignoreDuplicates: true }));
+  // Built-in tasks: add new ones and refresh the wording of existing ones. Only key, section, title,
+  // how and position are written, so your ticks (done_at) and notes are kept.
+  must(await db().from("sales_tasks").upsert(DEFAULT_TASKS.map((t, i) => ({ ...t, how: t.how ?? null, position: i })), { onConflict: "key" }));
   seeded = true;
 }
 

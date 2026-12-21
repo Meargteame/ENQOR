@@ -8,6 +8,8 @@ import { AppShell } from "@/components/app-shell";
 import { SubmitButton } from "@/components/submit-button";
 import { InvitationBanner } from "@/components/invitation-banner";
 import { pendingInvitations } from "@/lib/invitations";
+import { resolveSettings } from "@/lib/settings";
+import Link from "next/link";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { org, orgs, membership, user, perms } = await requireMember();
@@ -66,6 +68,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <form action={toggleEmergencyStop} className="ml-auto">
                 <SubmitButton className="btn-primary btn-sm" pending="Resuming…">Resume automation</SubmitButton>
               </form>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {org.sms_number && !resolveSettings(org.settings).texting.live ? (
+        <div className="border-b border-warning/30 bg-warning-bg">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-6 lg:px-10">
+            <span className="h-2 w-2 flex-none rounded-full bg-warning" aria-hidden />
+            <span className="text-ink" style={{ fontWeight: 500 }}>Texting is waiting for carrier approval (A2P).</span>
+            <span className="text-muted">Missed calls and voicemails are still caught and your team is alerted by email. Callers get texts once it&rsquo;s approved.</span>
+            {membership.role !== "staff" ? (
+              <Link href="/settings#calls" className="btn-secondary btn-sm ml-auto">It&rsquo;s approved: turn texting on</Link>
             ) : null}
           </div>
         </div>

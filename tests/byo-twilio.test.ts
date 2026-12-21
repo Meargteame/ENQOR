@@ -96,6 +96,8 @@ describe("connect in one step", () => {
     const r = await connect(A);
     expect(r).toMatchObject({ ok: true, phone: A.number, webhooksSet: true });
     expect(org(A.org).sms_number).toBe(A.number);
+    // first connection: texting waits for A2P approval
+    expect((org(A.org).settings as { texting?: { live: boolean } } | null)?.texting?.live).toBe(false);
     const update = twilioCalls.find((c) => c.method === "POST")!;
     expect(update.url).toContain(`/Accounts/${A.sid}/IncomingPhoneNumbers/PN-a1.json`);
     const form = new URLSearchParams(update.body);
