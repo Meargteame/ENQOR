@@ -5,6 +5,7 @@ import { operatorEmails, requireOperator } from "@/lib/ops";
 import { sendEmail } from "@/lib/integrations/email";
 import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
+import { findEmailOnWebsite } from "@/lib/sales/emails";
 import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type QuickLog } from "@/lib/sales/model";
 
 export type FormResult = { ok?: boolean; text?: string; at?: number };
@@ -143,14 +144,51 @@ export async function logSentAction(id: string, kind: "email" | "followup", temp
 // ---------------------------------------------------------------------------
 // Find companies (Google Places)
 // ---------------------------------------------------------------------------
+const PLACE_KEYS = ["place_id", "name", "phone", "website", "city", "state", "reviews"] as const;
+function placeInput(v: Record<string, unknown>) {
+  return cleanInput({ ...Object.fromEntries(PLACE_KEYS.map((k) => [k, v[k]])), source: "Google Maps" });
+}
+/** Looks up each website's contact email, 5 at a time. */
+async function withEmails<T extends { website?: string | null; email?: string | null }>(rows: T[]): Promise<T[]> {
+  const out = [...rows];
+  for (let i = 0; i < out.length; i += 5) {
+    await Promise.all(out.slice(i, i + 5).map(async (r, j) => {
+      if (!r.email && r.website) out[i + j] = { ...r, email: await findEmailOnWebsite(r.website) };
+    }));
+  }
+  return out;
+}
+
 export async function addPlaceAction(fd: FormData) {
   const op = await requireOperator();
-  const input = cleanInput({
-    name: fd.get("name"), phone: fd.get("phone"), website: fd.get("website"), city: fd.get("city"), state: fd.get("state"),
-    reviews: fd.get("reviews"), place_id: fd.get("place_id"), source: "Google Maps",
-  });
+  const input = placeInput(Object.fromEntries(PLACE_KEYS.map((k) => [k, fd.get(k)])));
   if (!input.name) return;
-  await data.importCompanies([input], op.email);
+  const [withEmail] = await withEmails([input]);
+  await data.importCompanies([withEmail], op.email);
+  done();
+}
+
+/** "Add all" on a page of search results (skips ones already in the CRM). */
+export async function addAllPlacesAction(fd: FormData) {
+  const op = await requireOperator();
+  let list: unknown;
+  try { list = JSON.parse(String(fd.get("places") ?? "[]")); } catch { return; }
+  if (!Array.isArray(list)) return;
+  const inputs = list.slice(0, 50).map((p) => placeInput(p as Record<string, unknown>)).filter((i) => i.name);
+  await data.importCompanies(await withEmails(inputs), op.email);
+  done();
+}
+
+/** Company page: look the email up on their website now. */
+export async function findEmailAction(fd: FormData) {
+  await requireOperator();
+  const id = str(fd, "id");
+  if (!isId(id)) return;
+  const c = await data.getCompany(id);
+  if (!c?.website || c.email) return;
+  const email = await findEmailOnWebsite(c.website);
+  if (email) await data.updateCompany(id, { email });
+  else await data.logActivity(id, "note", "No email found on their website. Try their Facebook page or call them.", null);
   done();
 }
 

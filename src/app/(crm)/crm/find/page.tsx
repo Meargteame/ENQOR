@@ -4,9 +4,11 @@ import { listCompanies } from "@/lib/sales/data";
 import { placesConfigured, searchPlaces } from "@/lib/sales/places";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
-import { addPlaceAction } from "../actions";
+import { addAllPlacesAction, addPlaceAction } from "../actions";
 
 export const dynamic = "force-dynamic";
+// Adding looks up each company's email on its website, which can take a few seconds each.
+export const maxDuration = 60;
 
 export default async function CrmFind({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
   await requireOperator();
@@ -19,6 +21,8 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
   ]);
   const byPlace = new Map(existing.filter((c) => c.place_id).map((c) => [c.place_id!, c.id]));
   const byName = new Map(existing.map((c) => [c.name.trim().toLowerCase(), c.id]));
+  const fresh = (res?.results ?? []).filter((p) => !byPlace.has(p.place_id) && !byName.has(p.name.trim().toLowerCase()));
+  const withSite = fresh.filter((p) => p.website);
 
   return (
     <>
@@ -48,6 +52,15 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
             <EmptyState title="No results.">Try another city or wording.</EmptyState>
           ) : (
             <div className="panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper/60 px-5 py-3 text-[13px] text-muted">
+                <span>{res.results.length} results · {fresh.length} new · {withSite.length} with a website. Adding finds each email on their website.</span>
+                {withSite.length ? (
+                  <form action={addAllPlacesAction}>
+                    <input type="hidden" name="places" value={JSON.stringify(withSite)} />
+                    <SubmitButton pending="Adding and finding emails…" className="btn-primary btn-sm">Add all {withSite.length} with a website</SubmitButton>
+                  </form>
+                ) : null}
+              </div>
               <ul>
                 {res.results.map((p, i) => {
                   const have = byPlace.get(p.place_id) ?? byName.get(p.name.trim().toLowerCase());
@@ -69,7 +82,7 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
                           {(["place_id", "name", "phone", "website", "city", "state", "reviews"] as const).map((k) => (
                             <input key={k} type="hidden" name={k} value={p[k] === null ? "" : String(p[k])} />
                           ))}
-                          <SubmitButton pending="Adding…" className="btn-primary btn-sm">Add</SubmitButton>
+                          <SubmitButton pending="Finding email…" className="btn-primary btn-sm">Add</SubmitButton>
                         </form>
                       )}
                     </li>

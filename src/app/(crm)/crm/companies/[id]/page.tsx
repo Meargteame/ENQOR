@@ -6,12 +6,13 @@ import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, localDate } from "@/lib/sales/
 import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
-import { deleteCompanyAction, linkOrgAction, nextDateAction, noteAction, quickLogAction, updateCompanyAction } from "../../actions";
+import { deleteCompanyAction, findEmailAction, linkOrgAction, nextDateAction, noteAction, quickLogAction, updateCompanyAction } from "../../actions";
 import { ActivityItem, Avatar, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
 import { CompanyForm } from "../../_components/company-form";
 import { EmailBox, PilotForm, SetupList, StageForm } from "../../_components/company-client";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 export default async function CrmCompany({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ lose?: string }> }) {
   await requireOperator();
@@ -72,6 +73,13 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
           </Panel>
 
           <Panel title="Email" aside={c.stage === "prospect" ? "First email" : "Follow-up"}>
+            {!c.email && c.website ? (
+              <form action={findEmailAction} className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+                <input type="hidden" name="id" value={c.id} />
+                <span className="flex-1 text-[14px] text-muted">No email yet. ENQOR can look on their website.</span>
+                <SubmitButton pending="Searching their website…" className="btn-primary btn-sm">Find email</SubmitButton>
+              </form>
+            ) : null}
             <EmailBox c={c} templates={templates} settings={s} />
           </Panel>
 

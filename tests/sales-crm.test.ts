@@ -158,3 +158,18 @@ describe("TomTom search mapping", () => {
     expect(splitQuery("HVAC")).toEqual({ what: "HVAC", where: null });
   });
 });
+
+describe("email finder", () => {
+  it("pulls real addresses and drops junk", async () => {
+    const { extractEmails } = await import("@/lib/sales/emails");
+    const html = `<a href="mailto:Info@DesertAir.com">Email</a> office&#64;desertair.com logo@2x.png
+      noreply@desertair.com 8f2a9c0b1d3e4f5a6b7c@sentry.io user@example.com mike [at] desertair.com`;
+    expect(extractEmails(html).sort()).toEqual(["info@desertair.com", "mike@desertair.com", "office@desertair.com"]);
+  });
+  it("prefers the website's own domain and role addresses", async () => {
+    const { pickEmail } = await import("@/lib/sales/emails");
+    expect(pickEmail(["bob@other.com", "mike@desertair.com", "info@desertair.com"], "https://www.desertair.com/")).toBe("info@desertair.com");
+    expect(pickEmail(["desertairhvac@gmail.com"], "desertair.com")).toBe("desertairhvac@gmail.com");
+    expect(pickEmail([], "x.com")).toBeNull();
+  });
+});
