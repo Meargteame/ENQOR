@@ -7,7 +7,7 @@ import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
 import { deleteCompanyAction, findEmailAction, linkOrgAction, nextDateAction, noteAction, quickLogAction, updateCompanyAction } from "../../actions";
-import { ActivityItem, Avatar, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
+import { ActivityItem, Avatar, PhoneLinks, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
 import { CompanyForm } from "../../_components/company-form";
 import { EmailBox, PilotForm, SetupList, StageForm } from "../../_components/company-client";
 
@@ -44,7 +44,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
             {c.owner_name ? <span>{c.owner_name}</span> : null}
             {c.city || c.state ? <span>{[c.city, c.state].filter(Boolean).join(", ")}</span> : null}
             {c.email ? <a className="link" href={`mailto:${c.email}`}>{c.email}</a> : null}
-            {c.phone ? <a className="link" href={`tel:${c.phone}`}>{c.phone}</a> : null}
+            {c.phone ? <PhoneLinks phone={c.phone} /> : null}
             {site ? <a className="link" href={site} target="_blank" rel="noopener noreferrer">Website ↗</a> : null}
           </span>
         }

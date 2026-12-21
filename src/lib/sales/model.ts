@@ -185,6 +185,12 @@ export function fillTemplate(text: string, c: Pick<Company, "name" | "owner_name
   };
   return text.replace(/\{(Company|First name|City|YouTube link|Your name|Your mailing address)\}/g, (m) => v[m] ?? m);
 }
+/** WhatsApp chat link for a phone number; US numbers without a country code get +1. */
+export function whatsappUrl(phone: string | null | undefined): string | null {
+  let d = (phone ?? "").replace(/\D/g, "");
+  if (d.length === 10) d = `1${d}`;
+  return d.length >= 11 && d.length <= 15 ? `https://wa.me/${d}` : null;
+}
 export function gmailUrl(to: string, subject: string, body: string): string {
   return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

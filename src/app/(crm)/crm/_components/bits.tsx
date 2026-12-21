@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Badge } from "@/components/ui";
-import { ACTIVITY_LABEL, STAGE_LABEL, dueState, type Activity, type Company, type Stage } from "@/lib/sales/model";
+import { ACTIVITY_LABEL, STAGE_LABEL, dueState, type Activity, type Company, type Stage, whatsappUrl } from "@/lib/sales/model";
 
 const STAGE_TONE: Record<Stage, Parameters<typeof Badge>[0]["tone"]> = {
   prospect: "neutral",
@@ -103,6 +103,17 @@ export function FormNote({ state }: { state: { ok?: boolean; text?: string } }) 
   return (
     <span role="status" className={`text-[13px] ${state.ok ? "text-positive" : "text-negative"}`} style={{ fontWeight: 500 }}>
       {state.text}
+    </span>
+  );
+}
+
+/** Phone shown as a WhatsApp link, with a small call link beside it. */
+export function PhoneLinks({ phone }: { phone: string }) {
+  const wa = whatsappUrl(phone);
+  return (
+    <span className="inline-flex items-center gap-2">
+      {wa ? <a className="link" href={wa} target="_blank" rel="noopener noreferrer" title="Open in WhatsApp">{phone} · WhatsApp ↗</a> : <span>{phone}</span>}
+      <a className="text-[12px] text-faint hover:text-ink" href={`tel:${phone.replace(/[^\d+]/g, "")}`}>Call</a>
     </span>
   );
 }

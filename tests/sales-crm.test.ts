@@ -173,3 +173,12 @@ describe("email finder", () => {
     expect(pickEmail([], "x.com")).toBeNull();
   });
 });
+
+describe("WhatsApp links", () => {
+  it("normalises US numbers", async () => {
+    const { whatsappUrl } = await import("@/lib/sales/model");
+    expect(whatsappUrl("+1 520-200-2016")).toBe("https://wa.me/15202002016");
+    expect(whatsappUrl("(520) 200-2016")).toBe("https://wa.me/15202002016");
+    expect(whatsappUrl("123")).toBeNull();
+  });
+});

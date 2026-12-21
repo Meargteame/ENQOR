@@ -5,6 +5,7 @@ import { placesConfigured, searchPlaces } from "@/lib/sales/places";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import { addAllPlacesAction, addPlaceAction } from "../actions";
+import { PhoneLinks } from "../_components/bits";
 
 export const dynamic = "force-dynamic";
 // Adding looks up each company's email on its website, which can take a few seconds each.
@@ -71,7 +72,7 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
                         <div className="truncate text-[13px] text-faint">{p.address}</div>
                         <div className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] text-muted">
                           {p.reviews !== null ? <span>{p.rating ? `${p.rating}★ · ` : ""}{p.reviews} reviews</span> : <a className="link" href={`https://www.google.com/maps/search/${encodeURIComponent(`${p.name} ${p.address}`)}`} target="_blank" rel="noopener noreferrer">Reviews ↗</a>}
-                          {p.phone ? <span>{p.phone}</span> : null}
+                          {p.phone ? <PhoneLinks phone={p.phone} /> : null}
                           {p.website ? <a href={p.website} target="_blank" rel="noopener noreferrer" className="link">Website ↗</a> : <span>No website</span>}
                         </div>
                       </div>
