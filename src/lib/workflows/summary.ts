@@ -25,6 +25,9 @@ export interface WeekStats {
   quotesWon: number;
   quotesWonValue: number;
   tasksOverdue: number;
+  /** Visits customers booked themselves by text, and review requests sent. */
+  bookedByText?: number;
+  reviewsAsked?: number;
 }
 
 function median(xs: number[]): number | null {
@@ -39,14 +42,16 @@ export async function weekStats(org: Organization, from: Date, to: Date, now = n
   const f = from.toISOString();
   const t = to.toISOString();
   const settings = resolveSettings(org.settings);
-  const [{ data: created }, { data: bookedRows }, { data: calls }, { data: open }, { data: won }, { data: overdue }] = await Promise.all([
+  const [{ data: created }, { data: bookedRows }, { data: calls }, { data: open }, { data: won }, { data: overdue }, { data: selfServe }] = await Promise.all([
     db.from("leads").select("created_at, first_human_contact_at, status").eq("org_id", org.id).gte("created_at", f).lt("created_at", t),
     db.from("leads").select("job_value, quote_amount").eq("org_id", org.id).eq("status", "booked").gte("booked_at", f).lt("booked_at", t),
     db.from("calls").select("missed, recovered_at").eq("org_id", org.id).eq("missed", true).gte("created_at", f).lt("created_at", t),
     db.from("quotes").select("*").eq("org_id", org.id).eq("status", "sent"),
     db.from("quotes").select("*").eq("org_id", org.id).eq("status", "accepted").gte("decided_at", f).lt("decided_at", t),
     db.from("tasks").select("id").eq("org_id", org.id).is("done_at", null).lt("due_at", now.toISOString()),
+    db.from("lead_events").select("type, actor").eq("org_id", org.id).in("type", ["appointment_booked", "review_requested"]).gte("created_at", f).lt("created_at", t),
   ]);
+  const own = (selfServe ?? []) as Array<{ type: string; actor: string }>;
   const leads = (created ?? []) as Array<{ created_at: string; first_human_contact_at: string | null; status: string }>;
   const openQuotes = (open ?? []) as Quote[];
   const wonQuotes = (won ?? []) as Quote[];
@@ -84,6 +89,8 @@ export async function weekStats(org: Organization, from: Date, to: Date, now = n
     quotesWon: wonQuotes.length,
     quotesWonValue: wonQuotes.reduce((s, q) => s + Number((q.chosen_option != null ? q.options[q.chosen_option]?.amount : quoteLow(q.options)) ?? 0), 0),
     tasksOverdue: (overdue ?? []).length,
+    bookedByText: own.filter((e) => e.type === "appointment_booked" && e.actor === "customer").length,
+    reviewsAsked: own.filter((e) => e.type === "review_requested").length,
   };
 }
 
@@ -113,6 +120,8 @@ export function renderWeeklySummary(org: Pick<Organization, "name" | "timezone">
   ];
   if (s.notReached) lines.push(`Still waiting for a first call: ${s.notReached}`);
   if (s.missedCalls) lines.push(`Missed calls: ${s.missedCalls}, ${s.missedReached} reached since`);
+  if (s.bookedByText) lines.push(`Visits customers booked by text: ${s.bookedByText}`);
+  if (s.reviewsAsked) lines.push(`Review requests sent: ${s.reviewsAsked}`);
   if (s.openQuotes || s.quotesWon) {
     lines.push("");
     if (s.openQuotes) lines.push(`Quotes waiting on an answer: ${s.openQuotes}, ${usd(s.openQuoteValue)}`);

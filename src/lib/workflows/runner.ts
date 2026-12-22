@@ -13,6 +13,9 @@ import { captureError, heartbeat } from "@/lib/monitoring";
 import { findVoicemail, transcriptLine } from "./voicemail";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { pushLeadToCrm } from "@/lib/integrations/crm";
+import { canInviteToBook, visitTextConsent } from "./booking";
+import { withBookingHint } from "./booking-rules";
+import { reviewRoute } from "./reviews";
 
 const MINUTE = 60_000;
 const BACKOFF_MIN = [1, 5, 25, 60];
@@ -181,7 +184,8 @@ async function automatedSmsInLast24h(leadId: string): Promise<number> {
 }
 
 async function customerMessage(job: Job, org: Organization, settings: OrgSettings, lead: Lead): Promise<Outcome> {
-  const { channel = "sms", purpose = "followup" } = job.payload;
+  const { purpose = "followup" } = job.payload;
+  let { channel = "sms" } = job.payload;
   const isFollowup = purpose === "followup" || purpose === "quote_followup";
 
   // --- stop conditions -----------------------------------------------------
@@ -192,6 +196,15 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     if (lead.status === "lost") return { kind: "skipped", result: "lead lost" };
     appt = await liveAppointment(job);
     if (!appt) return { kind: "skipped", result: "visit cancelled or moved" };
+  } else if (purpose === "review") {
+    if (lead.status === "lost") return { kind: "skipped", result: "lead lost" };
+    if (job.payload.appointmentId) {
+      const v = must(await adminDb().from("appointments").select("status").eq("id", job.payload.appointmentId).maybeSingle(), "the visit") as { status: string } | null;
+      if (v?.status !== "completed") return { kind: "skipped", result: "visit no longer marked done" };
+    }
+    const route = await reviewRoute(org, lead, job.payload.appointmentId ?? null);
+    if ("skip" in route) return { kind: "skipped", result: route.skip };
+    channel = route.channel;
   } else if (lead.status === "booked" || lead.status === "lost") return { kind: "skipped", result: `lead ${lead.status}` };
   if (isFollowup && lead.automation !== "active") return { kind: "skipped", result: "automation paused (handed off)" };
   if (purpose === "followup") {
@@ -221,7 +234,9 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     if (await isOptedOut(org.id, lead.phone)) return { kind: "skipped", result: "phone opted out" };
     // Replies to someone who just called or texted us are allowed; everything else needs consent.
     const customerInitiated = purpose === "missed_call" || (purpose === "ack" && lead.source === "sms");
-    if (!customerInitiated && !lead.sms_consent) return { kind: "skipped", result: "no SMS consent on record" };
+    // Booking a visit by text agrees to texts about that visit only. (Review requests were checked above.)
+    const agreed = lead.sms_consent || purpose === "review" || (appt !== null && (await visitTextConsent(lead.id, appt.id)).visit);
+    if (!customerInitiated && !agreed) return { kind: "skipped", result: "no SMS consent on record" };
   } else if (!lead.email) {
     return { kind: "skipped", result: "no email address" };
   }
@@ -232,14 +247,14 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     // An instant reply to someone who contacted us minutes ago is expected even late
     // in the evening; anything else waits for the quiet-hours window to end.
     const instantReply = (purpose === "ack" || purpose === "missed_call") && now.getTime() - new Date(job.created_at).getTime() < 15 * MINUTE;
-    const allowedAt = instantReply ? now : nextAllowedSendTime(now, org.timezone, settings, { followup: isFollowup });
+    const allowedAt = instantReply ? now : nextAllowedSendTime(now, org.timezone, settings, { followup: isFollowup || purpose === "review" });
     if (allowedAt.getTime() - now.getTime() > MINUTE) {
       return { kind: "reschedule", at: allowedAt, result: "held for quiet hours" };
     }
     if (isFollowup && (await automatedSmsInLast24h(lead.id)) >= settings.maxFollowupSmsPerDay) {
       return { kind: "reschedule", at: new Date(now.getTime() + 24 * 60 * MINUTE), result: "held: daily SMS cap reached" };
     }
-  } else if (isFollowup) {
+  } else if (isFollowup || purpose === "review") {
     // Follow-up emails keep the same quiet hours and no-Sunday rule as texts (FIX-LIST B-9).
     // Replies to someone who just wrote in still go straight away.
     const allowedAt = nextAllowedSendTime(now, org.timezone, settings, { followup: true });
@@ -249,8 +264,8 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
   }
 
   // --- render and send -------------------------------------------------------
-  const vars = templateVars(org, settings, lead, visitVars(appt, org.timezone));
-  let templateKey = job.payload.template;
+  const vars = templateVars(org, settings, lead, { ...visitVars(appt, org.timezone), ...(purpose === "review" ? { review_link: settings.reviews.url ?? "" } : {}) });
+  let templateKey = job.payload.template ?? (purpose === "review" ? (channel === "sms" ? "review_sms" : "review_email") : undefined);
   if (!templateKey && purpose === "ack") {
     templateKey =
       lead.urgency === "emergency"
@@ -267,11 +282,15 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
   if (channel === "sms") {
     body = renderTemplate(settings.templates[templateKey] ?? "", vars);
     if (!body) return { kind: "skipped", result: `template ${templateKey} is empty` };
+    // An edited template may have lost the link, and a review request without one is only noise.
+    if (purpose === "review" && !body.includes(settings.reviews.url!)) body = `${body} ${settings.reviews.url}`;
+    if (["missed_call_sms", "ack_sms_open", "ack_sms_closed"].includes(templateKey) && (await canInviteToBook(org, lead))) body = withBookingHint(body);
     res = await sendSms({ to: lead.phone!, from: org.sms_number, body, orgId: org.id });
   } else {
     subject = renderTemplate(settings.templates[`${templateKey}_subject`] ?? `Message from ${org.name}`, vars);
     body = renderTemplate(settings.templates[`${templateKey}_body`] ?? "", vars);
     if (!body) return { kind: "skipped", result: `template ${templateKey}_body is empty` };
+    if (purpose === "review" && !body.includes(settings.reviews.url!)) body = `${body}\n\n${settings.reviews.url}`;
     res = await sendEmail({ to: lead.email!, from: customerEmailSender(org, env.defaultEmailFrom()), subject, text: body });
   }
 
@@ -294,6 +313,7 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     await adminDb().from("leads").update({ first_response_at: now.toISOString() }).eq("id", lead.id);
   }
   await logEvent(lead, "auto_message_sent", { channel, purpose, template: templateKey });
+  if (purpose === "review") await logEvent(lead, "review_requested", { channel, appointment: job.payload.appointmentId ?? null });
   return { kind: "done", result: `${channel} ${res.status}` };
 }
 
@@ -411,7 +431,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     }
   }
   let appt: Appointment | null = null;
-  if (reason === "appointment") {
+  if (reason === "appointment" || reason === "visit_booked" || reason === "visit_moved") {
     appt = await liveAppointment(job);
     if (!appt) return { kind: "skipped", result: "visit cancelled or moved" };
   }
@@ -438,6 +458,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     ...visitVars(appt, org.timezone),
     seconds: String(voicemail?.seconds ?? ""),
     transcript: transcriptLine(voicemail),
+    address: lead.address ? `Address: ${lead.address}.` : "No address yet.",
   });
   const templateKey = {
     new_lead: "staff_new_lead",
@@ -453,6 +474,8 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     opted_out: "staff_opted_out",
     voicemail: "staff_voicemail",
     undelivered: "staff_undelivered",
+    visit_booked: "staff_visit_booked",
+    visit_moved: "staff_visit_moved",
   }[reason];
   const textback = reason === "missed_call" ? await textbackNote(org, settings, lead) : "";
   let body = renderTemplate(settings.templates[templateKey] ?? "", { ...vars, textback });
@@ -461,7 +484,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
   // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
   const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
-  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered"].includes(reason);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered", "visit_booked", "visit_moved"].includes(reason);
   let people: Membership[];
   const taskOwner = task?.assigned_to ?? lead.assigned_to;
   if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);

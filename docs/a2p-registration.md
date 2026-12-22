@@ -52,7 +52,7 @@ Then add the phone number to the campaign's **Messaging Service**.
 Why mixed: ENQOR sends both conversational replies and appointment/quote updates. Registering only "Customer Care" and then sending appointment reminders can get the campaign flagged later. If the business will never use visit texts or quote follow-ups, plain **Customer Care** is fine.
 
 ### Campaign description (paste)
-> [BUSINESS] is a heating and air-conditioning (HVAC) company. We text customers who contact us first: when someone calls our business line and we can't answer, we text them once to ask how we can help and when we'll call back; when someone texts our business number, we reply; and when someone submits a service request on our website and ticks the text-message consent box, we confirm the request, follow up about it, and send appointment confirmations and reminders for visits they book. All messages are about the customer's own service request. We never send marketing or promotional texts, never buy or share phone numbers, and every automated text to a customer includes "Reply STOP to opt out". We also send internal alerts to our own employees about new requests, with a link to the request in ENQOR, our lead follow-up software, which sends all of these messages.
+> [BUSINESS] is a heating and air-conditioning (HVAC) company. We text customers who contact us first: when someone calls our business line and we can't answer, we text them once to ask how we can help and when we'll call back; when someone texts our business number, we reply; and when someone submits a service request on our website and ticks the text-message consent box, we confirm the request, follow up about it, and send appointment confirmations and reminders for visits they book. Customers can reply to pick a visit time from a short list. After a finished visit we may send one message asking how it went, with a link to our own review page. All messages are about the customer's own service request. We never send marketing or promotional texts, never buy or share phone numbers, and every automated text to a customer includes "Reply STOP to opt out". We also send internal alerts to our own employees about new requests, with a link to the request in ENQOR, our lead follow-up software, which sends all of these messages.
 
 ### Sample messages (paste 3–5)
 These are ENQOR's real templates, with example values filled in. Each names the business and includes opt-out wording.
@@ -68,11 +68,19 @@ These are ENQOR's real templates, with example values filled in. Each names the 
 5. Appointment confirmation:
    > Hi Maria, you're booked with [BUSINESS]: repair visit, Tue Dec 22, 10 AM–12 PM. Reply here if anything changes. Reply STOP to opt out.
 
+If the business turns on **Booking by text** (Settings → Booking by text), swap sample 4 for:
+   > [BUSINESS]: pick a visit time. 1) Tue, Dec 22, 8-10 AM 2) Tue, Dec 22, 10 AM-12 PM 3) Wed, Dec 23, 8-10 AM. Reply 1, 2 or 3 to book, or MORE for other times. We'll text you about the visit. Reply STOP to opt out.
+
+If it turns on **Reviews**, add this one with its real link. A link a reviewer never saw is a common reason for filtering:
+   > Hi Maria, thanks for choosing [BUSINESS]. How did we do? You can leave a review here: https://g.page/r/…/review Reply STOP to opt out.
+
+A business that is already approved and turns either on later should first check that its approved samples and description cover it. Twilio doesn't say which category review requests belong to, so ask Twilio support if unsure.
+
 If the form allows a sixth, add a team alert, so the link isn't a surprise:
    > New enquiry: Maria Lopez (No heat) via Website form. (512) 555-0142 https://www.enqor.site/leads/8f3c…
 
 ### Message contents (checkboxes)
-- Embedded links: **Yes.** Customer texts contain no links by default, but the alerts to the business's own team link to the request in ENQOR (`https://www.enqor.site/leads/…`) and go out from the same number. Declaring "No" and then sending links is a common reason for filtering.
+- Embedded links: **Yes.** Customer texts contain no links by default (a review request, if switched on, has the link to the business's own review page), but the alerts to the business's own team link to the request in ENQOR (`https://www.enqor.site/leads/…`) and go out from the same number. Declaring "No" and then sending links is a common reason for filtering.
 - Embedded phone numbers: **No** (unless the business adds its number to a template)
 - Age-gated content: **No**. Direct lending / loans: **No**
 
@@ -82,6 +90,7 @@ If the form allows a sixth, add a team alert, so the link isn't a surprise:
 > (2) Texts: when a customer texts our business number, we reply to their message.
 > (3) Website and online request form: the form at [FORM URL, e.g. https://www.enqor.site/f/xxxx or the business website's form] has an unticked, optional checkbox next to this statement: "I agree to receive text messages from [BUSINESS] about my request, including replies, appointment updates and follow-ups. Message frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out. Consent is not required to receive service. See our SMS Terms and Privacy Policy." We only send automated follow-ups and appointment texts to customers who ticked it. We store the exact consent wording, the time, and the page it was given on.
 > (4) In person or on the phone: if a customer asks us to text them about their job, our staff record that request in ENQOR, which stores it as verbal consent with the time and the staff member who recorded it.
+> (5) Booking by text: when a customer replies BOOK, the list of times we send says "We'll text you about the visit" (and "how it went" when review requests are on). Replying with a number books the visit, and we then text about that visit only. We store the wording and the time.
 > Privacy Policy: https://www.enqor.site/privacy. SMS Terms: https://www.enqor.site/sms-terms
 
 (The checkbox wording above is what the hosted form shows since fix A, 2026-12-18.)

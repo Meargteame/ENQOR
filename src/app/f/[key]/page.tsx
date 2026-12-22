@@ -21,8 +21,10 @@ export async function generateMetadata({ params }: { params: Promise<{ key: stri
  */
 const CONSENT_LINKS = "See our SMS Terms and Privacy Policy.";
 
-export default async function HostedForm({ params }: { params: Promise<{ key: string }> }) {
+export default async function HostedForm({ params, searchParams }: { params: Promise<{ key: string }>; searchParams: Promise<{ embed?: string }> }) {
   const { key } = await params;
+  // Inside the website button (public/widget.js): no big header, and a form short enough for a small panel.
+  const embed = (await searchParams).embed === "1";
   const org = await loadOrgByKey(key);
   if (!org) notFound();
   // Must match the opt-in wording registered with carriers (docs/a2p-registration.md section 3,
@@ -31,6 +33,19 @@ export default async function HostedForm({ params }: { params: Promise<{ key: st
   const phone = org.office_phone ?? org.sms_number;
   const status = openStatus(new Date(), org.timezone, resolveSettings(org.settings).businessHours);
   const initial = org.name.trim().charAt(0).toUpperCase() || "•";
+
+  if (embed) {
+    return (
+      <div className="min-h-screen bg-white px-4 pt-5 pb-6">
+        <h1 className="pr-10 text-[20px] leading-tight tracking-[-0.02em] text-ink" style={{ fontWeight: 500 }}>How can we help?</h1>
+        <p className="mt-1 text-[14px] leading-5 text-muted">
+          {org.name}{status ? ` · ${status.label}` : ""}
+          {phone ? <>. No heat or cooling? Call <a href={`tel:${phone}`} target="_top" className="num whitespace-nowrap text-ink underline underline-offset-2">{fmtPhone(phone)}</a></> : null}
+        </p>
+        <EnquiryForm compact publicKey={org.public_key} consentText={consentText} phone={phone ? fmtPhone(phone) : null} orgName={org.name} status={status} captchaSiteKey={captchaSiteKey()} />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-ink">

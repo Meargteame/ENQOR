@@ -41,6 +41,31 @@ export interface StaffPermissions {
   deleteLeads: boolean;
 }
 
+/** Customers pick a visit time by text, from windows the business set aside. */
+export interface BookingSettings {
+  enabled: boolean;
+  days: Day[];
+  /** Arrival windows offered on those days, local time. */
+  windows: Window[];
+  /** Visits allowed in one window, counting the ones the team put on the schedule. */
+  perWindow: number;
+  /** Nothing is offered sooner than this many hours from now. */
+  noticeHours: number;
+  daysAhead: number;
+  /** The business's own line about price, e.g. "The visit is $89". */
+  feeNote: string | null;
+  /** Dates nobody can book, "2026-12-25". */
+  daysOff: string[];
+}
+
+/** One message asking for a review after a finished visit. Everyone is asked, never only the happy ones. */
+export interface ReviewSettings {
+  enabled: boolean;
+  /** The business's own review page (Google gives each business a short link). */
+  url: string | null;
+  delayHours: number;
+}
+
 export interface OrgSettings {
   businessHours: Record<Day, Window[]>;
   /** No automated customer messages inside this window (local time). */
@@ -116,6 +141,8 @@ export interface OrgSettings {
    * missed calls and voicemails, but doesn't text callers, and staff alerts go by email instead of SMS.
    */
   texting: { live: boolean };
+  booking: BookingSettings;
+  reviews: ReviewSettings;
   templates: Record<string, string>;
   sequences: {
     newLead: Sequence;
@@ -155,6 +182,17 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   assignment: { mode: "off" },
   calls: { mode: "ring_office", voicemail: true, callbackRing: true, callbackPhone: null, backupUrl: null, ownNumbers: [], quietDays: 3 },
   texting: { live: true },
+  booking: {
+    enabled: false,
+    days: ["mon", "tue", "wed", "thu", "fri"],
+    windows: [["08:00", "10:00"], ["10:00", "12:00"], ["12:00", "14:00"], ["14:00", "16:00"]],
+    perWindow: 1,
+    noticeHours: 3,
+    daysAhead: 7,
+    feeNote: null,
+    daysOff: [],
+  },
+  reviews: { enabled: false, url: null, delayHours: 3 },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "smells like gas", "smelling gas", "smell of gas", "gas odor", "gas leak", "leaking gas", "carbon monoxide", "co alarm", "co detector", "no hot water", "emergency", "urgent", "urgently"],
   templates: {
     ack_sms_open:
@@ -189,6 +227,12 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     staff_appointment: "New visit for you: {{visit_kind}} at {{name}}, {{visit}}. {{link}}",
     appt_confirm_sms: "Hi {{first_name}}, you're booked with {{company}}: {{visit_kind}}, {{visit}}. Reply here if anything changes. Reply STOP to opt out.",
     appt_reminder_sms: "Hi {{first_name}}, a reminder from {{company}}: we'll see you {{visit}}. Reply here if you need to change it. Reply STOP to opt out.",
+    review_sms: "Hi {{first_name}}, thanks for choosing {{company}}. How did we do? You can leave a review here: {{review_link}} Reply STOP to opt out.",
+    review_email_subject: "How did we do? {{company}}",
+    review_email_body:
+      "Hi {{first_name}},\n\nThanks for choosing {{company}}. How did we do? You can leave a review here:\n{{review_link}}\n\nIf anything isn't right, reply to this email and we'll look into it.\n\n{{company}}",
+    staff_visit_booked: "{{urgency_word}}Booked by text: {{visit_kind}} with {{name}}, {{visit}}. {{address}} {{phone}} {{link}}",
+    staff_visit_moved: "{{name}} moved their visit by text. New time: {{visit}}. {{address}} {{phone}} {{link}}",
     staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
     staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. {{textback}} Call them back: {{link}}",
     staff_voicemail: "{{urgency_word}}Voicemail from {{phone}}{{name_suffix}} ({{seconds}}s): {{transcript}} Listen: {{link}}",
@@ -230,6 +274,8 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
       quietDays: s.calls?.quietDays ?? DEFAULT_SETTINGS.calls.quietDays,
     },
     texting: { live: s.texting?.live !== false },
+    booking: { ...DEFAULT_SETTINGS.booking, ...(s.booking ?? {}) },
+    reviews: { ...DEFAULT_SETTINGS.reviews, ...(s.reviews ?? {}) },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
     weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },
     roi: { ...DEFAULT_SETTINGS.roi, ...(s.roi ?? {}) },

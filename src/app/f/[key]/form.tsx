@@ -40,6 +40,36 @@ function Legend({ children }: { children: React.ReactNode }) {
   );
 }
 
+function Captcha({ siteKey }: { siteKey: string | null }) {
+  if (!siteKey) return null;
+  return (
+    <>
+      <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js" strategy="afterInteractive" />
+      <div className="cf-turnstile" data-sitekey={siteKey} data-size="flexible" />
+    </>
+  );
+}
+
+/** The opt-in box. Its wording is stored with the lead, so it must stay the text carriers approved. */
+function Consent({ text }: { text: string }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-5 text-muted">
+      <input type="checkbox" name="sms_consent" className="mt-0.5 h-4 w-4 flex-none accent-black" />
+      <span>
+        {text.endsWith(CONSENT_LINKS) ? (
+          <>
+            {text.slice(0, -CONSENT_LINKS.length)}See our{" "}
+            <a href="/sms-terms" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-ink">SMS Terms</a> and{" "}
+            <a href="/privacy" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-ink">Privacy Policy</a>.
+          </>
+        ) : (
+          text
+        )}
+      </span>
+    </label>
+  );
+}
+
 export function EnquiryForm({
   publicKey,
   consentText,
@@ -47,7 +77,10 @@ export function EnquiryForm({
   orgName,
   status,
   captchaSiteKey = null,
+  compact = false,
 }: {
+  /** The short version shown inside a website's "Text us" button. */
+  compact?: boolean;
   publicKey: string;
   captchaSiteKey?: string | null;
   consentText: string;
@@ -144,6 +177,32 @@ export function EnquiryForm({
     );
   }
 
+  if (compact) {
+    return (
+      <form onSubmit={submit} className="mt-4 space-y-3.5" noValidate>
+        <div>
+          <label className="label text-[14px]" htmlFor="ef-message">What&apos;s happening?</label>
+          <textarea id="ef-message" name="message" rows={3} className="textarea text-[16px]" placeholder="AC is making a loud noise" />
+        </div>
+        <div>
+          <label className="label text-[14px]" htmlFor="ef-name">Your name</label>
+          <input id="ef-name" name="name" autoComplete="name" className={big} />
+        </div>
+        <div>
+          <label className="label text-[14px]" htmlFor="ef-phone">Mobile number</label>
+          <input id="ef-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" className={big} />
+        </div>
+        <Captcha siteKey={captchaSiteKey} />
+        <input name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden />
+        <Consent text={consentText} />
+        <button className="btn-primary h-12 w-full text-[16px]" disabled={state === "sending"}>
+          {state === "sending" ? "Sending…" : "Send"}
+        </button>
+        {state === "error" ? <p role="alert" className="rounded-[8px] bg-negative-bg px-3.5 py-2.5 text-[15px] text-negative">{error}</p> : null}
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={submit} className="mt-10 space-y-10" noValidate>
       <fieldset>
@@ -195,31 +254,13 @@ export function EnquiryForm({
         <textarea id="ef-message" name="message" rows={4} className="textarea text-[16px]" placeholder="System age, what it’s doing, when it started" />
       </fieldset>
 
-      {captchaSiteKey ? (
-        <>
-          <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js" strategy="afterInteractive" />
-          <div className="cf-turnstile" data-sitekey={captchaSiteKey} data-size="flexible" />
-        </>
-      ) : null}
+      <Captcha siteKey={captchaSiteKey} />
 
       {/* honeypot */}
       <input name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden />
 
       <div className="space-y-5 border-t border-line pt-6">
-        <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-5 text-muted">
-          <input type="checkbox" name="sms_consent" className="mt-0.5 h-4 w-4 flex-none accent-black" />
-          <span>
-            {consentText.endsWith(CONSENT_LINKS) ? (
-              <>
-                {consentText.slice(0, -CONSENT_LINKS.length)}See our{" "}
-                <a href="/sms-terms" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-ink">SMS Terms</a> and{" "}
-                <a href="/privacy" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-ink">Privacy Policy</a>.
-              </>
-            ) : (
-              consentText
-            )}
-          </span>
-        </label>
+        <Consent text={consentText} />
         <button className="btn-primary h-14 w-full text-[16px]" disabled={state === "sending"}>
           {state === "sending" ? "Sending…" : "Send request"}
         </button>

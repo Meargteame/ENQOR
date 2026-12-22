@@ -19,6 +19,8 @@ const GROUPS: Group[] = [
       { kind: "sms", key: "ack_sms_emergency", label: "Text reply, urgent (no heat, no cooling, gas)", audience: "customer" },
       { kind: "sms", key: "missed_call_sms", label: "Missed-call text-back", audience: "customer" },
       { kind: "email", subject: "ack_email_subject", body: "ack_email_body", label: "Email reply" },
+      { kind: "sms", key: "review_sms", label: "Review request, by text", audience: "customer" },
+      { kind: "email", subject: "review_email_subject", body: "review_email_body", label: "Review request, by email" },
     ],
   },
   {
@@ -32,6 +34,8 @@ const GROUPS: Group[] = [
       { kind: "sms", key: "staff_unanswered", label: "Not contacted yet", audience: "team" },
       { kind: "sms", key: "staff_escalation", label: "Escalation to the owner", audience: "team" },
       { kind: "sms", key: "staff_customer_reply", label: "Customer replied", audience: "team" },
+      { kind: "sms", key: "staff_visit_booked", label: "Visit booked by text", audience: "team" },
+      { kind: "sms", key: "staff_visit_moved", label: "Visit moved by text", audience: "team" },
       { kind: "sms", key: "staff_opted_out", label: "Customer asked not to be texted", audience: "team" },
       { kind: "sms", key: "staff_undelivered", label: "A text wasn't delivered", audience: "team" },
       { kind: "sms", key: "staff_automation_failed", label: "A message failed", audience: "team" },

@@ -136,6 +136,31 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - A Schedule page lists visits by day, with past visits that still need an outcome (done / no one home /
   cancelled) at the top.
 
+## Booking by text (2026-12-22, Settings → Booking by text, off by default)
+- The missed-call text, and the open/closed text replies, gain "Reply BOOK to pick a visit time." when there's a free time.
+  BOOK (or "can I schedule a visit") gets up to three open arrival windows, at most two on one day. A number books it,
+  MORE shows other times, CHANGE moves a visit the customer booked. ENQOR then asks for a name and address if it has none.
+- The business sets the days, arrival windows, visits per window, shortest notice, how far ahead, days off and an optional
+  price line in its own words. Every scheduled visit counts, the team's too. **It can't see any other calendar**, so the
+  business sets aside times. Two customers can't take the last place.
+- The visit is on the Schedule, the lead becomes Booked (Qualified for a quote visit), the callback clock stops and the team
+  gets one alert with the address. Urgent leads keep their 10-minute clock. The team can move or cancel it as usual.
+- Someone who describes a repair, replacement or tune-up gets the times once, and the team still gets the message. No heat
+  and no cooling go to a person first. Gas or carbon monoxide gets the safety line and never a booking.
+- Fixed words, no AI: anything else goes to a person. No cost beyond the texts (a list of times is usually two text segments).
+- Picking a time agrees to texts about that visit only (day-before reminder). It doesn't count as consent to follow-ups.
+- Not covered: writing the visit into Jobber, Housecall Pro or Google Calendar (webhooks get "appointment booked").
+
+## Review requests (2026-12-22, Settings → Reviews, off by default)
+- When a visit is marked done, one message with the business's own review link, 3 hours later by default, outside quiet
+  hours and never on a Sunday. By text with consent, otherwise by email, otherwise not at all. At most once per customer in
+  180 days. Not after estimate visits, or visits that ended over 14 days ago. A booked lead also has "Ask for a review now".
+- Everyone gets the same words: no "were you happy?" step and no reward (Google bars both). ENQOR doesn't read reviews.
+
+## Text us button (2026-12-22, Settings → Enquiry sources)
+- One line of code puts a "Text us" button on the business's website. It opens a short form (message, name, mobile, the
+  same unticked consent box), and the lead and text reply work as for the hosted form. It sets no cookies.
+
 ## Texts and forms
 - Inbound texts and website-form enquiries create leads. Each business has a hosted enquiry page
   (`/f/{key}`) and a JSON endpoint (`/api/enquiries`) its existing website form can post to.
@@ -207,7 +232,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   (leads, median time to reach, calls and texts, quotes sent, booked, follow-ups done and overdue); and a
   return card comparing recovered value with what the business says it pays for ENQOR (entered by an owner).
 - A weekly email goes to owners and admins (with email alerts on) every Monday morning with last week's
-  numbers. It can be turned off on the Reports page.
+  numbers, including visits customers booked by text and review requests sent. It can be turned off on the Reports page.
 ## Safety and data
 - Change history (Settings → Change history, owners and admins only): who changed settings, the team or
   customer records, and which leads were deleted, with before → after values. Entries can't be edited or
