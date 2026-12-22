@@ -22,6 +22,8 @@ export function ReviewPanel({
   jobs,
   orgPaused,
   canDelete,
+  otherEnquiries,
+  consentBy,
   actions,
 }: {
   lead: Lead;
@@ -35,10 +37,16 @@ export function ReviewPanel({
   jobs: JobRow[];
   orgPaused: boolean;
   canDelete: boolean;
+  /** How many other enquiries this customer has (their record is only deleted with the last one). */
+  otherEnquiries: number;
+  /** The teammate who recorded the customer's yes to texts, when it wasn't given on a form. */
+  consentBy: { name: string } | null;
   actions: {
     details: Action;
     toggleAutomation: () => Promise<void>;
     remove: () => Promise<void>;
+    recordConsent: () => Promise<void>;
+    undoConsent: () => Promise<void>;
   };
 }) {
   const optedOut = lead.automation === "stopped";
@@ -73,11 +81,39 @@ export function ReviewPanel({
           <Finding tag="Source" aside={<span className="num text-[12px] text-faint">{fmtDateTime(lead.created_at, tz)}</span>}>
             {SOURCE_LABEL[lead.source]}
           </Finding>
-          <Finding tag="Consent" tagTone={lead.sms_consent ? "positive" : "neutral"}>
+          <Finding
+            tag="Consent"
+            tagTone={lead.sms_consent ? "positive" : "neutral"}
+            aside={
+              lead.sms_consent && consentBy ? (
+                <form action={actions.undoConsent}>
+                  <SubmitButton className="link text-[13px]" pending="…" confirm="Remove this consent? Follow-up and visit texts stop until they say yes again.">
+                    Undo
+                  </SubmitButton>
+                </form>
+              ) : null
+            }
+          >
             {lead.sms_consent ? (
               <>
                 Texts OK <span className="num text-muted">· {fmtDateTime(lead.sms_consent_at, tz)}</span>
+                {consentBy ? <span className="block text-[13px] text-muted">They told {consentBy.name}</span> : null}
               </>
+            ) : optedOut ? (
+              <span className="text-muted">Opted out of texts</span>
+            ) : lead.phone ? (
+              <div className="space-y-2">
+                <span className="block text-muted">Not given, so follow-up texts are skipped</span>
+                <form action={actions.recordConsent}>
+                  <SubmitButton
+                    className="btn-secondary btn-sm"
+                    pending="Saving…"
+                    confirm={`Did ${title} tell you that texts about this job are OK? ENQOR saves your name and the time as the record.`}
+                  >
+                    They said texts are OK
+                  </SubmitButton>
+                </form>
+              </div>
             ) : (
               <span className="text-muted">No text consent recorded</span>
             )}
@@ -218,12 +254,18 @@ export function ReviewPanel({
       {canDelete ? (
         <section id="danger-zone" aria-labelledby="danger-h" className="panel scroll-mt-20 border-negative/30 p-4 sm:p-5">
           <h2 id="danger-h" className="h2 text-negative">Danger zone</h2>
-          <p className="mt-1 mb-3 text-[13px] text-faint">For data-deletion requests. Opt-outs are kept so they are never texted again.</p>
+          <p className="mt-1 mb-3 text-[13px] text-faint">
+            For data-deletion requests.{" "}
+            {otherEnquiries
+              ? `They have ${otherEnquiries} other ${otherEnquiries === 1 ? "enquiry" : "enquiries"}, so their customer record stays until the last one is deleted.`
+              : "Their customer record goes too."}{" "}
+            If they opted out of texts, their number stays on that list so they are never texted again. Delete copies in your CRM and voicemail recordings in Twilio there.
+          </p>
           <form action={actions.remove}>
             <SubmitButton
               className="btn-danger w-full"
               pending="Deleting…"
-              confirm={`Permanently delete ${title} and every message with them? This can't be undone.`}
+              confirm={`Permanently delete ${title} and every message with them${otherEnquiries ? "" : ", and their customer record"}? This can't be undone.`}
             >
               Delete lead and all data
             </SubmitButton>

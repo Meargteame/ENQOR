@@ -33,16 +33,20 @@ import {
   captureEnquiry,
   changeStatus,
   claimLead,
+  clearTextConsent,
   completeTask,
   createTask,
   declineQuote,
   deleteDraftQuote,
+  eraseLead,
   handleInboundEmail,
   handleInboundSms,
   logContactAttempt,
   logEvent,
   recordCallStarted,
   recordMissedCall,
+  recordTextConsent,
+  staffConsent,
   rescheduleTask,
   reassignAppointment,
   saveQuote,
@@ -54,6 +58,7 @@ import {
   setAutomation,
 } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
+import { withinRateLimit } from "@/lib/http/rate-limit";
 import { actorOf, diff, logAudit } from "@/lib/audit";
 import { assertCan, canSeeLead, PERMISSIONS, type Perms } from "@/lib/permissions";
 import { deliverSummary, renderWeeklySummary, weekStats } from "@/lib/workflows/summary";
@@ -233,15 +238,32 @@ export async function updateLeadDetails(leadId: string, formData: FormData) {
     service_type: service && SERVICE_TYPES.includes(service) ? service : lead.service_type,
     urgency: formData.get("urgency") === "emergency" ? "emergency" : "normal",
   };
+  // A yes to texts was given for the old number, not for this one.
+  if (patch.phone !== lead.phone) await clearTextConsent(lead, user.id, "number_changed");
   await adminDb().from("leads").update(patch).eq("id", lead.id);
   await logEvent(lead, "details_updated", {}, "user", user.id);
+  revalidatePath(`/leads/${leadId}`);
+}
+
+/** "They said texts are OK": records the customer's yes, who took it and when. */
+export async function recordConsentAction(leadId: string) {
+  const { lead, user } = await requireLead(leadId);
+  await recordTextConsent(lead, user.id);
+  revalidatePath(`/leads/${leadId}`);
+}
+
+/** Undo for a yes someone on the team recorded. A yes the customer gave on a form isn't the team's to remove. */
+export async function undoConsentAction(leadId: string) {
+  const { lead, user } = await requireLead(leadId);
+  if (!staffConsent(lead.consent_source)) throw new UserError("The customer gave this consent themselves. If they don't want texts any more, ask them to reply STOP.");
+  await clearTextConsent(lead, user.id, "undone");
   revalidatePath(`/leads/${leadId}`);
 }
 
 /** Permanent deletion (data-deletion requests). Owners/admins, or staff if the business allows it. */
 export async function deleteLeadAction(leadId: string) {
   const { lead, org, user, membership } = await requireLead(leadId, { can: "deleteLeads" });
-  await adminDb().from("leads").delete().eq("id", lead.id);
+  const { customerErased } = await eraseLead(lead);
   // The lead's own history goes with it, so keep a short record of what was deleted (no contact details).
   await logAudit({
     orgId: org.id,
@@ -249,7 +271,7 @@ export async function deleteLeadAction(leadId: string) {
     action: "lead.deleted",
     targetType: "lead",
     targetId: lead.id,
-    summary: `Deleted the lead ${lead.name ? `"${lead.name}"` : "with no name"} (${lead.source.replace(/_/g, " ")}, ${lead.status.replace(/_/g, " ")}, received ${lead.created_at.slice(0, 10)})`,
+    summary: `Deleted the lead ${lead.name ? `"${lead.name}"` : "with no name"} (${lead.source.replace(/_/g, " ")}, ${lead.status.replace(/_/g, " ")}, received ${lead.created_at.slice(0, 10)})${customerErased ? " and their customer record" : ""}`,
   });
   redirect("/leads");
 }
@@ -341,6 +363,12 @@ export async function saveBusinessSettings(formData: FormData) {
   if (callbackPhone && (callbackPhone === officePhone || callbackPhone === normalizePhone(org.sms_number))) {
     throw new UserError("The mobile for returned calls can't be your office phone or your ENQOR number: those send the call straight back to ENQOR.");
   }
+  const ownNumbers: string[] = [];
+  for (const typed of (str(formData, "own_numbers") ?? "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean)) {
+    const n = normalizePhone(typed);
+    if (!n) throw new UserError(`"${typed}" isn't a phone number. List your other lines with their area codes, separated by commas.`);
+    if (!ownNumbers.includes(n)) ownNumbers.push(n);
+  }
   const backupUrl = str(formData, "backup_url");
   const backupWrong = backupUrl ? backupUrlProblem(backupUrl) : null;
   if (backupWrong) throw new UserError(backupWrong);
@@ -359,6 +387,8 @@ export async function saveBusinessSettings(formData: FormData) {
       callbackRing: formData.get("callback_ring") === "on",
       callbackPhone,
       backupUrl,
+      ownNumbers,
+      quietDays: Math.min(60, Math.max(0, Math.round(num(formData, "quiet_days") ?? current.calls.quietDays ?? 0))),
     },
     texting: { live: formData.get("texting_live") === "on" },
   };
@@ -452,6 +482,25 @@ async function existingUserId(email: string): Promise<string | undefined> {
   return list?.users.find((u) => u.email?.toLowerCase() === email)?.id;
 }
 
+const INVITES_PER_DAY = { business: 20, person: 30, address: 3 };
+
+/**
+ * Anyone can sign up, and every invitation is an email from ENQOR's own domain, so a flood of them could
+ * get all of ENQOR's email marked as spam. Limited per business, per person (one person can create many
+ * businesses) and per address. The people running ENQOR set up clients, so only the last one binds them.
+ */
+async function limitInvitations(orgId: string, by: { id: string; email?: string | null }, to: string) {
+  const day = 86_400;
+  if (!isOperator(by.email)) {
+    const ok =
+      (await withinRateLimit(`invite:org:${orgId}`, INVITES_PER_DAY.business, day)) && (await withinRateLimit(`invite:by:${by.id}`, INVITES_PER_DAY.person, day));
+    if (!ok) throw new UserError("That's a lot of invitations for one day. Try again tomorrow, or contact us if you need to add a bigger team now.");
+  }
+  if (!(await withinRateLimit(`invite:to:${to}`, INVITES_PER_DAY.address, day))) {
+    throw new UserError(`${to} has already been sent several invitations today. Ask them to check their spam folder, or try again tomorrow.`);
+  }
+}
+
 export async function inviteMember(formData: FormData) {
   const { org, user: me, membership } = await requireMember({ admin: true });
   const email = str(formData, "email")?.toLowerCase();
@@ -473,6 +522,7 @@ export async function inviteMember(formData: FormData) {
     const { data: already } = await admin.from("memberships").select("user_id").eq("org_id", org.id).eq("user_id", userId).maybeSingle();
     if (already) throw new UserError(`${email} is already on the team. To change their role, use the team list in Settings.`);
   }
+  await limitInvitations(org.id, me, email);
   // Someone with an existing account is asked first: they accept or decline when they next sign
   // in (FIX-LIST L-7). A new account is added directly; signing in from this email is the yes.
   let invited = false;

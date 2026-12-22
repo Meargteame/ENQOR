@@ -13,7 +13,7 @@ const emails: Array<{ to: string; subject: string; text: string }> = [];
 function query(table: string) {
   const result = { data: [], error: null, count: 0 };
   const b: Record<string, unknown> = {};
-  for (const m of ["select", "eq", "lt", "gte", "is", "order", "limit", "update", "upsert", "in"]) b[m] = () => b;
+  for (const m of ["select", "eq", "lt", "gte", "is", "not", "order", "limit", "update", "upsert", "in"]) b[m] = () => b;
   b.maybeSingle = async () => ({ data: table === "system_status" ? { updated_at: new Date().toISOString() } : null, error: null });
   b.then = (ok: (v: unknown) => unknown) => Promise.resolve(result).then(ok);
   return b;

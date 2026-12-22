@@ -33,6 +33,8 @@ const EVENT_TEXT: Record<string, string> = {
   opted_out: "Opted out of texts",
   asked_for_help: "Texted HELP (Twilio sent the help message)",
   opted_in: "Opted back in to texts",
+  consent_recorded: "Said texts are OK",
+  consent_cleared: "Text consent removed",
   automation_paused: "Automation paused",
   automation_resumed: "Automation resumed",
   details_updated: "Details edited",
@@ -440,6 +442,8 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
       </span>
     );
   }
+  if (type === "missed_call" && data.own_line) return <span className="text-faint">: the phone system showed one of your own numbers instead of the caller&apos;s</span>;
+  if (type === "consent_cleared" && data.reason === "number_changed") return <span className="text-faint">: their phone number was changed</span>;
   if (type === "duplicate_enquiry" && data.message) return <span className="block text-ink">{String(data.message)}</span>;
   if (type === "crm_synced") return <span className="text-faint">: {data.provider === "jobber" ? "Jobber" : "Housecall Pro"}</span>;
   return null;

@@ -56,6 +56,32 @@ begin
   delete from public.messages; delete from public.jobs;
 end $$;
 
+-- Review item 12: a signed-in session can't read (or write) any table directly, now or in later migrations.
+do $$
+declare t record;
+begin
+  for t in select c.oid::regclass as name from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p') loop
+    if has_table_privilege('authenticated', t.name, 'select, insert, update, delete') then
+      raise exception 'a signed-in user has direct access to %', t.name;
+    end if;
+  end loop;
+  create table public.made_by_a_later_migration (id int);
+  if has_table_privilege('authenticated', 'public.made_by_a_later_migration', 'select') then
+    raise exception 'a signed-in user could read a table created by a later migration';
+  end if;
+  drop table public.made_by_a_later_migration;
+  if not has_table_privilege('service_role', 'public.leads', 'select') then raise exception 'the server lost read access'; end if;
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+do $$ begin
+  perform count(*) from public.leads;
+  raise exception 'a signed-in user could read leads directly';
+exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- The policies are still a second lock: if read access were ever granted again, businesses stay apart.
+grant select on public.leads, public.organizations, public.memberships, public.lead_events to authenticated;
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 do $$

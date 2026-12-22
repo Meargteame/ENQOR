@@ -26,6 +26,11 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - **Backup if ENQOR is down (optional, Settings → Calls):** an address Twilio reads instead, such as a TwiML Bin
   that rings the office or the mobile. Not set by default, and only for calls: texts sent during an outage are
   not covered.
+- **Your other phone lines (Settings → Calls):** some phone systems forward a call showing the business's own number
+  instead of the caller's. The office phone and the ENQOR number are always recognised, and other lines can be
+  listed. Such a call still becomes a lead and alerts the team, each on its own, but nobody is texted.
+- **Warning when calls stop (Settings → Calls, default 3 working days, 0 = off):** if a business that has had calls gets
+  none for that long, its Activity page says so and the people running ENQOR get one email. Checked once an hour.
 - **Voicemail (R-3, on by default, Settings → Calls):** every missed caller hears the apology, then "Or leave a
   message after the beep." and can talk for up to 2 minutes. The recording and Twilio's transcript (American
   English, 3–119 s recordings) appear on the lead with a player; the team gets "Voicemail from … (24s): “…”
@@ -159,6 +164,9 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 
 ## Follow-ups
 - New-lead sequence: one follow-up text **24 hours** later if nobody has reached them (only with SMS consent).
+- Someone who only called hasn't given consent, so their follow-up and quote texts are skipped (emails still go).
+  When they tell the team texts are OK, "They said texts are OK" on the lead records it with who and when, and the
+  texts still to come go out. It can't override an opt-out, and it's cleared if the phone number changes.
 - Quote sequence (on by default for new businesses): text at 24 h, email at 72 h, text at 7 days after a
   quote is marked sent. It stops when the customer replies, says yes or no, the quote expires, a revised
   quote goes out, or they text STOP.
@@ -204,6 +212,10 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - Change history (Settings → Change history, owners and admins only): who changed settings, the team or
   customer records, and which leads were deleted, with before → after values. Entries can't be edited or
   removed in the app.
+- Deleting a lead removes it with its messages, notes, visits and quotes. If it was the customer's only enquiry, their
+  customer record and number go too. A number that opted out always stays on the opt-out list. Not covered: copies
+  already sent to a CRM, recordings in the business's Twilio account, and the name in the change history.
+- Invitations are limited: 20 a day per business, 30 per person, 3 to one address.
 - API keys (Integrations page, owners and admins): a server can send enquiries with a key instead of the
   form key. Keys are shown once, stored hashed, and can be revoked at once.
 - Unexpected errors are recorded and the people running ENQOR are alerted; a health check reports

@@ -5,6 +5,7 @@ import { runDueJobs } from "@/lib/workflows/runner";
 import { sweepUnfinishedCalls } from "@/lib/workflows/engine";
 import { captureError, configCheck, emailConfigCheck } from "@/lib/monitoring";
 import { checkTwilioConnections } from "@/lib/integrations/twilio-health";
+import { checkQuietBusinesses } from "@/lib/workflows/quiet-calls";
 import { withinRateLimit } from "@/lib/http/rate-limit";
 import { runDueWebhookDeliveries } from "@/lib/integrations/webhooks";
 import { runSalesDigest } from "@/lib/sales/digest";
@@ -53,12 +54,20 @@ async function handle(req: Request) {
       return null;
     });
   }
+  // Once an hour: has a live business stopped getting calls (forwarding dropped)?
+  let quiet: { checked: number; quiet: number } | null = null;
+  if (Date.now() - started < 50_000 && (await withinRateLimit("cron:quiet-calls", 1, 3600))) {
+    quiet = await checkQuietBusinesses().catch(async (e) => {
+      await captureError(e, { kind: "cron", route: "/api/cron/run:quiet-calls" });
+      return null;
+    });
+  }
   // Operator sales CRM: the once-a-day morning email (no-op until its hour, then once).
   const salesDigest = await runSalesDigest().catch(async (e) => {
     await captureError(e, { kind: "cron", route: "/api/cron/run:sales-digest" });
     return null;
   });
-  return NextResponse.json({ processed, failed, sweptCalls, webhooks, twilio, salesDigest, ms: Date.now() - started });
+  return NextResponse.json({ processed, failed, sweptCalls, webhooks, twilio, quiet, salesDigest, ms: Date.now() - started });
 }
 
 export const GET = handle;

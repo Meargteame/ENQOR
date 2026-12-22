@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { staffConsent } from "@/lib/workflows/engine";
 import { notFound } from "next/navigation";
 import { requireMember } from "@/lib/auth";
 import { canSeeLead } from "@/lib/permissions";
@@ -26,6 +27,8 @@ import {
   claimLeadAction,
   declineQuoteAction,
   deleteLeadAction,
+  recordConsentAction,
+  undoConsentAction,
   deleteQuoteAction,
   logAttemptAction,
   saveQuoteAction,
@@ -107,12 +110,13 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     { value: "", label: "No one yet", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
     ...Object.values(people).map((p) => ({ value: p.id, label: p.name, icon: <AssigneeAvatar person={p} size={20} /> })),
   ];
+  const consentStaff = staffConsent(lead.consent_source);
   const canText = Boolean(lead.phone && lead.sms_consent && lead.automation !== "stopped");
   const cantTextReason = !lead.phone
     ? "No mobile number on this lead."
     : lead.automation === "stopped"
       ? "This customer opted out of texts."
-      : "No SMS consent on record, so we won't text them.";
+      : "No SMS consent on record, so we won't text them. If they told you texts are OK, record it under Details.";
   const assigneeOptions = [
     { value: "", label: "Unassigned", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
     ...Object.values(people).map((p) => ({ value: p.id, label: p.name, icon: <AssigneeAvatar person={p} size={20} /> })),
@@ -498,10 +502,14 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             jobs={jobs ?? []}
             orgPaused={org.automation_paused}
             canDelete={perms.deleteLeads}
+            otherEnquiries={Math.max(0, siblings.length - 1)}
+            consentBy={consentStaff ? { name: nameOf(consentStaff) ?? "someone on your team" } : null}
             actions={{
               details: bind(updateLeadDetails),
               toggleAutomation: setAutomationAction.bind(null, lead.id, lead.automation === "active" ? "paused" : "active"),
               remove: deleteLeadAction.bind(null, lead.id),
+              recordConsent: recordConsentAction.bind(null, lead.id),
+              undoConsent: undoConsentAction.bind(null, lead.id),
             }}
           />
         </div>

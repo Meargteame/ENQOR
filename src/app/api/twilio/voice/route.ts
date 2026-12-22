@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     }
     const dialStatus = route.ring ? "no-forwarding" : route.dialStatus;
     const from = realCaller(org, p.From);
-    const { willText } = await recordMissedCall(org, { callSid: p.CallSid, from, to: p.To, dialStatus });
+    const { willText } = await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus });
     after(() => runDueJobs().catch(console.error));
     return twiml(missedCallReply(org, { willText, from, opening: dialStatus === "no-forwarding" ? "thanks" : "sorry" }));
   }
