@@ -738,7 +738,7 @@ describe("missed calls", () => {
     expect(db.rows("calls")).toHaveLength(2);
     expect(customerSms(id)).toHaveLength(1);
     expect(customerSms(id)[0].body).toContain("Sorry we missed your call");
-    expect(staffMsgs(id).some((m) => m.body.startsWith("Missed call from +15125550142"))).toBe(true);
+    expect(staffMsgs(id).some((m) => m.body.startsWith("Missed call from (512) 555-0142"))).toBe(true);
   });
 
   it("while texting awaits A2P approval: no text to the caller, staff alerted by email", async () => {

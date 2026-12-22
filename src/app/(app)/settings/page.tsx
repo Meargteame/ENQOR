@@ -71,12 +71,16 @@ const TIME_ZONES = [
 
 async function addBusiness(formData: FormData) {
   "use server";
+  const { user, membership } = await requireMember();
   const db = await userDb();
   const { data, error } = await db.rpc("create_organization", {
     p_name: String(formData.get("name") ?? "New business"),
     p_timezone: String(formData.get("timezone") ?? "America/New_York"),
   });
   if (error) throw new Error(error.message);
+  // Same person, same phone: without this their alerts for the new business are email only until they notice.
+  const { full_name, phone, notify_sms, notify_email } = membership;
+  await adminDb().from("memberships").update({ full_name, phone, notify_sms, notify_email }).eq("org_id", String(data)).eq("user_id", user.id);
   (await cookies()).set(ORG_COOKIE, String(data), { httpOnly: true, sameSite: "lax", path: "/" });
   redirect("/settings");
 }

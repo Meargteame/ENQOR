@@ -162,6 +162,8 @@ export async function sendWeeklySummaries(now = new Date()): Promise<number> {
     if (!resolveSettings(org.settings).weeklySummary.enabled) continue;
     const week = summaryWeek(now, org.timezone);
     if (!week) continue;
+    // A business that joined after that week ended has nothing in it: no "0 enquiries" as a welcome.
+    if (org.created_at && new Date(org.created_at) >= zonedInputToDate(`${week}T00:00`, org.timezone)!) continue;
     // Claim the week first: a duplicate insert means it already went (or is going) out.
     const { data: claim, error } = await adminDb().from("weekly_summaries").insert({ org_id: org.id, week }).select("id").single();
     if (error || !claim) continue;
