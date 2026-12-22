@@ -62,7 +62,9 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   if (scope) query = query.or(scope);
   if (q) {
     const term = q.replace(/[%,()]/g, "");
-    query = query.or(`name.ilike.%${term}%,phone.ilike.%${term}%,email.ilike.%${term}%`);
+    // Numbers are saved as +15125550100 but shown as (512) 555-0100, so match on the digits.
+    const digits = /[a-z@]/i.test(term) ? "" : term.replace(/\D/g, "");
+    query = query.or([`name.ilike.%${term}%`, `email.ilike.%${term}%`, digits.length >= 3 ? `phone.ilike.%${digits}%` : null].filter(Boolean).join(","));
   }
   let waitingQuery = db
     .from("leads")

@@ -8,7 +8,7 @@ import { APPT_LABEL, SERVICE_LABEL, SOURCE_LABEL, TASK_LABEL, type Appointment, 
 import type { OrgSettings } from "@/lib/settings";
 import { maybeSendWeeklySummaries } from "./summary";
 import { enqueue, expireQuotes, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
-import { customerEmailSender, describeTime, firstName, fmtVisitWindow, isBusinessOpen, isTextableNumber, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
+import { customerEmailSender, describeTime, firstName, fmtVisitWindow, formatUsPhone, isBusinessOpen, isTextableNumber, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
 import { captureError, heartbeat } from "@/lib/monitoring";
 import { findVoicemail, transcriptLine } from "./voicemail";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
@@ -143,9 +143,9 @@ function templateVars(org: Organization, settings: OrgSettings, lead: Lead, extr
   return {
     company: org.name,
     first_name: firstName(lead.name),
-    name: lead.name || lead.phone || lead.email || "Unknown caller",
+    name: lead.name || (lead.phone && formatUsPhone(lead.phone)) || lead.email || "Unknown caller",
     name_suffix: lead.name ? ` (${lead.name})` : "",
-    phone: lead.phone ?? (lead.source === "missed_call" ? "a withheld number" : ""),
+    phone: lead.phone ? formatUsPhone(lead.phone) : lead.source === "missed_call" ? "a withheld number" : "",
     service: SERVICE_LABEL[lead.service_type] ?? lead.service_type,
     source: SOURCE_LABEL[lead.source] ?? lead.source,
     urgency_word: lead.urgency === "emergency" ? "URGENT " : "",
@@ -570,7 +570,7 @@ async function slaCheck(job: Job, org: Organization, settings: OrgSettings, lead
       leadId: lead.id,
       severity: "warning",
       kind: chain === "reply" ? "reply_escalation" : "sla_escalation",
-      message: chain === "reply" ? `${lead.name || lead.phone || "A customer"} replied and hasn't had an answer.` : `${lead.name || lead.phone || "A lead"} has not been contacted.`,
+      message: chain === "reply" ? `${lead.name || (lead.phone && formatUsPhone(lead.phone)) || "A customer"} replied and hasn't had an answer.` : `${lead.name || (lead.phone && formatUsPhone(lead.phone)) || "A lead"} has not been contacted.`,
     });
   }
   await logEvent(lead, chain === "reply" ? "reply_unanswered" : level === 1 ? "sla_missed" : "sla_escalated", { level, to: step.to });

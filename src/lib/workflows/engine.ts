@@ -329,12 +329,16 @@ async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promis
     if (!existing.phone && phone) patch.phone = phone;
     if (!existing.email && email) patch.email = email;
     if (!existing.address && input.address) patch.address = input.address;
-    if (input.message) patch.message = existing.message ? `${existing.message}\n---\n${input.message}` : input.message;
+    // Matched by email but with another number: the lead keeps its number, and the team sees the new one.
+    const otherPhone = phone && existing.phone && phone !== existing.phone ? phone : null;
+    const said = [input.message, otherPhone ? `Also gave this number: ${formatUsPhone(otherPhone)}` : null].filter(Boolean).join("\n");
+    if (said) patch.message = existing.message ? `${existing.message}\n---\n${said}` : said;
     if (emergency && existing.urgency !== "emergency") patch.urgency = "emergency";
     if (!existing.customer_id) {
       patch.customer_id = await resolveCustomer(org.id, { name: input.name ?? existing.name, phone: phone ?? existing.phone, email: email ?? existing.email, address: input.address ?? existing.address });
     }
-    if (input.smsConsent && !existing.sms_consent) {
+    // A yes to texts is for the number it was given with, not for the one already on the lead.
+    if (input.smsConsent && !existing.sms_consent && !otherPhone) {
       Object.assign(patch, {
         sms_consent: true,
         sms_consent_at: now,
@@ -937,7 +941,7 @@ export async function handleInboundEmail(
   const { email, name } = parseEmailAddress(mail.from);
   if (!email) return { lead: null, duplicate: false };
   const body = stripQuotedReply(mail.text) || (mail.subject ?? "").trim();
-  const { data: inserted } = await adminDb()
+  const { data: inserted, error } = await adminDb()
     .from("messages")
     .upsert(
       {
@@ -945,7 +949,7 @@ export async function handleInboundEmail(
         direction: "inbound",
         channel: "email",
         audience: "customer",
-        to_addr: mail.to ?? org.email_from,
+        to_addr: mail.to ?? org.email_from ?? org.name, // never empty: some providers don't say who it was sent to
         from_addr: email,
         subject: mail.subject?.slice(0, 300) ?? null,
         body: body.slice(0, 10_000),
@@ -955,6 +959,8 @@ export async function handleInboundEmail(
       { onConflict: "provider_id", ignoreDuplicates: true },
     )
     .select("id");
+  // Not a repeat, just not saved: fail, so the provider sends it again instead of the email being lost.
+  if (error) throw new Error(`Could not record email: ${error.message}`);
   if (!inserted?.length) return { lead: null, duplicate: true }; // provider retry
   const messageId = inserted[0].id as string;
 
@@ -1655,6 +1661,14 @@ export async function rescheduleAppointment(appt: Appointment, startsAt: Date, e
   const next = { ...appt, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString() };
   if (next.starts_at === appt.starts_at && next.ends_at === appt.ends_at) return; // nothing moved (or a double submit)
   await adminDb().from("appointments").update({ starts_at: next.starts_at, ends_at: next.ends_at }).eq("id", appt.id);
+  // Drop what was queued for the old time. The runner would skip most of it, but not after a move away
+  // and back: the first round then matches the time again, and everyone hears twice.
+  await adminDb()
+    .from("jobs")
+    .update({ status: "cancelled", result: "visit moved" })
+    .eq("lead_id", appt.lead_id)
+    .eq("status", "pending")
+    .eq("payload->>appointmentId", appt.id);
   await logEvent({ id: appt.lead_id, org_id: appt.org_id }, "appointment_moved", { appointment: appt.id, from: appt.starts_at, to: next.starts_at }, "user", byUserId);
   await notifyTechnician(next, byUserId, appt.updated_at);
   await scheduleAppointmentMessages(next, { confirm: true, move: appt.updated_at });

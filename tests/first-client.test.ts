@@ -300,7 +300,7 @@ describe("4. only say a text was sent when it was", () => {
     await drain();
     const told = staffTexts().filter((b) => b.includes("wasn't delivered"));
     expect(told).toHaveLength(1);
-    expect(told[0]).toContain("that number can't get texts, it's probably a landline. Call them instead: +15125550142");
+    expect(told[0]).toContain("that number can't get texts, it's probably a landline. Call them instead: (512) 555-0142");
   });
 
   it("a bounced staff alert doesn't set off another one", async () => {

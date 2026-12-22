@@ -70,6 +70,19 @@ const str = (f: FormData, k: string) => {
   const v = f.get(k);
   return typeof v === "string" && v.trim() ? v.trim() : null;
 };
+/** A typed phone number, or null when left blank. A typo is refused: saving it as "no number" would lose it silently. */
+const phoneInput = (f: FormData, k: string) => {
+  const typed = str(f, k);
+  const phone = normalizePhone(typed);
+  if (typed && !phone) throw new UserError(`"${typed}" isn't a phone number. Enter all 10 digits, with the area code.`);
+  return phone;
+};
+const emailInput = (f: FormData, k: string) => {
+  const typed = str(f, k);
+  const email = normalizeEmail(typed);
+  if (typed && !email) throw new UserError(`"${typed}" isn't an email address.`);
+  return email;
+};
 /** Blank clears the sender; anything else must be "Name <address>" or an address. */
 const emailSenderInput = (raw: string | null) => {
   if (!raw) return null;
@@ -146,11 +159,12 @@ export async function switchOrg(formData: FormData) {
 // ---------------------------------------------------------------------------
 export async function createLeadManually(formData: FormData) {
   const { org, user } = await requireMember();
+  phoneInput(formData, "phone"); // checks only: the extension is kept from what was typed
   const service = str(formData, "service_type") as ServiceType | null;
   const { lead } = await captureEnquiry(org, {
     name: str(formData, "name"),
     phone: str(formData, "phone"),
-    email: str(formData, "email"),
+    email: emailInput(formData, "email"),
     message: str(formData, "message"),
     serviceType: service && SERVICE_TYPES.includes(service) ? service : null,
     source: "manual",
@@ -232,8 +246,8 @@ export async function updateLeadDetails(leadId: string, formData: FormData) {
   const service = str(formData, "service_type") as ServiceType | null;
   const patch = {
     name: str(formData, "name"),
-    phone: normalizePhone(str(formData, "phone")) ?? lead.phone,
-    email: str(formData, "email")?.toLowerCase() ?? null,
+    phone: phoneInput(formData, "phone") ?? lead.phone,
+    email: emailInput(formData, "email"),
     address: str(formData, "address"),
     service_type: service && SERVICE_TYPES.includes(service) ? service : lead.service_type,
     urgency: formData.get("urgency") === "emergency" ? "emergency" : "normal",
@@ -356,7 +370,7 @@ export async function saveBusinessSettings(formData: FormData) {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new UserError(`Quiet hours must be a time like 20:00 (got "${v}").`);
     return v;
   };
-  const officePhone = normalizePhone(str(formData, "office_phone"));
+  const officePhone = phoneInput(formData, "office_phone");
   const typedCallback = str(formData, "callback_phone");
   const callbackPhone = normalizePhone(typedCallback);
   if (typedCallback && !callbackPhone) throw new UserError(`"${typedCallback}" isn't a phone number we can ring. Enter the mobile with its area code.`);
@@ -398,7 +412,7 @@ export async function saveBusinessSettings(formData: FormData) {
       office_phone: officePhone,
       // Only the people running ENQOR assign texting numbers: the number decides which business
       // receives its calls and texts, so a business must not be able to claim one (FIX-LIST S-3).
-      sms_number: isOperator(ctx.user.email) ? normalizePhone(str(formData, "sms_number")) : org.sms_number,
+      sms_number: isOperator(ctx.user.email) ? phoneInput(formData, "sms_number") : org.sms_number,
       // The sender address must be on a domain verified in ENQOR's email account, which only we can set
       // up, and a free-text sender could borrow another business's domain, so only operators change it (L-7).
       email_from: isOperator(ctx.user.email) ? emailSenderInput(str(formData, "email_from")) : org.email_from,
@@ -435,7 +449,7 @@ export async function saveMember(userId: string, formData: FormData) {
   if (!isAdmin && userId !== user.id) throw new UserError("You can only edit your own alert settings.");
   const patch: Record<string, unknown> = {
     full_name: str(formData, "full_name"),
-    phone: normalizePhone(str(formData, "phone")),
+    phone: phoneInput(formData, "phone"),
     notify_sms: formData.get("notify_sms") === "on",
     notify_email: formData.get("notify_email") === "on",
     on_call: formData.get("on_call") === "on",
@@ -658,10 +672,10 @@ export async function simulateInboundSms(formData: FormData) {
 // ---------------------------------------------------------------------------
 export async function saveCustomer(customerId: string, formData: FormData) {
   const { org, user, membership } = await requireMember({ can: "editCustomers" });
-  const email = str(formData, "email")?.toLowerCase() ?? null;
+  const email = emailInput(formData, "email");
   const patch = {
     name: str(formData, "name"),
-    phone: normalizePhone(str(formData, "phone")),
+    phone: phoneInput(formData, "phone"),
     email,
     address: str(formData, "address"),
     equipment: str(formData, "equipment"),
