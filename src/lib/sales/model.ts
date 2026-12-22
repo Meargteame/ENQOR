@@ -3,7 +3,7 @@
  * CSV and HTML-backup import mapping, the morning digest text. No database access here.
  */
 
-import { CLIENT_HOLDS_PHONE_ACCOUNT, GUARANTEE_LINE, OFFER, PRICE_LINE, usd } from "@/lib/offer";
+import { CLIENT_HOLDS_PHONE_ACCOUNT, FIRST_PAYMENT_LINE, GUARANTEE_LINE, OFFER, PRICE_LINE, usd } from "@/lib/offer";
 
 export const STAGES = ["prospect", "emailed", "followed_up", "replied", "call_booked", "pilot", "paying", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -277,6 +277,8 @@ ${CLIENT_HOLDS_PHONE_ACCOUNT ? `3. We open your phone account together on a vide
 4.` : "3."} Turn on forwarding on your business phone, about 1 minute. You'll get the exact steps for your phone company.
 
 Missed calls and voicemails are caught from the day forwarding is on. Texting starts once US phone carriers approve your business, usually one to three weeks later.
+
+${FIRST_PAYMENT_LINE}
 
 There's no setup fee and no contract. ${GUARANTEE_LINE}
 

@@ -5,6 +5,7 @@ import {
   EXTRA_LOCATION_LINE,
   GUARANTEE_LINE,
   CLIENT_HOLDS_PHONE_ACCOUNT,
+  FIRST_PAYMENT_LINE,
   INCLUDED,
   NOT_INCLUDED,
   NO_SETUP_FEE_LINE,
@@ -27,7 +28,7 @@ const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
 
 const FAQ: Array<[string, string]> = [
   ["Is there really no setup fee?", `Yes. You pay ${PRICE_LINE} and nothing else to start. That covers your ENQOR number, normal use of calls and texts, and the registration with US phone carriers.${CLIENT_HOLDS_PHONE_ACCOUNT ? " The phone company bills you for those in your own account, and we take that amount off your next ENQOR invoice." : ""}`],
-  ["Do I pay before it works?", `You pay for the first month before we order your number and register your business. ${WAIT_LINE}`],
+  ["Do I pay before it works?", `You pay for the first month before we order your number and register your business. ${FIRST_PAYMENT_LINE} ${WAIT_LINE}`],
   ["How does the refund work?", `${GUARANTEE_LINE} The ${OFFER.guaranteeDays} days start when texting is switched on. We count the calls and tell you ourselves.`],
   ["Is there a contract?", "No. It's month to month. Stop whenever you like, and it runs to the end of the month you paid for."],
   ["Can I keep my number if I leave?", "Your business number never moves, so you just turn off forwarding. The number we text from is yours to keep too."],

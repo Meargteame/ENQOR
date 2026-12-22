@@ -8,7 +8,7 @@
  * No JSX in this file so the wording can be tested (tests/legal.test.ts).
  */
 
-import { GUARANTEE_LINE, OFFER, usd } from "@/lib/offer";
+import { FIRST_PAYMENT_LINE, GUARANTEE_LINE, OFFER, usd } from "@/lib/offer";
 
 export const PLACEHOLDERS = {
   company: "Meareg Teame Gebremeskel, doing business as ENQOR",
@@ -249,7 +249,8 @@ export const TERMS: LegalDoc = {
         p(`ENQOR costs ${usd(OFFER.monthly)} a month for one location and ${usd(OFFER.extraLocation)} a month for each extra location, in US dollars. There is no setup fee.`),
         ul(
           "You pay for each month in advance. We start setting up your number and your texting registration once your first payment has arrived.",
-          "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If you use your own phone-provider account, its charges are separate and we tell you before you pay.",
+          FIRST_PAYMENT_LINE,
+          "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If your phone-provider account is in your own name, the provider bills you for these, and we take that amount off your next invoice.",
           `Refund promise: ${GUARANTEE_LINE} The ${OFFER.guaranteeDays} days start when texting is switched on for your business. A request to stop texts does not count as a reply. The refund is the full first month's price for that location, returned the way you paid.`,
           "You can stop at any time. You keep the service until the end of the month you paid for, and we do not charge you again.",
         ),

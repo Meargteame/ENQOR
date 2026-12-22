@@ -50,6 +50,9 @@ export const STEPS: Array<{ title: string; when: string; detail: string }> = [
   { title: "Turn on forwarding", when: "1 minute", detail: "One short code or setting on your business phone, so calls you don't answer come to us. You keep your number." },
 ];
 
+/** When the second month is due, so nobody pays twice while carriers are still deciding. */
+export const FIRST_PAYMENT_LINE = `Your first payment covers the setup, the wait for approval and your first ${OFFER.guaranteeDays} days of texting. The next one is due after that.`;
+
 /** The same steps after payment, in a sentence. For answers and emails. */
 export const YOUR_PART = CLIENT_HOLDS_PHONE_ACCOUNT
   ? "Fill in one form, about 5 minutes. Open your phone account with us on one video call, about 20 minutes. Then turn on forwarding on your business phone, about 1 minute."
