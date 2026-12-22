@@ -254,7 +254,7 @@ export const TERMS: LegalDoc = {
           "You pay for each month in advance. We start setting up your number and your texting registration once your first payment has arrived.",
           FIRST_PAYMENT_LINE,
           "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If your phone-provider account is in your own name, the provider bills you for these, and we take that amount off your next invoice.",
-          "You can stop at any time. You keep the service until the end of the month you paid for, and we do not charge you again.",
+          "You can cancel at any time. ENQOR stops for your business as soon as you cancel, and we do not charge you again.",
         ),
         { p: "When we refund, and how to cancel:", link: { href: "/refunds", label: "Refund and Cancellation Policy" } },
       ],
@@ -408,7 +408,7 @@ export const REFUNDS: LegalDoc = {
     {
       id: "cancel",
       h: "Cancelling",
-      blocks: [p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}.`)],
+      blocks: [p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}. ENQOR stops for your business as soon as you cancel, so turn off call forwarding on your business phone first.`)],
     },
     {
       id: "contact",
