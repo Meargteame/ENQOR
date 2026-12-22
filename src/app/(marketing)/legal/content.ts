@@ -266,7 +266,7 @@ export const TERMS: LegalDoc = {
       h: "Ending the agreement",
       blocks: [
         ul(
-          "You can close your account at any time.",
+          "You can close your account at any time. If you have paid for the month, you keep ENQOR until that month ends.",
           "We may suspend or close an account for serious or repeated breaches of these terms, or for non-payment, with notice where reasonable.",
           "The parts about your data, liability and the general terms continue after the agreement ends.",
         ),
@@ -399,7 +399,10 @@ export const REFUNDS: LegalDoc = {
     {
       id: "cancel",
       h: "Cancelling",
-      blocks: [p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}.`)],
+      blocks: [
+        p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}.`),
+        p("You keep ENQOR until the end of the month you have paid for, and it stops before the next one. We do not charge you again. Apart from the first-month refund above, we do not refund part of a month."),
+      ],
     },
     {
       id: "contact",

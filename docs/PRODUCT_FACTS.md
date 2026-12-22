@@ -12,6 +12,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - $299 a month for one location, $149 a month for each extra location, no setup fee, month to month.
 - First month refunded if at least 10 calls from mobiles were missed in the first 30 days of texting and no missed caller
   replied (/refunds).
+- A client who cancels keeps ENQOR until the month they paid for ends, with no part-month refund (2026-12-22).
 
 ## Calls
 - Two ways to use it (Settings → Calls, 2026-12-19):
