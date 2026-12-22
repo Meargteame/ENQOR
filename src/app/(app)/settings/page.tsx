@@ -332,6 +332,18 @@ export default async function SettingsPage() {
                         />
                       </div>
                     </div>
+                    <div className="bg-white px-5 pt-4 pb-5">
+                      <Field
+                        label="Your other phone lines"
+                        name="own_numbers"
+                        defaultValue={(s.calls.ownNumbers ?? []).map((n) => fmtPhone(n)).join(", ")}
+                        placeholder="(512) 555-0111, (512) 555-0112"
+                        hint="Some phone systems forward a call showing one of your own lines instead of the caller's number. List them, separated by commas, and ENQOR won't text them. Your office phone is already covered."
+                      />
+                    </div>
+                    <RuleRow id="quiet_days" title="Warn when calls stop for" hint="Working days without a single call, in case your phone company dropped the forwarding. ENQOR support is told, and it shows on Activity. 0 turns it off.">
+                      <UnitInput id="quiet_days" name="quiet_days" min={0} defaultValue={s.calls.quietDays ?? 0} unit="days" />
+                    </RuleRow>
                     <div className="space-y-4 bg-white px-5 pt-4 pb-5">
                       <Field
                         label="Backup if ENQOR can't be reached"

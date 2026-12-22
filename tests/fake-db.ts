@@ -143,7 +143,8 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
   upsert(p: Row, opts: Row = {}) { this.op = "upsert"; this.payload = p; this.opts = opts; return this; }
   delete() { this.op = "delete"; return this; }
 
-  eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
+  // Also reads into JSON columns: "payload->lead->>id".
+  eq(c: string, v: unknown) { const path = c.split(/->>?/); this.filters.push((r) => path.reduce<any>((x, k) => x?.[k], r) === v); return this; } // eslint-disable-line @typescript-eslint/no-explicit-any
   neq(c: string, v: unknown) { this.filters.push((r) => r[c] !== v); return this; }
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
   is(c: string, v: null) { this.filters.push((r) => (r[c] ?? null) === v); return this; }

@@ -46,6 +46,9 @@ import { sendSms } from "@/lib/integrations/sms";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { UserError } from "@/lib/errors";
 import { env } from "@/lib/env";
+import { must } from "@/lib/supabase/must";
+import { captureError } from "@/lib/monitoring";
+import { realCaller } from "./call-screening";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -72,9 +75,9 @@ export async function loadOrgByKey(publicKey: string): Promise<Organization | nu
   return (data as Organization) ?? null;
 }
 
+/** Null only when the lead really isn't there (deleted). Throws when the database can't say. */
 export async function loadLead(leadId: string): Promise<Lead | null> {
-  const { data } = await adminDb().from("leads").select("*").eq("id", leadId).maybeSingle();
-  return (data as Lead) ?? null;
+  return (must(await adminDb().from("leads").select("*").eq("id", leadId).maybeSingle(), "the lead") as Lead) ?? null;
 }
 
 export function settingsOf(org: Organization): OrgSettings {
@@ -473,12 +476,15 @@ export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opt
 // ---------------------------------------------------------------------------
 // Phone events
 // ---------------------------------------------------------------------------
-type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean };
+type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean; ownLine?: boolean };
 
 /** `willText`: this call's text-back is on its way, so the caller may be told so. */
 type MissedCallResult = { lead: Lead | null; duplicate: boolean; willText: boolean };
 
 export async function recordMissedCall(org: Organization, call: MissedCall): Promise<MissedCallResult> {
+  // One of the business's own lines as caller ID says nothing about who called (see realCaller).
+  const from = call.simulated ? call.from : realCaller(org, call.from);
+  call = { ...call, from, ownLine: Boolean(call.from) && from !== call.from };
   const contact = isWithheldNumber(call.from) ? null : normalizePhone(call.from);
   return withContactLock(org.id, contact, () => recordMissedCallNow(org, call));
 }
@@ -495,6 +501,7 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
     .maybeSingle();
   const prior = existing as { id: string; lead_id: string | null; missed: boolean; dial_status: string | null } | null;
   if (prior?.missed && prior.lead_id) return { lead: null, duplicate: true, willText: false };
+  if (prior?.dial_status === LEAD_DELETED) return { lead: null, duplicate: true, willText: false };
   if (prior && !prior.missed && prior.dial_status === "completed") return { lead: null, duplicate: true, willText: false }; // answered
   const { data: inserted, error } = await adminDb()
     .from("calls")
@@ -564,16 +571,19 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
     }
   }
   await ensureCallbackTask(org, lead, callId);
-  await logEvent(lead, "missed_call", { dial_status: call.dialStatus, simulated: Boolean(call.simulated) }, "customer");
+  await logEvent(lead, "missed_call", { dial_status: call.dialStatus, simulated: Boolean(call.simulated), ...(call.ownLine ? { own_line: true } : {}) }, "customer");
 
   // One text-back per number per 2 hours, however many times they call.
   const bucket = Math.floor(Date.now() / (2 * HOUR));
-  const blocked = withheld || (await isOptedOut(org.id, from));
+  // If the opt-out list can't be read right now, queue the text (it's checked again when it's sent)
+  // but don't promise it to the caller.
+  const optedOut = withheld ? false : await isOptedOut(org.id, from).catch(() => null);
+  const blocked = withheld || optedOut === true;
   const textKey = `missed:${org.id}:${from}:${bucket}`;
   let willText = false;
   if (!blocked) {
     const { data: already } = await adminDb().from("jobs").select("id").eq("dedupe_key", textKey).maybeSingle();
-    willText = !already && canTextNow(org, lead);
+    willText = optedOut === false && !already && canTextNow(org, lead);
     await enqueue({
       orgId: org.id,
       leadId: lead.id,
@@ -617,6 +627,7 @@ export async function sweepUnfinishedCalls(olderThanMinutes = 5): Promise<number
   ]);
   let n = 0;
   for (const c of [...(ringing ?? []), ...(unlinked ?? [])] as Array<{ org_id: string; call_sid: string; from_number: string; to_number: string; dial_status: string | null }>) {
+    if (c.dial_status === LEAD_DELETED) continue; // its lead was deleted on purpose
     try {
       const org = await loadOrg(c.org_id);
       if (!org) continue;
@@ -642,15 +653,16 @@ async function leadHasCalls(leadId: string): Promise<boolean> {
 // ---------------------------------------------------------------------------
 // Inbound SMS and opt-outs
 // ---------------------------------------------------------------------------
+/** Throws when the list can't be read: never take "couldn't check" for "texts are fine". */
 export async function isOptedOut(orgId: string, phone: string): Promise<boolean> {
-  const { data } = await adminDb()
+  const res = await adminDb()
     .from("opt_outs")
     .select("phone")
     .eq("org_id", orgId)
     .eq("phone", phone)
     .eq("channel", "sms")
     .maybeSingle();
-  return Boolean(data);
+  return Boolean(must(res, "the opt-out list"));
 }
 
 /**
@@ -791,9 +803,23 @@ export async function handleInboundSms(
 
   const optOut = parseOptOut(msg.body);
   if (optOut === "stop") {
-    await adminDb()
-      .from("opt_outs")
-      .upsert({ org_id: org.id, phone: from, channel: "sms", source: msg.body.slice(0, 160) }, { onConflict: "org_id,phone,channel" });
+    // The one write that must not be lost quietly: try twice, and if it still fails, tell people.
+    const save = () =>
+      adminDb()
+        .from("opt_outs")
+        .upsert({ org_id: org.id, phone: from, channel: "sms", source: msg.body.slice(0, 160) }, { onConflict: "org_id,phone,channel" });
+    let { error: notSaved } = await save();
+    if (notSaved) ({ error: notSaved } = await save());
+    if (notSaved) {
+      await captureError(new Error(`Could not save an opt-out: ${notSaved.message}`), { kind: "server", route: "sms:opt-out", orgId: org.id });
+      await raiseAlert({
+        orgId: org.id,
+        leadId: lead?.id,
+        severity: "error",
+        kind: "opt_out_not_saved",
+        message: `${formatUsPhone(from)} asked not to be texted, but it couldn't be added to the opt-out list. Texts on their current leads are stopped. Contact ENQOR support so it's added before they call again.`,
+      });
+    }
     for (const l of (leads ?? []) as Lead[]) {
       await adminDb().from("leads").update({ automation: "stopped" }).eq("id", l.id);
       await cancelPendingJobs(l.id, { kinds: ["customer_message"] }, "customer opted out");
@@ -1350,6 +1376,80 @@ export async function recordReturnedCall(org: Organization, from: string, answer
 
 export async function addNote(lead: Lead, userId: string, note: string) {
   await logEvent(lead, "note", { note }, "user", userId);
+}
+
+export const VERBAL_CONSENT = "The customer told a team member that texts about their request are OK.";
+/** consent_source of a yes that a person on the team recorded: "staff:<their user id>". */
+export const staffConsent = (source: string | null | undefined) => (source?.startsWith("staff:") ? source.slice("staff:".length) : null);
+
+/**
+ * The customer told someone on the team that texts are OK. Follow-up and visit texts are skipped without
+ * a recorded yes (checked again at every send), so this is what lets them go out to a missed caller.
+ * Steps already skipped stay skipped; steps still to come will go. It never overrides an opt-out.
+ */
+export async function recordTextConsent(lead: Lead, userId: string) {
+  if (!lead.phone) throw new UserError("Add their phone number first.");
+  if (lead.automation === "stopped" || (await isOptedOut(lead.org_id, lead.phone))) {
+    throw new UserError("They opted out of texts, so only they can change that, by texting START to your number.");
+  }
+  if (lead.sms_consent) return;
+  const { error } = await adminDb()
+    .from("leads")
+    .update({ sms_consent: true, sms_consent_at: new Date().toISOString(), consent_text: VERBAL_CONSENT, consent_source: `staff:${userId}` })
+    .eq("id", lead.id);
+  if (error) throw new Error(`Could not record the consent: ${error.message}`);
+  await logEvent(lead, "consent_recorded", { by: "staff" }, "user", userId);
+}
+
+/** Takes back a yes that was recorded by mistake, or for a number that has since changed. */
+export async function clearTextConsent(lead: Lead, userId: string, reason: "undone" | "number_changed") {
+  if (!lead.sms_consent) return;
+  const { error } = await adminDb()
+    .from("leads")
+    .update({ sms_consent: false, sms_consent_at: null, consent_text: null, consent_source: null })
+    .eq("id", lead.id);
+  if (error) throw new Error(`Could not clear the consent: ${error.message}`);
+  await logEvent(lead, "consent_cleared", { reason }, "user", userId);
+}
+
+// ---------------------------------------------------------------------------
+// Deleting a lead (data-deletion requests)
+// ---------------------------------------------------------------------------
+/** dial_status of a missed call whose lead was deleted, so the stuck-call sweep doesn't bring it back. */
+export const LEAD_DELETED = "lead-deleted";
+
+/**
+ * Deletes a lead with everything attached to it (the database cascades to messages, events, jobs, visits,
+ * quotes and tasks). When it was this customer's only enquiry, their details go too: the customer record,
+ * the number on their calls, loose texts, and queued webhooks. With other enquiries still open the customer
+ * stays, and goes with the last one.
+ *
+ * The opt-out entry is always kept, or a deleted person could be texted again; only the number stays in it.
+ * Not reached from here: copies already sent to a CRM or webhook, recordings in the business's Twilio
+ * account, and the audit log. Every step can be repeated, so a failure part way is finished by trying again.
+ */
+export async function eraseLead(lead: Lead): Promise<{ customerErased: boolean }> {
+  const db = adminDb();
+  const others = lead.customer_id
+    ? (must(await db.from("leads").select("id").eq("org_id", lead.org_id).eq("customer_id", lead.customer_id).neq("id", lead.id).limit(1), "their other enquiries") as unknown[])
+    : [];
+  const samePhone = lead.phone
+    ? (must(await db.from("leads").select("id").eq("org_id", lead.org_id).eq("phone", lead.phone).neq("id", lead.id).limit(1), "their other enquiries") as unknown[])
+    : [];
+  const lastOne = !others?.length && !samePhone?.length;
+
+  must(await db.from("calls").update({ dial_status: LEAD_DELETED, ...(lastOne ? { from_number: "deleted" } : {}) }).eq("org_id", lead.org_id).eq("lead_id", lead.id).eq("missed", true), "their calls");
+  must(await db.from("webhook_deliveries").delete().eq("org_id", lead.org_id).eq("payload->lead->>id", lead.id), "queued webhooks");
+  if (lastOne) {
+    if (lead.phone) {
+      must(await db.from("calls").update({ from_number: "deleted" }).eq("org_id", lead.org_id).eq("from_number", lead.phone), "their calls");
+      must(await db.from("messages").delete().eq("org_id", lead.org_id).is("lead_id", null).eq("from_addr", lead.phone), "their texts");
+      must(await db.from("opt_outs").update({ source: "opted out" }).eq("org_id", lead.org_id).eq("phone", lead.phone), "the opt-out list");
+    }
+    if (lead.customer_id) must(await db.from("customers").delete().eq("id", lead.customer_id).eq("org_id", lead.org_id), "the customer record");
+  }
+  must(await db.from("leads").delete().eq("id", lead.id).eq("org_id", lead.org_id), "the lead");
+  return { customerErased: Boolean(lastOne && lead.customer_id) };
 }
 
 /** A staff member texts the customer from the dashboard. */

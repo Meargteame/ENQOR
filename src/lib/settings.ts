@@ -101,6 +101,14 @@ export interface OrgSettings {
      * TwiML Bin in the business's Twilio account). Null = VOICE_BACKUP_URL, or no backup.
      */
     backupUrl?: string | null;
+    /**
+     * The business's other phone lines. Some phone systems forward a call showing one of these instead
+     * of the caller's number; ENQOR must not text it, or file every caller under it as one lead.
+     * (The office phone and the ENQOR number are always recognised.)
+     */
+    ownNumbers?: string[];
+    /** Tell the people running ENQOR after this many working days without a call. 0 = never. */
+    quietDays?: number;
   };
   /**
    * Whether US carriers will deliver this business's texts yet. A newly connected Twilio number stays
@@ -145,7 +153,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   roi: { monthlyCost: null },
   staff: { allLeads: true, reports: true, closeLeads: true, editCustomers: true, deleteLeads: false },
   assignment: { mode: "off" },
-  calls: { mode: "ring_office", voicemail: true, callbackRing: true, callbackPhone: null, backupUrl: null },
+  calls: { mode: "ring_office", voicemail: true, callbackRing: true, callbackPhone: null, backupUrl: null, ownNumbers: [], quietDays: 3 },
   texting: { live: true },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "smells like gas", "smelling gas", "smell of gas", "gas odor", "gas leak", "leaking gas", "carbon monoxide", "co alarm", "co detector", "no hot water", "emergency", "urgent", "urgently"],
   templates: {
@@ -218,6 +226,8 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
       callbackRing: s.calls?.callbackRing !== false,
       callbackPhone: s.calls?.callbackPhone || null,
       backupUrl: s.calls?.backupUrl || null,
+      ownNumbers: Array.isArray(s.calls?.ownNumbers) ? s.calls.ownNumbers : [],
+      quietDays: s.calls?.quietDays ?? DEFAULT_SETTINGS.calls.quietDays,
     },
     texting: { live: s.texting?.live !== false },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },

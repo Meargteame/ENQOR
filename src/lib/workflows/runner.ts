@@ -1,5 +1,6 @@
 import "server-only";
 import { adminDb } from "@/lib/supabase/admin";
+import { must } from "@/lib/supabase/must";
 import { env } from "@/lib/env";
 import { sendSms, ProviderError } from "@/lib/integrations/sms";
 import { sendEmail } from "@/lib/integrations/email";
@@ -122,8 +123,8 @@ async function processJob(job: Job, org: Organization): Promise<Outcome> {
 // ---------------------------------------------------------------------------
 /** Loads the visit a job refers to; null when it was cancelled, finished or moved since the job was queued. */
 async function liveAppointment(job: Job): Promise<Appointment | null> {
-  const { data } = await adminDb().from("appointments").select("*").eq("id", job.payload.appointmentId ?? "").maybeSingle();
-  const appt = (data as Appointment) ?? null;
+  if (!job.payload.appointmentId) return null;
+  const appt = (must(await adminDb().from("appointments").select("*").eq("id", job.payload.appointmentId).maybeSingle(), "the visit") as Appointment) ?? null;
   if (!appt || appt.status !== "scheduled") return null;
   if (job.payload.startsAt && new Date(appt.starts_at).getTime() !== new Date(job.payload.startsAt).getTime()) return null;
   return appt;
@@ -161,18 +162,21 @@ function templateVars(org: Organization, settings: OrgSettings, lead: Lead, extr
  */
 async function automatedSmsInLast24h(leadId: string): Promise<number> {
   const since = new Date(Date.now() - 24 * 60 * MINUTE).toISOString();
-  const { data: sent } = await adminDb()
-    .from("messages")
-    .select("job_id")
-    .eq("lead_id", leadId)
-    .eq("direction", "outbound")
-    .eq("channel", "sms")
-    .eq("audience", "customer")
-    .eq("automated", true)
-    .gte("created_at", since);
+  const sent = must(
+    await adminDb()
+      .from("messages")
+      .select("job_id")
+      .eq("lead_id", leadId)
+      .eq("direction", "outbound")
+      .eq("channel", "sms")
+      .eq("audience", "customer")
+      .eq("automated", true)
+      .gte("created_at", since),
+    "the daily text limit",
+  );
   const ids = (sent ?? []).map((m) => m.job_id as string | null).filter((x): x is string => Boolean(x));
   if (!ids.length) return 0;
-  const { data: js } = await adminDb().from("jobs").select("id, payload").in("id", ids);
+  const js = must(await adminDb().from("jobs").select("id, payload").in("id", ids), "the daily text limit");
   return (js ?? []).filter((j) => ["followup", "quote_followup"].includes((j.payload as { purpose?: string } | null)?.purpose ?? "")).length;
 }
 
@@ -200,7 +204,7 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
   if (purpose === "quote_followup") {
     if (lead.status !== "quote_sent") return { kind: "skipped", result: "lead no longer at quote stage" };
     if (job.payload.quoteId) {
-      const { data: q } = await adminDb().from("quotes").select("status, responded_at").eq("id", job.payload.quoteId).maybeSingle();
+      const q = must(await adminDb().from("quotes").select("status, responded_at").eq("id", job.payload.quoteId).maybeSingle(), "the quote");
       if (!q) return { kind: "skipped", result: "quote deleted" };
       if (q.status !== "sent") return { kind: "skipped", result: `quote ${q.status}` };
       if (q.responded_at) return { kind: "skipped", result: "customer answered the quote" };
@@ -297,8 +301,7 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
 async function recipients(org: Organization, opts: { adminsOnly?: boolean; onCallOnly?: boolean }) {
   let q = adminDb().from("memberships").select("*").eq("org_id", org.id);
   if (opts.adminsOnly) q = q.in("role", ["owner", "admin"]);
-  const { data } = await q;
-  let people = (data ?? []) as Membership[];
+  let people = (must(await q, "the team") ?? []) as Membership[];
   if (opts.onCallOnly) {
     // The weekly schedule wins when it's on; otherwise the per-person "on call" switch.
     const scheduled = scheduledOnCall(new Date(), org.timezone, settingsOf(org).onCall);
@@ -323,14 +326,17 @@ async function resolveTarget(org: Organization, lead: Lead, to: string, open: bo
 
 /** Did someone on the team act on this lead after `since` (called, texted, changed status, took it, booked a visit)? */
 async function staffActedSince(leadId: string, since: string): Promise<boolean> {
-  const { data } = await adminDb()
-    .from("lead_events")
-    .select("type")
-    .eq("lead_id", leadId)
-    .eq("actor", "user")
-    .gte("created_at", since)
-    .in("type", ["contact_attempt", "manual_sms", "status_changed", "claimed", "appointment_booked"])
-    .limit(1);
+  const data = must(
+    await adminDb()
+      .from("lead_events")
+      .select("type")
+      .eq("lead_id", leadId)
+      .eq("actor", "user")
+      .gte("created_at", since)
+      .in("type", ["contact_attempt", "manual_sms", "status_changed", "claimed", "appointment_booked"])
+      .limit(1),
+    "whether someone answered",
+  );
   return Boolean(data?.length);
 }
 
@@ -394,8 +400,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   // Task reminders: skip if the task was done, deleted or moved since this reminder was scheduled.
   let task: Task | null = null;
   if (reason === "task_due") {
-    const { data: t } = await adminDb().from("tasks").select("*").eq("id", job.payload.taskId ?? "").maybeSingle();
-    task = (t as Task) ?? null;
+    task = job.payload.taskId ? ((must(await adminDb().from("tasks").select("*").eq("id", job.payload.taskId).maybeSingle(), "the task") as Task) ?? null) : null;
     if (!task || task.done_at) return { kind: "skipped", result: "task already done" };
     // A brand-new missed call is already on the response clock (new-lead + "not contacted yet" alerts).
     if (task.source === "missed_call" && !task.attempts && lead.status === "new" && !lead.first_human_contact_at) {

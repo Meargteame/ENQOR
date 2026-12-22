@@ -5,7 +5,7 @@ import { recordMissedCall, recordReturnedCall } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
 import { adminDb } from "@/lib/supabase/admin";
 import { normalizePhone } from "@/lib/workflows/rules";
-import { callbackPhone, classifyDial, clearAccepted, wasAccepted } from "@/lib/workflows/call-screening";
+import { callbackPhone, classifyDial, clearAccepted, realCaller, wasAccepted } from "@/lib/workflows/call-screening";
 import { resolveSettings } from "@/lib/settings";
 import { missedCallReply } from "@/lib/workflows/voicemail";
 
@@ -49,7 +49,8 @@ export async function POST(req: Request) {
   }
   // Someone pressed 1 but the call never connected (e.g. the caller hung up at that moment).
   if (accepted) await clearAccepted(org.id, p.CallSid);
+  const from = realCaller(org, p.From);
   const { willText } = await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus: outcome.reason });
   after(() => runDueJobs().catch(console.error));
-  return twiml(missedCallReply(org, { willText, from: p.From }));
+  return twiml(missedCallReply(org, { willText, from }));
 }

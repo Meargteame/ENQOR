@@ -14,6 +14,7 @@ import "server-only";
 import twilio from "twilio";
 import { env } from "@/lib/env";
 import { adminDb } from "@/lib/supabase/admin";
+import { must } from "@/lib/supabase/must";
 import { resolveSettings } from "@/lib/settings";
 import type { Lead, Organization } from "@/lib/types";
 import { isWithheldNumber, urgentReason } from "@/lib/workflows/rules";
@@ -84,7 +85,7 @@ async function leadForCall(orgId: string, callSid: string): Promise<Lead | null>
 }
 
 export async function findVoicemail(leadId: string, callSid: string): Promise<{ id: number; data: VoicemailData } | null> {
-  const { data } = await adminDb().from("lead_events").select("id, data").eq("lead_id", leadId).eq("type", "voicemail");
+  const data = must(await adminDb().from("lead_events").select("id, data").eq("lead_id", leadId).eq("type", "voicemail"), "the voicemail");
   const row = ((data ?? []) as Array<{ id: number; data: VoicemailData }>).find((e) => e.data?.call_sid === callSid);
   return row ?? null;
 }

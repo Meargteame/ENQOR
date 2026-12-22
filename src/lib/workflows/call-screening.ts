@@ -129,7 +129,7 @@ export async function returnCallPhone(org: Organization, p: { From?: string; Cal
   const { calls } = resolveSettings(org.settings);
   if (calls.mode !== "forwarded" || !calls.callbackRing || p.ForwardedFrom || isWithheldNumber(p.From)) return null;
   const from = normalizePhone(p.From);
-  if (!from) return null;
+  if (!from || isOwnLine(org, from)) return null;
   try {
     const target = await callbackPhone(org);
     if (!target || target === from) return null;
@@ -178,14 +178,21 @@ export async function callbackPhone(org: Pick<Organization, "id" | "office_phone
   return null;
 }
 
+type OwnLines = { office_phone: string | null; sms_number: string | null; settings?: Organization["settings"] | null };
+
+/** Is this one of the business's own lines: the office, the ENQOR number, or one listed in Settings → Calls? */
+export function isOwnLine(org: OwnLines, number: string | undefined | null): boolean {
+  const n = normalizePhone(number);
+  if (!n) return false;
+  return [org.office_phone, org.sms_number, ...(resolveSettings(org.settings).calls.ownNumbers ?? [])].some((x) => normalizePhone(x) === n);
+}
+
 /**
  * Some phone systems forward a call showing the business's own number as the caller ID. Texting that
  * "caller" would text the business itself, so treat it like a withheld number (lead + alert, no text).
  */
-export function realCaller(org: { office_phone: string | null; sms_number: string | null }, from: string | undefined): string {
-  const n = normalizePhone(from);
-  if (n && (n === normalizePhone(org.office_phone) || n === normalizePhone(org.sms_number))) return "anonymous";
-  return from ?? "";
+export function realCaller(org: OwnLines, from: string | undefined): string {
+  return isOwnLine(org, from) ? "anonymous" : from ?? "";
 }
 
 export const RINGING = "ringing";

@@ -16,7 +16,7 @@ Do these in order. Each step says what to check. `docs/DEPLOY.md` has the longer
 
 ## 2. Run all migrations
 
-There are 23 files in `supabase/migrations/`. They must run **in filename order**.
+There are 24 files in `supabase/migrations/`. They must run **in filename order**.
 
 - With the Supabase CLI (easiest):
   ```
@@ -25,9 +25,11 @@ There are 23 files in `supabase/migrations/`. They must run **in filename order*
   supabase db push
   ```
   If `supabase link` complains about a missing config, run `supabase init` first.
-- Without the CLI: open **SQL Editor**, paste `enqor-all-migrations.sql` (one folder up from the repo: all 23 files in order) and run it once. Or paste each file in filename order (`20261202000000_init.sql` first, `20261219000100_sales_crm.sql` last).
+- Without the CLI: open **SQL Editor**, paste `enqor-all-migrations.sql` (one folder up from the repo; if you made it before 2026-12-22, add the newest file to the end) and run it once. Or paste each file in filename order (`20261202000000_init.sql` first, `20261222000000_no_client_reads.sql` last).
 
 **Already live and only adding the sales CRM?** Run just `supabase/migrations/20261219000100_sales_crm.sql` in the SQL Editor (it creates the five private `sales_*` tables behind `/crm`).
+
+**Already live from before 2026-12-22?** Run just `supabase/migrations/20261222000000_no_client_reads.sql`. It removes signed-in users' direct read access to the tables, which the app never uses. It changes no data, can run before or after the deployment, and the file ends its notes with how to undo it. Afterwards sign in and open Leads: everything should look the same.
 
 **Check:** **Table Editor** lists `organizations`, `leads`, `jobs`, `opt_outs`, `error_groups`, `system_status`, `ops_actions`, `webhook_endpoints`, `integration_credentials`, `rate_limits`, `contact_locks`, `invitations` and `sales_companies`, and every table shows **RLS enabled**.
 
@@ -117,11 +119,12 @@ Each business uses **its own** Twilio account and connects it to ENQOR in one st
 1. Sign in at `/login` with your own email (the one in `OPS_ADMIN_EMAILS`). On `/onboarding`, create the customer's business; you become its owner.
 2. **Integrations → Twilio → Connect** (step 6.2), then **Settings → Business:** enter the office phone that calls should ring. In **Settings → Calls**:
    - **Mobile to ring** (keep-your-number mode): enter the customer's mobile. Left empty it rings the *owner's* mobile from Team, and until you hand over ownership that is you.
+   - **Your other phone lines:** list the customer's other numbers, so a forwarded call that shows one of them isn't texted.
    - **Backup if ENQOR can't be reached:** in the customer's Twilio, create a TwiML Bin with the text shown there, paste its address and save. Then check the number in Twilio shows it under "Primary handler fails". Businesses connected before this existed: do the same.
 3. **Settings → Team:** add the customer as **Admin**. They get an email with a link to `/login`, where they ask for a sign-in link.
 4. **Public sign-up: kept ON (owner decision, 2026-12-19).** Anyone can create an account and a business. To close it later: Supabase → **Authentication → Sign In / Providers → "Allow new users to sign up"** → off (team members added in Settings still get in).
 5. Send a test enquiry from the business's form (`/f/<key>`, shown in Settings) and check it appears.
-6. Once A2P is approved: call the Twilio number from a mobile that isn't in Team, don't answer at the office, and check the text-back arrives. In keep-your-number mode, call the main number instead, then ring the texting number back and check the mobile rings and 1 connects you. (Texts from a number in Team are saved as team notes, not customers.)
+6. Once A2P is approved: call the Twilio number from a mobile that isn't in Team, don't answer at the office, and check the text-back arrives. In keep-your-number mode, call the main number instead, check that the lead shows the number you called from (if its history says "the phone system showed one of your own numbers", ask the phone company to pass the caller's number on), then ring the texting number back and check the mobile rings and 1 connects you. (Texts from a number in Team are saved as team notes, not customers.)
 
 ## 8. Tell me "done"
 
