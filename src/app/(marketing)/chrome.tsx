@@ -60,7 +60,7 @@ export function SiteHeader() {
           <Link href="/login" className="sq-btn sq-btn-soft bar-login">
             Log in
           </Link>
-          <Link href="/login" className="sq-btn sq-btn-dark">
+          <Link href="/#start" className="sq-btn sq-btn-dark">
             Get started
           </Link>
           <button
@@ -123,7 +123,7 @@ export function SiteFooter() {
         <nav className="foot-col" aria-label="Account">
           <h3>Account</h3>
           <Link href="/login">Log in</Link>
-          <Link href="/login">Get started</Link>
+          <Link href="/#start">Get started</Link>
         </nav>
       </div>
       <div className="wrap foot-base">

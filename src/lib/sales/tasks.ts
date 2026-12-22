@@ -29,10 +29,10 @@ export const DEFAULT_TASKS: Array<{ key: string; section: string; title: string;
   { key: "tiktok", section: "social", title: "Create an ENQOR TikTok and post the TikTok video", how: "enqor-tiktok.mp4. Add trending music at low volume under the voice." },
   { key: "linkedin", section: "social", title: "Fill in your LinkedIn profile (Founder, ENQOR)" },
 
-  { key: "s-pay", section: "setup", title: "Once: decide how clients pay you, and add the link", how: "A payment link from whatever takes your US payments. Put it in Vercel as PAYMENT_LINK_URL and in the “After the call” email." },
+  { key: "s-pay", section: "setup", title: "Once: decide how clients pay you", how: "Start with an invoice and a bank transfer, once a lawyer or your bank confirms which account you can use. A payment page can come later: put its link in Vercel as PAYMENT_LINK_URL and clients see a Pay button." },
   { key: "s-phone", section: "setup", title: "Once: settle who holds the phone accounts", how: "docs/ONBOARDING.md has both ways. ENQOR can hold them only with a US company and Twilio's approval. Until then each client's account is opened with them, in their name." },
   { key: "s-baseline", section: "setup", title: "On the first call: write down their numbers", how: "Ask: how many calls do you miss in a busy week? What's an average job worth? Fill both in on their company page. You'll compare after month one." },
-  { key: "s-signup", section: "setup", title: "When the first month arrives: press “Open their setup”", how: "On their company page. It opens their account and emails them the one form. Check your bank or payment account first." },
+  { key: "s-signup", section: "setup", title: "Send the invoice, then open their setup when it's paid", how: "On their company page: press “I sent the invoice”, and when the money is in your account, “Open their setup”. That opens their account and emails them the one form." },
   { key: "s-twilio", section: "setup", title: "Phone account: open it with them on one short call", how: "Skip this if ENQOR holds the accounts. They share their screen, sign up with their own details and card, and you guide every click. About 20 minutes." },
   { key: "s-connect", section: "setup", title: "Connect the phone account in ENQOR", how: "Integrations → Accounts → Twilio, on the same call. Texting starts off, waiting for approval. That's expected." },
   { key: "s-safety", section: "setup", title: "Limit texts to the US and turn on fraud protection", how: "In Twilio: Geo permissions, US only. SMS Pumping Protection on." },

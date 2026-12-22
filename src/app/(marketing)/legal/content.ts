@@ -8,6 +8,8 @@
  * No JSX in this file so the wording can be tested (tests/legal.test.ts).
  */
 
+import { GUARANTEE_LINE, OFFER, usd } from "@/lib/offer";
+
 export const PLACEHOLDERS = {
   company: "Meareg Teame Gebremeskel, doing business as ENQOR",
   supportEmail: "support@enqor.site",
@@ -57,7 +59,7 @@ export const PRIVACY: LegalDoc = {
         p("When you call, text, email or fill in a request form for one of these businesses, we handle the following on that business's behalf:"),
         ul(
           "What you give us: your name, phone number, email, address or ZIP code, the service you need, and your message.",
-          "Calls: the number you called from, the number you called, the time, how long it lasted, and whether it was answered. We do not record calls.",
+          "Calls: the number you called from, the number you called, the time, how long it lasted, and whether it was answered. We do not record calls. If you choose to leave a voicemail, that message is recorded and written out for the business.",
           "Texts and emails: the messages you send, the messages sent to you about your request, and whether they were delivered.",
           "Text-message consent: if you tick the consent box on a request form, we store the exact wording you agreed to, the time, and the page you were on.",
           "Opt-outs: if you reply STOP (or tell us in plain words not to text you), we record it and stop automatic texts to you.",
@@ -87,6 +89,7 @@ export const PRIVACY: LegalDoc = {
         ul(
           "Account details: name, work email, phone number, your role, and your notification settings.",
           "Business settings: business name, time zone, opening hours, phone numbers, message wording, team and on-call schedule.",
+          "Texting registration: your legal business name, address, EIN and the contact person you name. We send these to our phone provider to register your business with US phone carriers. The EIN is stored encrypted and deleted once the registration is approved.",
           "Connected accounts: if you save your own Twilio or email-provider details, the secret parts are stored encrypted and only the last 4 characters are shown again. API keys are stored only as a one-way hash.",
           "Activity: a log of important changes (settings, team, deletions) and of the automatic messages we send for you, so you can see what happened and why.",
           "Technical data: sign-in records, and error reports when something breaks, so we can fix it.",
@@ -242,7 +245,15 @@ export const TERMS: LegalDoc = {
     {
       id: "fees",
       h: "Fees",
-      blocks: [p("During the pilot, the fees and any trial period are whatever we agreed with you in writing. Charges from your own messaging provider, if you use your own account, are separate.")],
+      blocks: [
+        p(`ENQOR costs ${usd(OFFER.monthly)} a month for one location and ${usd(OFFER.extraLocation)} a month for each extra location, in US dollars. There is no setup fee.`),
+        ul(
+          "You pay for each month in advance. We start setting up your number and your texting registration once your first payment has arrived.",
+          "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If you use your own phone-provider account, its charges are separate and we tell you before you pay.",
+          `Refund promise: ${GUARANTEE_LINE} The ${OFFER.guaranteeDays} days start when texting is switched on for your business. A request to stop texts does not count as a reply. The refund is the full first month's price for that location, returned the way you paid.`,
+          "You can stop at any time. You keep the service until the end of the month you paid for, and we do not charge you again.",
+        ),
+      ],
     },
     {
       id: "availability",

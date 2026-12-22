@@ -30,7 +30,7 @@ export default async function SetupPage() {
           {view.link ? (
             <a href={view.link} target="_blank" rel="noopener noreferrer" className="btn-primary mt-5 inline-flex h-11 px-6">Pay for the first month</a>
           ) : (
-            <p className="mt-3 text-[15px] text-muted">We&rsquo;ll send you the payment link by email.</p>
+            <p className="mt-3 text-[15px] text-muted">Your invoice comes by email. Pay it the way it says there.</p>
           )}
           <p className="mt-4 text-[14px] text-muted">Already paid? We&rsquo;ll email you as soon as it reaches us, and the form opens here.</p>
         </div>

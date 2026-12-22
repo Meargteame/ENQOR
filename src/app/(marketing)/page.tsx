@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import { Calculator, Cases, Dock, Icon, Platform, SignupForm } from "./live";
+import { GUARANTEE_LINE, PRICE_LINE, SUPPORT_LINE, WAIT_LINE } from "@/lib/offer";
+import { Calculator, Cases, Dock, Icon, Platform, StartForm } from "./live";
 import "./home.css";
 
 export const metadata: Metadata = {
@@ -15,7 +16,7 @@ const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
 /* ------------------------------------------------------------------ data */
 
 const WORKS_WITH = [
-  { icon: "phone", name: "Your office phone", note: "Rings for 20 seconds first. Press 1 to take the call" },
+  { icon: "phone", name: "Your office phone", note: "Keep your number. It rings first, as it does today" },
   { icon: "form", name: "Your website form", note: "A hosted enquiry page, or your own form posts to us" },
   { icon: "chat", name: "Text messages", note: "Inbound texts become leads with a reply already sent" },
   { icon: "mail", name: "Email", note: "Alerts for your team. Forward your inbox to turn emails into leads" },
@@ -29,7 +30,7 @@ const WAITING = [
 ];
 
 const RULES: Array<[string, string, string]> = [
-  ["ring", "20 s", "Your office phone rings first, every time"],
+  ["ring", "You first", "Your own phone always rings before we step in"],
   ["alarm", "10 min", "Callback target for urgent jobs, at any hour"],
   ["clock", "15 min", "Normal target, counted only in open hours"],
   ["moon", "8 PM–8 AM", "Quiet hours: follow-ups wait for morning"],
@@ -41,7 +42,23 @@ const URGENT_WORDS = DEFAULT_SETTINGS.emergencyKeywords.slice(0, 6).join(", ");
 const FAQ: Array<[string, string]> = [
   [
     "Do I need a new phone number?",
-    "Yes, one local number on your own Twilio account, for your van, website and ads. We help you set it up. It rings your existing office phone for 20 seconds; if nobody picks up, the caller gets a text from your business name.",
+    "No. You keep your number, and it rings first as it does today. Your phone company sends us only the calls you don't answer, and the caller gets a text from your business name. That text comes from a second local number, which we set up for you.",
+  ],
+  [
+    "What do I have to do?",
+    "Fill in one form, which takes about 5 minutes, and turn on forwarding on your business phone, about 1 minute. We do the rest: the number, your hours and messages, and the texting registration.",
+  ],
+  [
+    "When does it start working?",
+    `${WAIT_LINE} Until then, your team gets an email for each missed call.`,
+  ],
+  [
+    "Can I get my money back?",
+    `${GUARANTEE_LINE} There's no contract, so you can also stop at any time.`,
+  ],
+  [
+    "Who helps me if something looks wrong?",
+    `${SUPPORT_LINE} Tell us what to change and we do it for you.`,
   ],
   [
     "Will it text customers at night?",
@@ -74,7 +91,7 @@ const FAQ: Array<[string, string]> = [
 ];
 
 /* ------------------------------------------------------- process scene */
-/* One missed call, drawn: the office phone rings out its 20 seconds, a text
+/* One missed call, drawn: the office phone rings out, a text
    flies to the caller, a teammate's phone lights up, the callback clock runs.
    CSS animates it; the static styles are the final frame (reduced motion). */
 
@@ -108,7 +125,7 @@ function SceneSvg({ vertical }: { vertical?: boolean }) {
       <path d={path} className="hm-ps-path" />
       <path d={path} className="hm-ps-flow" />
 
-      {/* 1 · the office phone rings for 20 seconds */}
+      {/* 1 · the office phone rings out */}
       <g transform={tr(st[0])}>
         <g className="hm-ps-waves">
           <path d="M40 -18 A 26 26 0 0 1 40 18" />
@@ -187,13 +204,13 @@ function SceneSvg({ vertical }: { vertical?: boolean }) {
 
 function ProcessScene() {
   const steps: Array<[string, string]> = [
-    ["Rings 20 s", "your office phone first"],
+    ["Rings out", "on your own phone"],
     ["Text to the caller", "within seconds"],
     ["Team alerted", "with a call-back link"],
     ["Clock starts", "15 business min"],
   ];
   return (
-    <figure className="hm-ps" aria-label="Illustration: a call rings the office for 20 seconds, the caller gets a text, the team is alerted and the callback clock starts.">
+    <figure className="hm-ps" aria-label="Illustration: a call rings the office and nobody answers, the caller gets a text, the team is alerted and the callback clock starts.">
       <SceneSvg />
       <SceneSvg vertical />
       <ol className="hm-ps-labels">
@@ -236,9 +253,9 @@ export default function Home() {
             ENQOR texts back the callers your office misses, alerts your team and keeps a clock on the callback. Built for heating and cooling companies.
           </p>
           <div id="hm-hero-cta" className="hm-hero-cta hm-in" style={d(320)}>
-            <Link href="/login" className="sq-btn sq-btn-dark sq-btn-lg">
+            <a href="#start" className="sq-btn sq-btn-dark sq-btn-lg">
               Get started
-            </Link>
+            </a>
             <a href="#how" className="hm-tlink arrow">
               See how it works
             </a>
@@ -357,8 +374,8 @@ export default function Home() {
           </div>
           <div className="hm-meet-bar">
             <div>
-              <p className="hm-h3">Set up with our help</p>
-              <p className="muted">Sign in with an emailed link, name your business, set your hours. We help register your number for business texting, which carriers take one to three weeks to approve. Calls keep ringing your office as they do today.</p>
+              <p className="hm-h3">We set it up. You do two short things</p>
+              <p className="muted">Fill in one form, about 5 minutes, and turn on forwarding on your phone, about 1 minute. We register you for business texting, which carriers usually take one to three weeks to approve. Your calls keep ringing you first.</p>
             </div>
             <a href="#start" className="sq-btn sq-btn-dark sq-btn-lg">
               Get started
@@ -421,7 +438,7 @@ export default function Home() {
       </section>
 
       {/* Calculator ------------------------------------------------------ */}
-      <section className="hm-sec" aria-labelledby="hm-calc-h">
+      <section id="calculator" className="hm-sec" aria-labelledby="hm-calc-h">
         <div className="hm-frame">
           <header className="hm-head hm-head-split">
             <h2 id="hm-calc-h" className="hm-h2" data-reveal>
@@ -485,13 +502,13 @@ export default function Home() {
             Set it up before the next cold snap
           </h2>
           <p className="hm-hero-sub" data-reveal style={d(80)}>
-            Enter your work email. We&apos;ll send a sign-in link, no password. Name your business and set your hours, and we&apos;ll help you register your number for texting.
+            {PRICE_LINE}, with no setup fee and no contract. Tell us where to reach you, and a person will answer your questions and get you going.
           </p>
           <div className="hm-close-form" data-reveal style={d(140)}>
-            <SignupForm />
+            <StartForm />
           </div>
           <Link href="/pricing" className="hm-tlink arrow" data-reveal style={d(200)}>
-            Or see pricing first
+            Or see what&apos;s included first
           </Link>
         </div>
       </section>

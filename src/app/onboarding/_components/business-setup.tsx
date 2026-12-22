@@ -43,7 +43,7 @@ const Title = () => (
     <h1 className="mt-3 text-[40px] leading-[1.02] tracking-[-0.025em] text-balance text-white sm:text-[48px]" style={{ fontWeight: 500 }}>
       Set up your business
     </h1>
-    <p className="mt-4 text-[17px] leading-[1.55] text-white/65">Name it and pick its time zone. Hours, numbers and your team come next, in Settings.</p>
+    <p className="mt-4 text-[17px] leading-[1.55] text-white/65">Name it and pick its time zone. ENQOR is set up for you after the first payment, so there is little left to do here.</p>
   </>
 );
 
@@ -51,7 +51,7 @@ const Title = () => (
 const PLAN: Array<[string, string]> = [
   ["Your business", "Name and time zone"],
   ["Business hours", "So after-hours callers get the right reply"],
-  ["Phone numbers", "Your texting number and the office line"],
+  ["Phone numbers", "We set these up for you after the first payment"],
   ["Team and alerts", "Who hears about new enquiries, and who's on call"],
   ["Your enquiry form", "A link to share, or connect your website"],
 ];
@@ -78,7 +78,7 @@ export function SetupRail({ action }: { action: Action }) {
             </li>
           ))}
         </ol>
-        <p className="mt-6 hidden text-[13px] text-white/45 lg:block">Steps 2 to 5 are in Settings, each with a sensible default you can change later.</p>
+        <p className="mt-6 hidden text-[13px] text-white/45 lg:block">Already talked to us? Use the sign-in link in our email instead. Your account is waiting there.</p>
       </div>
       <Fields action={action} />
     </div>

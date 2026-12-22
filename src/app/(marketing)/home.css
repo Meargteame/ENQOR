@@ -367,7 +367,10 @@
 .lp .hm-close-form { margin-top: 36px; width: 100%; max-width: 560px; margin-bottom: 26px; }
 .lp .hm-haze-close .hm-haze-a { top: 48%; }
 .lp .hm-haze-close .hm-haze-d { top: 40%; }
-.lp .hm-signup { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.lp .hm-start { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: min(560px, 100%); margin-inline: auto; text-align: left; }
+.lp .hm-start label { display: block; padding: 0 0 6px 4px; font-size: 14px; font-weight: 500; }
+.lp .hm-start .hm-signup-in { width: 100%; }
+.lp .hm-start-wide { grid-column: 1 / -1; }
 .lp .hm-signup-in {
   flex: 1 1 260px; height: 46px; padding: 0 20px; border-radius: 999px; border: 0; background: #fff; font: inherit; font-size: 15.5px; color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--line); /* taste-skill-ignore: input edge */
@@ -376,7 +379,6 @@
 .lp .hm-signup-in:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px rgb(20 80 230 / 0.15); /* taste-skill-ignore: focus ring */ }
 .lp .hm-err { flex-basis: 100%; color: var(--hot); font-size: 14px; }
 .lp .hm-done { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 24px; border-radius: 16px; background: #fff; }
-.lp .hm-textbtn { border: 0; background: none; padding: 4px 0; font: inherit; font-size: 14px; color: var(--green-text); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 .lp main:has(.hm) + .foot { margin-top: 0; }
 
 /* ----------------------------------------------------------------- dock */
@@ -493,7 +495,7 @@
   .lp .hm-bub { font-size: 14px; padding: 12px 14px; }
   .lp .hm-calc-card { padding: 22px; }
   .lp .hm-close-h { font-size: 34px; }
-  .lp .hm-signup .sq-btn { flex: 1 1 100%; }
+  .lp .hm-start { grid-template-columns: 1fr; }
   .lp .hm-dock { bottom: max(12px, env(safe-area-inset-bottom)); }
   .lp .hm-dock-a { padding: 8px 18px 8px 20px; gap: 12px; }
   .lp .hm-orb-dock { width: 32px; height: 32px; }

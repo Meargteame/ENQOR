@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PRICE_LINE } from "@/lib/offer";
 import "./features.css";
 import { AckSwitch, PillarNav, ReportFrag } from "./live";
 
@@ -88,9 +89,9 @@ const CONTROLS: Array<{ t: string; p: string; v: React.ReactNode }> = [
     v: <span className="badge">2 businesses</span>,
   },
   {
-    t: "Demo mode",
-    p: "Try every workflow safely. Texts and emails are written to the lead's history instead of being sent.",
-    v: <span className="badge badge-ok">Logged, not sent</span>,
+    t: "Changes done for you",
+    p: "Want different words, hours or people on call? Tell us at any hour. A person replies within one hour and makes the change.",
+    v: <span className="badge badge-ok">24/7</span>,
   },
 ];
 
@@ -150,7 +151,7 @@ export default function FeaturesPage() {
               follow-up. Run by your hours and your rules.
             </p>
             <div className="ft-act">
-              <Link href="/login" className="sq-btn sq-btn-dark sq-btn-lg arrow">
+              <Link href="/#start" className="sq-btn sq-btn-dark sq-btn-lg arrow">
                 Get started
               </Link>
               <Link href="/pricing" className="sq-btn sq-btn-soft sq-btn-lg">
@@ -234,7 +235,7 @@ export default function FeaturesPage() {
             />
             <Rows
               rows={[
-                ["Missed-call text-back", "Calls ring your office for 20 seconds, and your team presses 1 to take them. If nobody does, or voicemail picks up, the caller gets a text from your business name at once."],
+                ["Missed-call text-back", "Your phone rings as it does today. If nobody answers, your phone company sends the call to us and the caller gets a text from your business name at once."],
                 ["Inbound texts", "A text to your business number becomes a lead, message attached, ready for a reply."],
                 ["Hosted form and API", "Each business gets an enquiry page, plus an endpoint your existing website form can post to."],
                 ["No duplicates", "A repeat call or form from the same phone or email within 30 days joins the open lead."],
@@ -258,7 +259,7 @@ export default function FeaturesPage() {
                     <span className="mono faint">Tue</span>
                   </div>
                   <p className="ft-sys">
-                    <span className="mono">9:40:00 PM</span> Call rang 20 s · not answered
+                    <span className="mono">9:40:00 PM</span> Call rang out · not answered
                   </p>
                   <p className="sms sms-out">
                     Hi, this is Northside Heating &amp; Air. Sorry we missed your call! How can we help? Reply here or
@@ -655,12 +656,12 @@ export default function FeaturesPage() {
               Answer tonight&apos;s calls
             </h2>
             <p className="lead faint">
-              Sign in with an emailed link, name your business, set your hours. Demo mode lets you try it before a single
-              text goes out.
+              You fill in one form, about 5 minutes, and turn on forwarding on your phone, about 1 minute. We do the
+              rest. {PRICE_LINE}, with no setup fee.
             </p>
           </div>
           <div className="ft-close-act" data-reveal style={d(80)}>
-            <Link href="/login" className="sq-btn sq-btn-light sq-btn-lg arrow">
+            <Link href="/#start" className="sq-btn sq-btn-light sq-btn-lg arrow">
               Get started
             </Link>
             <Link href="/trust" className="sq-btn sq-btn-ghost sq-btn-lg">

@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useId, useRef, useState } from "react";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { guessServiceType, renderTemplate } from "@/lib/workflows/rules";
-import { browserDb } from "@/lib/supabase/client";
+import { CALC_DEFAULTS } from "@/lib/offer";
+import { requestCallAction } from "./start-action";
 
 const COMPANY = "Northside Heating & Air";
 const T = DEFAULT_SETTINGS.templates;
@@ -123,11 +124,11 @@ function Node({ children, icon, className = "" }: { children: React.ReactNode; i
   );
 }
 
-/** Capture, gradient half: 20 seconds of ringing, then the text-back. */
+/** Capture, gradient half: the phone rings out, then the text-back. */
 function VisRing() {
   const ticks = Array.from({ length: 20 }, (_, i) => i);
   return (
-    <div className="hm-vis" role="img" aria-label="Example: the office phone rings for 20 seconds, nobody answers, and the caller gets a text.">
+    <div className="hm-vis" role="img" aria-label="Example: the office phone rings, nobody answers, and the caller gets a text.">
       <Chip dot="hot" className="hm-at hm-at-ring1">
         Missed call · (614) 555-0143 · 9:40 PM
       </Chip>
@@ -136,8 +137,8 @@ function VisRing() {
           <rect key={i} x={20 + i * 24} y={i % 2 ? 46 : 38} width="10" height={i % 2 ? 28 : 44} rx="5" className="hm-tick" style={{ animationDelay: `${i * 70}ms` }} />
         ))}
         <circle cx="500" cy="60" r="7" className="hm-pt" />
-        <text x="20" y="112" className="hm-axis">0 s</text>
-        <text x="476" y="112" className="hm-axis">20 s</text>
+        <text x="20" y="112" className="hm-axis">Ringing</text>
+        <text x="500" y="112" textAnchor="end" className="hm-axis">No answer</text>
       </svg>
       <div className="hm-bub hm-bub-w hm-at hm-at-ring2" data-ui>
         <i className="hm-from" aria-hidden>NH</i>
@@ -291,7 +292,7 @@ const PILLARS: Pillar[] = [
     id: "capture",
     name: "Capture",
     tone: "peach",
-    a: ["Missed-call text-back", "Calls ring your office for 20 seconds. If nobody answers, the caller gets a text from your business name within seconds."],
+    a: ["Missed-call text-back", "Your phone rings as it does today. If nobody answers, the call comes to us and the caller gets a text from your business name within seconds."],
     b: ["Calls, texts and web forms", "Inbound texts, a hosted enquiry page and your own website form all land as leads in one list."],
     c: ["No duplicates", "A second call or form from the same number or email within 30 days joins the open lead."],
     VisA: VisRing,
@@ -427,7 +428,7 @@ const CASES: Case[] = [
     body: "The caller gets a text from your business name at once. Their reply lands in your on-call tech's texts, not in tomorrow's voicemail.",
     when: "Tue · 9:04 PM",
     lines: [
-      { who: "sys", t: "9:04 PM", text: "Missed call · rang the office for 20 s" },
+      { who: "sys", t: "9:04 PM", text: "Missed call · nobody picked up" },
       { who: "out", t: "9:04 PM", text: renderTemplate(T.missed_call_sms, { company: COMPANY, when: "tomorrow at 8:00 AM" }) },
       { who: "in", t: "9:05 PM", text: "Furnace quit, no heat and two kids in the house. Can someone come tonight?" },
       { who: "sys", t: "9:05 PM", text: "Reply forwarded to your team · automation paused" },
@@ -608,9 +609,9 @@ const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
 export function Calculator() {
   const uid = useId();
-  const [calls, setCalls] = useState(12);
-  const [value, setValue] = useState(450);
-  const [share, setShare] = useState(60);
+  const [calls, setCalls] = useState<number>(CALC_DEFAULTS.callsPerWeek);
+  const [value, setValue] = useState<number>(CALC_DEFAULTS.jobValue);
+  const [share, setShare] = useState<number>(CALC_DEFAULTS.sharePct);
   const clamp = (n: number, lo: number, hi: number) => (Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo);
 
   const perWeek = calls * (share / 100) * value;
@@ -654,7 +655,7 @@ export function Calculator() {
             </span>
           </div>
           <div className="seg hm-seg" role="group" aria-label="Common job values">
-            {[150, 450, 900, 6000].map((v) => (
+            {[150, 400, 900, 6000].map((v) => (
               <button key={v} type="button" aria-pressed={value === v} onClick={() => setValue(v)}>
                 {money(v)}
               </button>
@@ -699,67 +700,58 @@ export function Calculator() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sign-up: real magic-link sign-in                                    */
+/* Get started: the request goes to a person                           */
 /* ------------------------------------------------------------------ */
-export function SignupForm() {
-  const [email, setEmail] = useState("");
-  const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
-  const [error, setError] = useState("");
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    // Landing-only deploy (no Supabase keys yet): say so instead of failing.
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      setError("Sign-ups open soon. Please check back shortly.");
-      setState("error");
-      return;
-    }
-    setState("sending");
-    const { error } = await browserDb().auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
-    });
-    if (error) {
-      setError(error.message);
-      setState("error");
-    } else setState("sent");
-  }
-
-  if (state === "sent") {
+export function StartForm() {
+  const [state, action, busy] = useActionState(requestCallAction, {});
+  if (state.ok) {
     return (
       <div className="hm-done" role="status">
-        <p className="hm-h3">Check your email</p>
-        <p>
-          We sent a sign-in link to <b>{email}</b>. Open it in this browser, then name your business and set your hours.
-        </p>
-        <button type="button" className="hm-textbtn" onClick={() => setState("idle")}>
-          Use a different email
-        </button>
+        <p className="hm-h3">Thanks, we have it</p>
+        <p>A person will email you to answer your questions and set up a short call. Nothing starts and nothing is charged before you say so.</p>
       </div>
     );
   }
-
   return (
-    <form className="hm-signup" onSubmit={submit}>
-      <label htmlFor="signup-email" className="sr-only">
-        Work email
-      </label>
-      <input
-        id="signup-email"
-        type="email"
-        required
-        autoComplete="email"
-        placeholder="you@company.com"
-        className="hm-signup-in"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-      />
-      <button type="submit" className="sq-btn sq-btn-dark sq-btn-lg" disabled={state === "sending"}>
-        {state === "sending" ? "Sending…" : "Email me a sign-in link"}
+    <form
+      className="hm-start"
+      onSubmit={(e) => {
+        // Sent by hand so a refused form keeps what was typed.
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        startTransition(() => action(fd));
+      }}
+    >
+      <div>
+        <label htmlFor="st-name">Your name</label>
+        <input id="st-name" name="name" required maxLength={80} autoComplete="name" className="hm-signup-in" />
+      </div>
+      <div>
+        <label htmlFor="st-company">Company</label>
+        <input id="st-company" name="company" required maxLength={120} autoComplete="organization" className="hm-signup-in" />
+      </div>
+      <div>
+        <label htmlFor="st-email">Work email</label>
+        <input id="st-email" name="email" type="email" required maxLength={200} autoComplete="email" className="hm-signup-in" />
+      </div>
+      <div>
+        <label htmlFor="st-phone">Phone</label>
+        <input id="st-phone" name="phone" type="tel" required maxLength={40} autoComplete="tel" className="hm-signup-in" />
+      </div>
+      <div className="hm-start-wide">
+        <label htmlFor="st-note">Anything we should know? (optional)</label>
+        <input id="st-note" name="note" maxLength={500} autoComplete="off" className="hm-signup-in" />
+      </div>
+      <div className="sr-only" aria-hidden>
+        <label htmlFor="st-url">Leave this empty</label>
+        <input id="st-url" name="website_url" tabIndex={-1} autoComplete="off" />
+      </div>
+      <button type="submit" className="sq-btn sq-btn-dark sq-btn-lg hm-start-wide" disabled={busy}>
+        {busy ? "Sending…" : "Get started"}
       </button>
-      {state === "error" ? (
-        <p role="alert" className="hm-err">
-          {error}
+      {state.problem ? (
+        <p role="alert" className="hm-err hm-start-wide">
+          {state.problem}
         </p>
       ) : null}
     </form>
@@ -819,7 +811,7 @@ export function Dock() {
       <a href="#start" className="hm-dock-a" tabIndex={show ? 0 : -1}>
         <span className="hm-dock-t">
           <b>Get started with ENQOR</b>
-          <span>We help you set it up</span>
+          <span>We do the setup for you</span>
         </span>
         <span className="hm-dock-arrow" aria-hidden>→</span>
       </a>

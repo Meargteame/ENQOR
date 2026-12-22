@@ -8,6 +8,18 @@ Lead capture and follow-up for heating and cooling (HVAC) companies. Every enqui
 website form, manual entry) becomes a lead with a reply already sent, the team alerted, and a callback
 clock running. Runs in the browser (desktop and phone). Sign-in is by emailed magic link, no password.
 
+## The offer and the setup (2026-12-22)
+- One plan, set up for the client: $299 a month for one location, $149 for each extra location, no setup fee, US only.
+  All wording and numbers come from `src/lib/offer.ts`.
+- Refund promise: at least 10 calls from mobiles missed in the first 30 days of texting and no caller replies = the
+  first month back. The CRM page counts both (`src/lib/onboarding/guarantee.ts`). A STOP isn't a reply.
+- Support: 24/7, a person replies within one hour. That's a promise people keep, not software.
+- The client pays, fills in one form (about 5 minutes) and turns on forwarding (about 1 minute). They keep their number.
+- Nothing is bought before the operator marks the first payment as received.
+- With `PHONE_ACCOUNTS=managed` ENQOR opens the phone account, gets the number and registers texting by itself. Until
+  then the operator does it with the client on a call, in the client's own Twilio account. Don't say "you never see
+  Twilio" on a page while that's the case.
+
 ## Calls
 - Two ways to use it (Settings → Calls, 2026-12-19):
   - **Customers call the ENQOR number** (default): calls ring the office phone first, as below.

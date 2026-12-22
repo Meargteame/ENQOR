@@ -35,7 +35,7 @@ export const GUARANTEE_LINE = `If at least ${OFFER.guaranteeMinCalls} calls from
 /** What the client does, start to finish. The site says this instead of "no setup". */
 export const STEPS: Array<{ title: string; when: string; detail: string }> = [
   { title: "See it work", when: "2 minutes", detail: "Follow a missed call from the first ring to the booked job, on our home page. Then ask us anything." },
-  { title: "Pay for the first month", when: "2 minutes", detail: `${usd(OFFER.monthly)}, by a secure payment link. There's no setup fee and no contract.` },
+  { title: "Pay for the first month", when: "2 minutes", detail: `${usd(OFFER.monthly)}. We send you an invoice. There's no setup fee and no contract.` },
   { title: "Fill in one form", when: "About 5 minutes", detail: "Your business details, your hours and who gets urgent calls. We set up the number, the messages and the texting registration from it." },
   { title: "Turn on forwarding", when: "1 minute", detail: "One short code or setting on your business phone, so calls you don't answer come to us. You keep your number." },
 ];

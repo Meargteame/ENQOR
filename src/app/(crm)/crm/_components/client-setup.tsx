@@ -1,12 +1,12 @@
 import { SubmitButton } from "@/components/submit-button";
 import { Badge, fmtPhone } from "@/components/ui";
-import { OFFER } from "@/lib/offer";
+import { OFFER, usd } from "@/lib/offer";
 import { CARRIERS } from "@/lib/onboarding/forwarding";
 import { checkGuarantee, type GuaranteeCheck } from "@/lib/onboarding/guarantee";
 import { phoneRoute } from "@/lib/onboarding/provision";
 import { loadSetup, type Step } from "@/lib/onboarding/store";
 import type { Company } from "@/lib/sales/model";
-import { reopenFormAction, retrySetupAction } from "../actions";
+import { invoiceSentAction, reopenFormAction, retrySetupAction } from "../actions";
 import { Panel, fmtDay } from "./bits";
 import { OpenClientForm } from "./company-client";
 
@@ -35,7 +35,8 @@ export async function ClientSetupPanel({ c, today }: { c: Company; today: string
   const setup = c.org_id ? await loadSetup(c.org_id).catch(() => null) : null;
   const guarantee = c.org_id && c.pilot_start ? await checkGuarantee(c.org_id, c.pilot_start, today).catch(() => null) : null;
   const managed = phoneRoute() === "managed";
-  const badge = !c.paid_since ? <Badge>Not paid yet</Badge> : !setup || setup.formOpen ? <Badge tone="warning">Waiting for their form</Badge> : setup.status === "needs_you" ? <Badge tone="warning">Needs you</Badge> : null;
+  const invoiced = Boolean(c.setup?.invoiced);
+  const badge = !c.paid_since ? <Badge>{invoiced ? "Invoice sent" : "Not paid yet"}</Badge> : !setup || setup.formOpen ? <Badge tone="warning">Waiting for their form</Badge> : setup.status === "needs_you" ? <Badge tone="warning">Needs you</Badge> : null;
 
   return (
     <Panel title="Client setup" aside={badge}>
@@ -45,8 +46,16 @@ export async function ClientSetupPanel({ c, today }: { c: Company; today: string
             <p className="text-muted">
               {c.paid_since && c.org_id
                 ? `Paid ${fmtDay(c.paid_since)}. The form was sent and isn't filled in yet.`
-                : "When the first month arrives, press this. It opens their account and emails them the one form. Nothing is bought before that."}
+                : invoiced
+                  ? "When the money is in your account, press this. It opens their account and emails them the one form."
+                  : `Send them an invoice for ${usd(c.price ?? OFFER.monthly)} first. Nothing is bought, and no form is sent, before it's paid.`}
             </p>
+            {!c.paid_since && !invoiced ? (
+              <form action={invoiceSentAction}>
+                <input type="hidden" name="id" value={c.id} />
+                <SubmitButton pending="Saving…" className="btn-secondary btn-sm">I sent the invoice</SubmitButton>
+              </form>
+            ) : null}
             <OpenClientForm id={c.id} today={c.paid_since ?? today} resend={Boolean(c.paid_since && c.org_id)} />
           </>
         ) : (

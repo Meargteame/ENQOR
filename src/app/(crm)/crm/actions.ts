@@ -12,7 +12,7 @@ import { userDb } from "@/lib/supabase/server";
 import { openClientSetup } from "@/lib/onboarding/open-client";
 import { advanceSetup } from "@/lib/onboarding/provision";
 import { reopenForm, retrySetup } from "@/lib/onboarding/store";
-import { EDITABLE, QUICK_LOGS, SETUP_STEPS, addDays, cleanInput, csvToCompanies, isStage, type Company, type QuickLog } from "@/lib/sales/model";
+import { EDITABLE, QUICK_LOGS, SETUP_STEPS, addDays, cleanInput, localDate, csvToCompanies, isStage, type Company, type QuickLog } from "@/lib/sales/model";
 
 export type FormResult = { ok?: boolean; text?: string; at?: number };
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -154,6 +154,18 @@ export async function openClientAction(_prev: FormResult, fd: FormData): Promise
   } catch (e) {
     return { ok: false, text: e instanceof Error ? e.message : "That didn't work. Try again.", at: Date.now() };
   }
+}
+
+/** Marked by hand, so it works with any way of paying: the invoice is out, now wait for the money. */
+export async function invoiceSentAction(fd: FormData) {
+  const op = await requireOperator();
+  const id = str(fd, "id");
+  const c = isId(id) ? await data.getCompany(id) : null;
+  if (!c || c.paid_since) return;
+  const s = await data.getSettings();
+  await data.updateCompany(id, { setup: { ...c.setup, invoiced: true }, next_date: addDays(localDate(new Date(), s.timezone), 3) });
+  await data.logActivity(id, "setup", `Invoice sent for the first month, $${c.price ?? OFFER.monthly}`, op.email);
+  done();
 }
 
 export async function retrySetupAction(fd: FormData) {

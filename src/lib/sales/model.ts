@@ -271,7 +271,7 @@ Not interested? Just reply "no" and I won't email again.`,
 
 Thanks for your time today. Here's how to start:
 
-1. Pay for the first month, ${usd(OFFER.monthly)}: [payment link]
+1. Pay for the first month, ${usd(OFFER.monthly)}. The invoice is attached, or I'll send it today.
 2. Fill in one form, about 5 minutes. I'll email it as soon as the payment arrives. Have your IRS letter with your EIN next to you.
 3. Turn on forwarding on your business phone, about 1 minute. You'll get the exact steps for your phone company.
 
@@ -329,7 +329,7 @@ You've had a week of missed-call texts. Is anything confusing, or worded differe
 
 Your first month of texting is done. ENQOR caught [Y] missed calls, [R] callers texted back, and [Z] became booked jobs (about $[amount]).
 
-Your next month is due on [date]: [payment link]
+Your next month is due on [date]. The invoice is attached.
 
 If something should work better for you, tell me and we'll sort it out.
 

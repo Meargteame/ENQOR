@@ -1,99 +1,6 @@
 "use client";
-import Link from "next/link";
 import { useId, useState } from "react";
-
-export type Plan = {
-  id: string;
-  name: string;
-  forWhom: string;
-  monthly: number;
-  unit: string;
-  cta: string;
-  recommended?: boolean;
-  features: string[];
-};
-
-export type Pricing = {
-  annualMonthsFree: number;
-  plans: Plan[];
-};
-
-const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
-
-/** Annual price shown as a per-month figure: (12 - free months) / 12. */
-const perMonth = (p: Plan, annual: boolean, free: number) => (annual ? (p.monthly * (12 - free)) / 12 : p.monthly);
-
-export function Plans({ pricing }: { pricing: Pricing }) {
-  const [annual, setAnnual] = useState(false);
-  const free = pricing.annualMonthsFree;
-  return (
-    <div className="pc-plans">
-      <div className="pc-bill" data-reveal style={{ "--d": "140ms" } as React.CSSProperties}>
-        <div className="seg" role="group" aria-label="Billing period">
-          <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>
-            Monthly
-          </button>
-          <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)}>
-            Annual
-          </button>
-        </div>
-        <span className={`badge ${annual ? "badge-ok" : ""}`}>{free} months free on annual</span>
-      </div>
-
-      <div className="pc-cards">
-        {pricing.plans.map((p, i) => {
-          const price = perMonth(p, annual, free);
-          return (
-            <article
-              key={p.id}
-              className={`pc-plan${p.recommended ? " pc-plan-rec" : ""}`}
-              data-reveal
-              style={{ "--d": `${200 + i * 80}ms` } as React.CSSProperties}
-              aria-labelledby={`plan-${p.id}`}
-            >
-              <header className="pc-plan-head">
-                <div className="pc-plan-name">
-                  <h3 id={`plan-${p.id}`} className="h-sm">
-                    {p.name}
-                  </h3>
-                  {p.recommended ? <span className="badge badge-dark">Recommended</span> : null}
-                </div>
-                <p className="muted">{p.forWhom}</p>
-              </header>
-              <div className="pc-price">
-                <p>
-                  <span className="pc-amt num" key={`${p.id}-${annual}`}>
-                    {usd(price)}
-                  </span>
-                  <span className="pc-unit">{p.unit}</span>
-                </p>
-                <p className="small faint num">
-                  {annual
-                    ? `${usd(p.monthly * (12 - free))} billed yearly${p.unit.includes("location") ? " per location" : ""}`
-                    : "Billed monthly"}
-                </p>
-              </div>
-              <Link
-                href="/login"
-                className={`sq-btn sq-btn-lg arrow pc-cta ${p.recommended ? "sq-btn-dark" : "sq-btn-soft"}`}
-              >
-                {p.cta}
-              </Link>
-              <ul className="pc-feats">
-                {p.features.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-            </article>
-          );
-        })}
-      </div>
-      <p className="small faint pc-note" data-reveal style={{ "--d": "420ms" } as React.CSSProperties}>
-        Texts and calls go through your own Twilio account and are billed by Twilio at cost. Prices in US dollars. Launch prices are still being set and may change.
-      </p>
-    </div>
-  );
-}
+import { CALC_DEFAULTS, OFFER, usd } from "@/lib/offer";
 
 function Slider({
   label,
@@ -141,18 +48,17 @@ function Slider({
   );
 }
 
-export function Calculator({ pricing }: { pricing: Pricing }) {
-  const [calls, setCalls] = useState(10);
-  const [job, setJob] = useState(400);
-  const [lost, setLost] = useState(30);
-  const [planId, setPlanId] = useState(pricing.plans.find((p) => p.recommended)?.id ?? pricing.plans[0].id);
-  const plan = pricing.plans.find((p) => p.id === planId) ?? pricing.plans[0];
+/** Set against the one plan. The first numbers are on the low side. */
+export function Calculator() {
+  const [calls, setCalls] = useState<number>(CALC_DEFAULTS.callsPerWeek);
+  const [job, setJob] = useState<number>(CALC_DEFAULTS.jobValue);
+  const [lost, setLost] = useState<number>(CALC_DEFAULTS.sharePct);
 
   const callsMonth = (calls * 52) / 12;
   const jobsLost = callsMonth * (lost / 100);
   const atRisk = jobsLost * job;
-  const breakEven = Math.max(1, Math.ceil(plan.monthly / job));
-  const ratio = atRisk > 0 ? Math.min(100, (plan.monthly / atRisk) * 100) : 100;
+  const breakEven = Math.max(1, Math.ceil(OFFER.monthly / job));
+  const ratio = atRisk > 0 ? Math.min(100, (OFFER.monthly / atRisk) * 100) : 100;
 
   return (
     <div className="pc-calc">
@@ -184,18 +90,6 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
           onChange={setLost}
           format={(v) => `${v}%`}
         />
-        <div className="pc-field">
-          <span className="pc-field-lab" id="calc-plan">
-            Compare with
-          </span>
-          <div className="seg pc-seg-night" role="group" aria-labelledby="calc-plan">
-            {pricing.plans.map((p) => (
-              <button key={p.id} type="button" aria-pressed={p.id === planId} onClick={() => setPlanId(p.id)}>
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
 
       <div className="pc-calc-out" aria-live="polite">
@@ -211,10 +105,10 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
         </div>
         <div className="pc-out-row pc-out-split">
           <div>
-            <p className="faint">{plan.name} plan</p>
+            <p className="faint">ENQOR, one location</p>
             <p className="pc-out-mid num">
-              {usd(plan.monthly)}
-              <span className="faint">{plan.unit}</span>
+              {usd(OFFER.monthly)}
+              <span className="faint"> a month</span>
             </p>
           </div>
           <div>
@@ -225,7 +119,7 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
             </p>
           </div>
         </div>
-        <p className="small faint">Estimate from your numbers. Uses 52 weeks a year and monthly plan prices.</p>
+        <p className="small faint">Estimate from your numbers. It uses 52 weeks a year.</p>
       </div>
     </div>
   );
