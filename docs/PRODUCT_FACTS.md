@@ -8,6 +8,11 @@ Lead capture and follow-up for heating and cooling (HVAC) companies. Every enqui
 website form, manual entry) becomes a lead with a reply already sent, the team alerted, and a callback
 clock running. Runs in the browser (desktop and phone). Sign-in is by emailed magic link, no password.
 
+## Price (2026-12-22)
+- $299 a month for one location, $149 a month for each extra location, no setup fee, month to month.
+- First month refunded if at least 10 calls from mobiles were missed in the first 30 days of texting and no missed caller
+  replied (/refunds).
+
 ## Calls
 - Two ways to use it (Settings → Calls, 2026-12-19):
   - **Customers call the ENQOR number** (default): calls ring the office phone first, as below.

@@ -8,9 +8,7 @@
 
 /* ---------------------------------------------------------------- plans */
 .lp .pc-plans { margin-top: 56px; }
-.lp .pc-bill { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-bottom: 24px; }
-.lp .pc-bill .badge { transition: background-color 0.2s, color 0.2s; }
-.lp .pc-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.lp .pc-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .lp .pc-plan {
   display: flex; flex-direction: column; gap: 28px; padding: 28px; background: #fff;
   border: 1px solid var(--line); border-radius: var(--r);

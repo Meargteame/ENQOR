@@ -6,60 +6,44 @@ import { Calculator, Plans, type Pricing } from "./plans";
 export const metadata: Metadata = {
   title: { absolute: "Pricing · ENQOR" },
   description:
-    "Plans for heating and cooling companies: missed-call text-back, urgent sorting, callback reminders and follow-ups. One business, a whole team, or several locations on one account.",
+    "ENQOR is $299 a month for one location and $149 for each extra one, with no setup fee. Missed-call text-back, urgent sorting, callback reminders and follow-ups for heating and cooling companies.",
 };
 
-// SAMPLE PRICES — confirm before launch
+// Agreed by the owner on 2026-12-22: one plan, no setup fee, month to month.
 const PRICING: Pricing = {
-  annualMonthsFree: 2,
   plans: [
     {
-      id: "starter",
-      name: "Starter",
-      forWhom: "One shop, one number, a small crew.",
-      monthly: 79,
+      id: "one",
+      name: "One location",
+      forWhom: "Everything ENQOR does, for your whole team.",
+      monthly: 299,
       unit: "/mo",
-      cta: "Start with Starter",
+      note: "Month to month, no setup fee",
+      main: true,
       features: [
-        "1 business, 1 number on your Twilio account",
-        "Up to 3 team members",
+        "Unlimited team members",
         "Missed-call text-back from your business name",
         "Texts and website forms in one lead list",
         "Urgent sorting for no-heat and no-cooling jobs",
         "Callback clock, reminders and escalation",
         "24-hour follow-up text for unreached leads",
-      ],
-    },
-    {
-      id: "pro",
-      name: "Pro",
-      forWhom: "A full office with techs, dispatch and quotes out.",
-      monthly: 149,
-      unit: "/mo",
-      recommended: true,
-      cta: "Start with Pro",
-      features: [
-        "Everything in Starter",
-        "Unlimited team members",
-        "Owner, admin and staff roles",
         "Quote follow-up: text, email, text over 7 days",
         "Reports: booked value, recovered, lost reasons",
-        "Median first reply and time to a person",
       ],
     },
     {
-      id: "multi",
-      name: "Multi-location",
-      forWhom: "Several businesses or branches on one account.",
-      monthly: 119,
-      unit: "/mo per location",
-      cta: "Start with Multi-location",
+      id: "extra",
+      name: "Each extra location",
+      forWhom: "Another branch or business on the same account.",
+      monthly: 149,
+      unit: "/mo",
+      note: "Added to the first location, no setup fee",
       features: [
-        "Everything in Pro, for each location",
+        "Everything in the first location",
         "Several businesses on one sign-in",
-        "Own number, hours and team per location",
-        "Own urgent keywords and templates per location",
-        "Reports for each location",
+        "Its own number, hours and team",
+        "Its own urgent keywords and templates",
+        "Its own reports",
       ],
     },
   ],
@@ -67,65 +51,63 @@ const PRICING: Pricing = {
 
 const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
 
-type Cell = boolean | string;
-type Row = [feature: string, starter: Cell, pro: Cell, multi: Cell];
-
-const texts = "Billed by Twilio at cost";
+type Cell = true | string;
+type Row = [feature: string, value: Cell];
 
 const COMPARE: Array<{ group: string; rows: Row[] }> = [
   {
     group: "Capture",
     rows: [
-      ["Phone number on your own Twilio account", "1", "1", "1 per location"],
-      ["Rings your office phone for 20 seconds first", true, true, true],
-      ["Instant text-back on missed calls from mobile numbers", true, true, true],
-      ["Inbound texts become leads", true, true, true],
-      ["Hosted enquiry page and website form endpoint", true, true, true],
-      ["Repeat enquiries merged for 30 days", true, true, true],
+      ["Phone number on your own Twilio account", "1 per location"],
+      ["Rings your office phone for 20 seconds first", true],
+      ["Instant text-back on missed calls from mobile numbers", true],
+      ["Inbound texts become leads", true],
+      ["Hosted enquiry page and website form endpoint", true],
+      ["Repeat enquiries merged for 30 days", true],
     ],
   },
   {
     group: "Respond",
     rows: [
-      ["Urgent sorting with editable keywords", true, true, true],
-      ["Gas safety line on urgent replies", true, true, true],
-      ["Text or email acknowledgement by open, closed, urgent", true, true, true],
-      ["Customer replies forwarded to the team", true, true, true],
-      ["Editable message templates", true, true, true],
+      ["Urgent sorting with editable keywords", true],
+      ["Gas safety line on urgent replies", true],
+      ["Text or email acknowledgement by open, closed, urgent", true],
+      ["Customer replies forwarded to the team", true],
+      ["Editable message templates", true],
     ],
   },
   {
     group: "Follow up",
     rows: [
-      ["Callback clock: 15 open minutes, 10 for urgent", true, true, true],
-      ["Reminder at target, escalation 30 minutes later", true, true, true],
-      ["Claim a lead to stop reminders for everyone else", true, true, true],
-      ["Follow-up text after 24 hours if nobody reached them", true, true, true],
-      ["Quote sequence: text 24 h, email 72 h, text 7 days", false, true, true],
-      ["Quiet hours, no Sundays, one follow-up text a day", true, true, true],
-      ["STOP and plain-language opt-out", true, true, true],
+      ["Callback clock: 15 open minutes, 10 for urgent", true],
+      ["Reminder at target, escalation 30 minutes later", true],
+      ["Claim a lead to stop reminders for everyone else", true],
+      ["Follow-up text after 24 hours if nobody reached them", true],
+      ["Quote sequence: text 24 h, email 72 h, text 7 days", true],
+      ["Quiet hours, no Sundays, one follow-up text a day", true],
+      ["STOP and plain-language opt-out", true],
     ],
   },
   {
     group: "Measure",
     rows: [
-      ["Full message and event history on every lead", true, true, true],
-      ["Reports over 7, 30 and 90 days", false, true, true],
-      ["Booked and recovered-by-follow-up value", false, true, true],
-      ["Missed calls called back or replied", false, true, true],
-      ["Enquiries by source, reasons for lost leads", false, true, true],
+      ["Full message and event history on every lead", true],
+      ["Reports over 7, 30 and 90 days", true],
+      ["Booked and recovered-by-follow-up value", true],
+      ["Missed calls called back or replied", true],
+      ["Enquiries by source, reasons for lost leads", true],
     ],
   },
   {
     group: "Team & control",
     rows: [
-      ["Team members", "Up to 3", "Unlimited", "Unlimited"],
-      ["Owner, admin and staff roles", false, true, true],
-      ["Businesses on one account", "1", "1", "Several"],
-      ["Emergency stop for all automatic messages", true, true, true],
-      ["Pause automation on a single lead", true, true, true],
-      ["Demo mode: messages logged, not sent", true, true, true],
-      ["Text and call charges", texts, texts, texts],
+      ["Team members", "Unlimited"],
+      ["Owner, admin and staff roles", true],
+      ["Businesses on one account", "Several, $149 a month each after the first"],
+      ["Emergency stop for all automatic messages", true],
+      ["Pause automation on a single lead", true],
+      ["Demo mode: messages logged, not sent", true],
+      ["Text and call charges", "Billed by Twilio at cost"],
     ],
   },
 ];
@@ -152,7 +134,7 @@ const FAQ: Array<[string, string]> = [
   ],
   [
     "We run more than one business. Does that work?",
-    "Yes. One account can hold several businesses, each with its own number, opening hours, team, urgent keywords and message templates.",
+    "Yes. One account can hold several businesses, each with its own number, opening hours, team, urgent keywords and message templates. The first is $299 a month and each extra one is $149.",
   ],
   [
     "Who on my team can change settings?",
@@ -173,17 +155,10 @@ function Mark({ v }: { v: Cell }) {
         </svg>
       </span>
     );
-  if (v === false)
-    return (
-      <span className="pc-no" aria-label="Not included">
-        —
-      </span>
-    );
   return <span className="pc-val">{v}</span>;
 }
 
 export default function PricingPage() {
-  const plans = PRICING.plans;
   return (
     <>
       {/* ------------------------------------------------------------ Hero + plans */}
@@ -194,11 +169,10 @@ export default function PricingPage() {
             <br /> HVAC offices.
           </h1>
           <p className="lead muted" data-reveal style={d(80)}>
-            Every plan answers missed calls, sorts urgent jobs and keeps the callback clock running. Pick the one that
-            fits your office.
+            One plan: $299 a month. It texts back missed callers, sorts urgent jobs and keeps the callback clock running.
           </p>
         </div>
-        <h2 className="sr-only">Plans</h2>
+        <h2 className="sr-only">Prices</h2>
         <Plans pricing={PRICING} />
       </section>
 
@@ -206,48 +180,37 @@ export default function PricingPage() {
       <section className="sec wrap" aria-labelledby="cmp-h">
         <div className="sec-head" data-reveal>
           <h2 id="cmp-h" className="h-md">
-            Compare plans
+            Everything in the plan
           </h2>
-          <p className="lead muted">The text-back, urgent sorting and callback clock are the same on every plan.</p>
+          <p className="lead muted">Every location gets all of it.</p>
         </div>
-        <div className="pc-scroll" data-reveal style={d(80)} tabIndex={0} role="region" aria-label="Plan comparison, scrolls sideways">
+        <div className="pc-scroll" data-reveal style={d(80)} tabIndex={0} role="region" aria-label="What the plan includes">
           <table className="pc-tbl">
-            <caption className="sr-only">Features included in each plan</caption>
+            <caption className="sr-only">Features included in the plan</caption>
             <thead>
               <tr>
                 <th scope="col" className="pc-th-feat">
                   <span className="faint">Feature</span>
                 </th>
-                {plans.map((p) => (
-                  <th key={p.id} scope="col" className={p.recommended ? "pc-th-rec" : undefined}>
-                    <span className="pc-th-name">
-                      {p.name}
-                      {p.recommended ? <i className="dot pc-th-dot" aria-hidden /> : null}
-                    </span>
-                    <span className="faint num">
-                      ${p.monthly}
-                      {p.unit}
-                    </span>
-                  </th>
-                ))}
+                <th scope="col">
+                  <span className="pc-th-name">ENQOR</span>
+                </th>
               </tr>
             </thead>
             {COMPARE.map((g, gi) => (
               <tbody key={g.group}>
                 <tr className="pc-grp">
-                  <th scope="rowgroup" colSpan={4}>
+                  <th scope="rowgroup" colSpan={2}>
                     <span className="mono green">{String(gi + 1).padStart(3, "0")}</span>
                     {g.group}
                   </th>
                 </tr>
-                {g.rows.map(([f, ...cells]) => (
+                {g.rows.map(([f, v]) => (
                   <tr key={f}>
                     <th scope="row">{f}</th>
-                    {cells.map((c, i) => (
-                      <td key={plans[i].id} className={plans[i].recommended ? "pc-td-rec" : undefined}>
-                        <Mark v={c} />
-                      </td>
-                    ))}
+                    <td>
+                      <Mark v={v} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -279,7 +242,7 @@ export default function PricingPage() {
       <section className="sec wrap pc-inc" aria-labelledby="inc-h">
         <div className="sec-head" data-reveal>
           <h2 id="inc-h" className="h-md">
-            Every plan includes
+            How it works for you
           </h2>
           <p className="lead muted">
             Texts and calls run through your own Twilio account and are billed by Twilio at cost. Runs in the browser on desktop and phone, sign-in by emailed link.
@@ -300,7 +263,7 @@ export default function PricingPage() {
       <section className="sec wrap pc-faq" aria-labelledby="faq-h">
         <div className="pc-faq-head" data-reveal>
           <h2 id="faq-h" className="h-md">
-            Questions about plans
+            Questions about pricing
           </h2>
           <p className="muted">
             More about how it works on the{" "}
