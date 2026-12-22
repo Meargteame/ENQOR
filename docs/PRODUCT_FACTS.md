@@ -19,6 +19,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - With `PHONE_ACCOUNTS=managed` ENQOR opens the phone account, gets the number and registers texting by itself. Until
   then the operator does it with the client on a call, in the client's own Twilio account. `CLIENT_HOLDS_PHONE_ACCOUNT`
   in `src/lib/offer.ts` makes every page mention that call. Don't say "you never see Twilio" while it's true.
+- A client who cancels keeps ENQOR until the month they paid for ends, with no part-month refund (2026-12-22).
 
 ## Calls
 - Two ways to use it (Settings → Calls, 2026-12-19):

@@ -39,7 +39,8 @@ With B you are responsible to Twilio for what clients send (Twilio terms, sectio
 **How B works:** `src/lib/onboarding/provision.ts` moves one step at a time and the every-minute job carries on where it stopped. It looks for what exists before making anything, so nothing is bought twice. Passing errors are tried again. Anything a person must fix stops it and emails you. Their CRM page shows the reason with "Try again" and "Ask them to check the form". The EIN is stored encrypted and deleted once texting is approved.
 
 ## If a client leaves
-Service stops as soon as they cancel (decided 2026-12-22). Do step 1 first, or their missed calls go to a number nobody handles.
+They keep ENQOR until the month they paid for ends, with no part-month refund (decided 2026-12-22). Do these steps on
+the last paid day, step 1 first, or their missed calls go to a number nobody handles.
 1. They turn off forwarding (the code is on their Setup page). Their own number never moved.
 2. Mark them Lost in the CRM. That also stops the automatic phone setup.
 3. If they want the ENQOR number: with A it's already theirs. With B, transfer it to their Twilio account or let them port it out. The texting registration doesn't move with it.

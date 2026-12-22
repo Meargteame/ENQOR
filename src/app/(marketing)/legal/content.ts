@@ -254,7 +254,7 @@ export const TERMS: LegalDoc = {
           "You pay for each month in advance. We start setting up your number and your texting registration once your first payment has arrived.",
           FIRST_PAYMENT_LINE,
           "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If your phone-provider account is in your own name, the provider bills you for these, and we take that amount off your next invoice.",
-          "You can cancel at any time. ENQOR stops for your business as soon as you cancel, and we do not charge you again.",
+          "You can cancel at any time. You keep ENQOR until the end of the month you have paid for, and we do not charge you again.",
         ),
         { p: "When we refund, and how to cancel:", link: { href: "/refunds", label: "Refund and Cancellation Policy" } },
       ],
@@ -275,7 +275,7 @@ export const TERMS: LegalDoc = {
       h: "Ending the agreement",
       blocks: [
         ul(
-          "You can close your account at any time.",
+          "You can close your account at any time. If you have paid for the month, you keep ENQOR until that month ends.",
           "We may suspend or close an account for serious or repeated breaches of these terms, or for non-payment, with notice where reasonable.",
           "The parts about your data, liability and the general terms continue after the agreement ends.",
         ),
@@ -408,7 +408,10 @@ export const REFUNDS: LegalDoc = {
     {
       id: "cancel",
       h: "Cancelling",
-      blocks: [p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}. ENQOR stops for your business as soon as you cancel, so turn off call forwarding on your business phone first.`)],
+      blocks: [
+        p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}.`),
+        p("You keep ENQOR until the end of the month you have paid for, and it stops before the next one. We do not charge you again. Apart from the first-month refund above, we do not refund part of a month."),
+      ],
     },
     {
       id: "contact",
