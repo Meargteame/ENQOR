@@ -49,7 +49,8 @@ describe("legal pages: wording carriers and customers rely on", () => {
     expect(t).toMatch(/At least 10 calls from mobile phones were missed in your first 30 days of texting/);
     expect(t).toMatch(/None of those missed callers replied/);
     expect(t).toMatch(/close your account at any time/);
-    expect(t).not.toMatch(/notice period|business days|part.month|pro.?rat|carriers? refuse/i);
+    expect(t).toMatch(/keep ENQOR until the end of the month you have paid for/);
+    expect(t).not.toMatch(/notice period|business days|pro.?rat|carriers? refuse/i);
   });
 
   it("the terms give the current price and link the refund policy", () => {
