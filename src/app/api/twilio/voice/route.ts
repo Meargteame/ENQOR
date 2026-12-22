@@ -1,10 +1,9 @@
 import twilio from "twilio";
 import { forbidden, orgForTwilio, readTwilio, twiml } from "@/lib/http/twilio";
-import { forwardTwiml, noteIncomingCall, realCaller, returnCallPhone, routeIncomingCall } from "@/lib/workflows/call-screening";
-import { recordMissedCall } from "@/lib/workflows/engine";
+import { answerMissedCall } from "@/lib/workflows/ai-answering";
+import { forwardTwiml, noteIncomingCall, returnCallPhone, routeIncomingCall } from "@/lib/workflows/call-screening";
 import { after } from "next/server";
 import { runDueJobs } from "@/lib/workflows/runner";
-import { missedCallReply } from "@/lib/workflows/voicemail";
 
 /**
  * Twilio "A call comes in" webhook for the client's tracking number.
@@ -30,10 +29,9 @@ export async function POST(req: Request) {
       return twiml(forwardTwiml({ orgId: org.id, officePhone: mobile, from: p.From, enqorNumber: p.To }));
     }
     const dialStatus = route.ring ? "no-forwarding" : route.dialStatus;
-    const from = realCaller(org, p.From);
-    const { willText } = await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus });
+    const reply = await answerMissedCall(org, { CallSid: p.CallSid, From: p.From, To: p.To }, { dialStatus, opening: dialStatus === "no-forwarding" ? "thanks" : "sorry" });
     after(() => runDueJobs().catch(console.error));
-    return twiml(missedCallReply(org, { willText, from, opening: dialStatus === "no-forwarding" ? "thanks" : "sorry" }));
+    return twiml(reply);
   }
   // Call screening: the office must press 1 for the call to count as answered (see call-screening.ts).
   await noteIncomingCall(org.id, p.CallSid, p.From, p.To);

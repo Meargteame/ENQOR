@@ -109,7 +109,7 @@ export interface JobPayload {
   sequence?: string;
   step?: number;
   /** staff_notify */
-  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail" | "undelivered" | "visit_booked" | "visit_moved";
+  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail" | "undelivered" | "visit_booked" | "visit_moved" | "ai_call";
   /** task_due: which task, and the due time this reminder was scheduled for (a reschedule makes it stale). */
   taskId?: string;
   dueAt?: string;
@@ -128,7 +128,9 @@ export interface JobPayload {
   to?: string;
   /** quote_followup: the quote this nudge is about (stops once it's accepted, declined, expired or answered). */
   quoteId?: string;
-  /** staff_notify "voicemail": the call whose voicemail this is about. */
+  /** Waits while the AI assistant is on this call, then goes out only if it still makes sense. */
+  assistantCall?: string;
+  /** staff_notify "voicemail" and "ai_call": the call this is about. */
   callSid?: string;
   /** staff_notify "undelivered": the Twilio id of the text that didn't arrive. */
   messageSid?: string;

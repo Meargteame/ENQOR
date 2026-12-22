@@ -14,6 +14,8 @@ const EVENT_TEXT: Record<string, string> = {
   duplicate_enquiry: "Got in touch again — merged into this lead",
   missed_call: "Missed call",
   voicemail: "Voicemail",
+  ai_call: "The AI assistant took this call",
+  visit_texts_agreed: "Said yes on the call to texts about this visit",
   crm_synced: "Sent to the CRM",
   status_changed: "Status changed",
   claimed: "Taken over by staff — follow-ups stopped",
@@ -60,6 +62,16 @@ const EVENT_TEXT: Record<string, string> = {
   review_requested: "Asked for a review",
 };
 
+const AI_OUTCOME: Record<string, string> = {
+  booked: "booked a visit",
+  message: "took a message",
+  voicemail: "passed to voicemail",
+  hung_up: "caller hung up",
+  danger: "gave the safety line",
+  declined: "caller didn't want it transcribed",
+  failed: "had to stop, passed to voicemail",
+};
+
 const ALERT_EVENTS = new Set(["sla_missed", "sla_escalated", "reply_unanswered", "flagged_urgent", "opted_out", "safety_line"]);
 /** Shown under "Messages": what was said plus the milestones. Everything else needs "Everything". */
 const KEY_EVENTS = new Set([
@@ -67,6 +79,7 @@ const KEY_EVENTS = new Set([
   "duplicate_enquiry",
   "missed_call",
   "voicemail",
+  "ai_call",
   "status_changed",
   "note",
   "contact_attempt",
@@ -96,7 +109,7 @@ const catOf = (type: string): Cat =>
       ? "visit"
       : ALERT_EVENTS.has(type)
         ? "alert"
-        : ["contact_attempt", "call_started", "missed_call", "voicemail", "callback_task_kept", "callback_retry"].includes(type)
+        : ["contact_attempt", "call_started", "missed_call", "voicemail", "ai_call", "callback_task_kept", "callback_retry"].includes(type)
           ? "call"
           : ["automation_paused", "automation_resumed", "opted_in", "customer_replied"].includes(type)
             ? "auto"
@@ -314,6 +327,30 @@ function ThreadRow({
         </Bubble>
       );
     }
+    if (row.type === "ai_call") {
+      const lines = Array.isArray(row.data.lines) ? (row.data.lines as Array<{ who?: string; text?: string }>) : [];
+      const outcome = AI_OUTCOME[String(row.data.outcome ?? "")] ?? (row.data.status === "live" ? "still on the phone" : "ended");
+      return (
+        <div className="w-full max-w-[34rem] rounded-[18px] bg-white px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-line)]">
+          <div className="mb-1.5 flex items-center justify-between gap-3">
+            <span className="text-[13px] text-muted">AI assistant on the phone · {outcome}</span>
+            <TimeChip ms={off(row.at)} title={time} />
+          </div>
+          {lines.length ? (
+            <ol className="space-y-1.5 text-[14px] leading-6">
+              {lines.map((l, i) => (
+                <li key={i}>
+                  <span className="text-faint">{l.who === "caller" ? firstName : "Assistant"}: </span>
+                  <span className={l.who === "caller" ? "text-ink" : "text-muted"}>{String(l.text ?? "")}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="text-[14px] text-muted">Nothing was said.</p>
+          )}
+        </div>
+      );
+    }
     if (row.type === "duplicate_enquiry" && row.data.message) {
       return (
         <Bubble side="left" tone="customer" meta={<>{firstName} · got in touch again</>} time={time} chip={<TimeChip ms={off(row.at)} title={time} />}>
@@ -452,6 +489,7 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
   if (type === "consent_cleared" && data.reason === "number_changed") return <span className="text-faint">: their phone number was changed</span>;
   if (type === "duplicate_enquiry" && data.message) return <span className="block text-ink">{String(data.message)}</span>;
   if ((type === "appointment_booked" || type === "appointment_moved") && data.by === "text") return <span className="text-faint">: by the customer, by text</span>;
+  if (type === "appointment_booked" && data.by === "phone") return <span className="text-faint">: on the call with the AI assistant</span>;
   if (type === "review_requested") return <span className="text-faint">: by {data.channel === "email" ? "email" : "text"}</span>;
   if (type === "crm_synced") return <span className="text-faint">: {data.provider === "jobber" ? "Jobber" : "Housecall Pro"}</span>;
   return null;

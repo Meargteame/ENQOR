@@ -25,9 +25,9 @@ Ask about 10–50 US HVAC owners these three questions, with no pitch:
 
 ### 1. AI answering live calls and booking the job
 Who has it: Rosie (from $49), Goodcall (from $79), Sameday, Smith.ai, Broadly, Jobber Receptionist.
-- **Status:** open
-- **Decision:**
-- **Notes:**
+- **Status:** built (2026-12-22), switched off for everyone, never used on a real call
+- **Decision:** switch it on once clients are paying. Turns over ordinary Twilio webhooks, no new package or server.
+- **Notes:** docs/AI-ANSWERING.md has the cost per call, the rules and the checklist before the first switch-on.
 
 ### 2. AI texting conversations that qualify the caller and book them
 Who has it: LeadTruffle, DialBack. (Our R-5, deferred: needs an AI API key.)

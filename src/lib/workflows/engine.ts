@@ -417,7 +417,7 @@ export async function startUrgentClock(lead: Lead, why: { word: string; channel:
 }
 
 /** Acknowledgement, staff alert, SLA timer and the follow-up sequence for a new lead. */
-export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opts: { skipAck?: boolean } = {}) {
+export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opts: { skipAck?: boolean; assistantCall?: string } = {}) {
   const settings = settingsOf(org);
   const created = new Date(lead.created_at);
 
@@ -425,7 +425,8 @@ export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opt
     orgId: org.id,
     leadId: lead.id,
     kind: "staff_notify",
-    payload: { reason: lead.source === "missed_call" ? "missed_call" : "new_lead" },
+    payload: { reason: lead.source === "missed_call" ? "missed_call" : "new_lead", ...holdFor(opts.assistantCall).payload },
+    runAt: holdFor(opts.assistantCall).runAt,
     dedupeKey: `notify:new:${lead.id}`,
   });
 
@@ -482,7 +483,10 @@ export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opt
 // ---------------------------------------------------------------------------
 // Phone events
 // ---------------------------------------------------------------------------
-type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean; ownLine?: boolean };
+type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean; ownLine?: boolean; /** The AI assistant is taking this call, so texts and alerts wait for it. */ assistant?: boolean };
+
+/** While the AI assistant is on the phone, the missed-call text and alert wait: the runner asks how it went. */
+const holdFor = (callSid: string | undefined) => (callSid ? { payload: { assistantCall: callSid }, runAt: new Date(Date.now() + 60_000) } : { payload: {}, runAt: undefined });
 
 /** `willText`: this call's text-back is on its way, so the caller may be told so. */
 type MissedCallResult = { lead: Lead | null; duplicate: boolean; willText: boolean };
@@ -527,6 +531,7 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
     .select("id");
   if (error || !inserted?.length) throw new Error(`Could not record call: ${error?.message ?? "no row"}`);
   const callId = inserted[0].id as string;
+  const hold = holdFor(call.assistant ? call.callSid : undefined);
 
   // Withheld numbers: a fresh lead each time, with no phone, and no text-back (B-5).
   const withheld = isWithheldNumber(call.from);
@@ -594,18 +599,20 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
       orgId: org.id,
       leadId: lead.id,
       kind: "customer_message",
-      payload: { channel: "sms", purpose: "missed_call", template: "missed_call_sms" },
+      payload: { channel: "sms", purpose: "missed_call", template: "missed_call_sms", ...hold.payload },
+      runAt: hold.runAt,
       dedupeKey: textKey,
     });
   }
   if (isNew) {
-    await scheduleNewLeadWorkflow(org, lead, { skipAck: true });
+    await scheduleNewLeadWorkflow(org, lead, { skipAck: true, assistantCall: hold.payload.assistantCall });
   } else {
     await enqueue({
       orgId: org.id,
       leadId: lead.id,
       kind: "staff_notify",
-      payload: { reason: "missed_call" },
+      payload: { reason: "missed_call", ...hold.payload },
+      runAt: hold.runAt,
       dedupeKey: `notify:missed:${call.callSid}`,
     });
   }
