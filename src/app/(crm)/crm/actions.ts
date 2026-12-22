@@ -5,8 +5,9 @@ import { operatorEmails, requireOperator } from "@/lib/ops";
 import { sendEmail } from "@/lib/integrations/email";
 import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
-import { findEmailOnWebsite } from "@/lib/sales/emails";
-import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type QuickLog } from "@/lib/sales/model";
+import { FOUND_SOURCE, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
+import { readWebsite } from "@/lib/sales/website";
+import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
 
 export type FormResult = { ok?: boolean; text?: string; at?: number };
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -142,18 +143,21 @@ export async function logSentAction(id: string, kind: "email" | "followup", temp
 }
 
 // ---------------------------------------------------------------------------
-// Find companies (Google Places)
+// Find companies
 // ---------------------------------------------------------------------------
-const PLACE_KEYS = ["place_id", "name", "phone", "website", "city", "state", "reviews"] as const;
+const PLACE_KEYS = ["place_id", "name", "phone", "website", "email", "city", "state", "reviews"] as const;
 function placeInput(v: Record<string, unknown>) {
-  return cleanInput({ ...Object.fromEntries(PLACE_KEYS.map((k) => [k, v[k]])), source: "Google Maps" });
+  const link = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : null);
+  return cleanInput({ ...Object.fromEntries(PLACE_KEYS.map((k) => [k, v[k]])), source: FOUND_SOURCE, notes: notesFromLinks({ facebook: link("facebook"), instagram: link("instagram") }) });
 }
-/** Looks up each website's contact email, 5 at a time. */
-async function withEmails<T extends { website?: string | null; email?: string | null }>(rows: T[]): Promise<T[]> {
+/** Fills in email, phone, contact form, socials and picture from each company's own website, 6 at a time. */
+async function withWebsite(rows: CompanyInput[]): Promise<CompanyInput[]> {
   const out = [...rows];
-  for (let i = 0; i < out.length; i += 5) {
-    await Promise.all(out.slice(i, i + 5).map(async (r, j) => {
-      if (!r.email && r.website) out[i + j] = { ...r, email: await findEmailOnWebsite(r.website) };
+  for (let i = 0; i < out.length; i += 6) {
+    await Promise.all(out.slice(i, i + 6).map(async (r, j) => {
+      if (!r.website) return;
+      const s = await readWebsite(r.website);
+      if (s.ok) out[i + j] = { ...r, email: s.email ?? r.email, phone: r.phone ?? s.phone, notes: mergeNotes(r.notes, s) };
     }));
   }
   return out;
@@ -161,10 +165,9 @@ async function withEmails<T extends { website?: string | null; email?: string | 
 
 export async function addPlaceAction(fd: FormData) {
   const op = await requireOperator();
-  const input = placeInput(Object.fromEntries(PLACE_KEYS.map((k) => [k, fd.get(k)])));
+  const input = placeInput(Object.fromEntries([...PLACE_KEYS, "facebook", "instagram"].map((k) => [k, fd.get(k)])));
   if (!input.name) return;
-  const [withEmail] = await withEmails([input]);
-  await data.importCompanies([withEmail], op.email);
+  await data.importCompanies(await withWebsite([input]), op.email);
   done();
 }
 
@@ -175,20 +178,23 @@ export async function addAllPlacesAction(fd: FormData) {
   try { list = JSON.parse(String(fd.get("places") ?? "[]")); } catch { return; }
   if (!Array.isArray(list)) return;
   const inputs = list.slice(0, 50).map((p) => placeInput(p as Record<string, unknown>)).filter((i) => i.name);
-  await data.importCompanies(await withEmails(inputs), op.email);
+  await data.importCompanies(await withWebsite(inputs), op.email);
   done();
 }
 
-/** Company page: look the email up on their website now. */
+/** Company page: read their website now. Never overwrites what is already filled in. */
 export async function findEmailAction(fd: FormData) {
   await requireOperator();
   const id = str(fd, "id");
   if (!isId(id)) return;
   const c = await data.getCompany(id);
-  if (!c?.website || c.email) return;
-  const email = await findEmailOnWebsite(c.website);
-  if (email) await data.updateCompany(id, { email });
-  else await data.logActivity(id, "note", "No email found on their website. Try their Facebook page or call them.", null);
+  if (!c?.website) return;
+  const s = await readWebsite(c.website);
+  const notes = s.ok ? mergeNotes(c.notes, s) : c.notes;
+  const patch: Partial<Company> = { ...(s.email && !c.email ? { email: s.email } : {}), ...(s.phone && !c.phone ? { phone: s.phone } : {}), ...(notes !== c.notes ? { notes } : {}) };
+  if (Object.keys(patch).length) await data.updateCompany(id, patch);
+  if (!s.ok) await data.logActivity(id, "note", "Their website couldn't be read. Open it to look for an email, or call them.", null);
+  else if (!s.email && !c.email) await data.logActivity(id, "note", s.form ? "No email on their website, but there's a contact form. The link is at the top of this page." : "No email or contact form found on their website. Try their Facebook page or call them.", null);
   done();
 }
 
