@@ -17,8 +17,8 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - The client pays, fills in one form (about 5 minutes) and turns on forwarding (about 1 minute). They keep their number.
 - Nothing is bought before the operator marks the first payment as received.
 - With `PHONE_ACCOUNTS=managed` ENQOR opens the phone account, gets the number and registers texting by itself. Until
-  then the operator does it with the client on a call, in the client's own Twilio account. Don't say "you never see
-  Twilio" on a page while that's the case.
+  then the operator does it with the client on a call, in the client's own Twilio account. `CLIENT_HOLDS_PHONE_ACCOUNT`
+  in `src/lib/offer.ts` makes every page mention that call. Don't say "you never see Twilio" while it's true.
 
 ## Calls
 - Two ways to use it (Settings → Calls, 2026-12-19):

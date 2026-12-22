@@ -47,7 +47,7 @@ W-1 to W-8 are done. Before showing the site to prospects, read it once yourself
 
 ## 5. Business decisions still open
 
-- [ ] **Pricing.** Proposal: a free pilot, then $99/mo locked for 12 months. At launch, $149/mo per location, +$99 for each extra location, and $249 for an optional setup session. See FIX-LIST "Business decisions".
+- [x] **Pricing.** Decided 2026-12-22: one done-for-you plan at $299 a month, $149 for each extra location, no setup fee, no free pilot. The values are in `src/lib/offer.ts`.
 - [ ] **Pilot plan.** Get a baseline of the customer's call logs first. Agree on what to measure and what counts as success. List the questions to ask the customer.
 - [ ] **TCPA.** Have a lawyer review the quote follow-ups before scaling. Florida and Oklahoma have stricter rules.
 

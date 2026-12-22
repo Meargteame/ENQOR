@@ -3,7 +3,7 @@
  * CSV and HTML-backup import mapping, the morning digest text. No database access here.
  */
 
-import { GUARANTEE_LINE, OFFER, PRICE_LINE, usd } from "@/lib/offer";
+import { CLIENT_HOLDS_PHONE_ACCOUNT, GUARANTEE_LINE, OFFER, PRICE_LINE, usd } from "@/lib/offer";
 
 export const STAGES = ["prospect", "emailed", "followed_up", "replied", "call_booked", "pilot", "paying", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -236,7 +236,7 @@ When you're on a job and miss a call, the caller often tries the next company.
 
 ENQOR texts them back within seconds, in your company's name, so they wait for you. No heat and no cooling go to the top, and your team is reminded until someone calls back.
 
-You keep your number. You fill in one form, which takes about 5 minutes, and turn on forwarding on your phone. We do the rest. It's ${PRICE_LINE} with no setup fee and no contract.
+You keep your number, and we set everything up with you. Your part is ${CLIENT_HOLDS_PHONE_ACCOUNT ? "about half an hour, once" : "one form, about 5 minutes"}. It's ${PRICE_LINE} with no setup fee and no contract.
 
 ${GUARANTEE_LINE}
 
@@ -273,7 +273,8 @@ Thanks for your time today. Here's how to start:
 
 1. Pay for the first month, ${usd(OFFER.monthly)}. The invoice is attached, or I'll send it today.
 2. Fill in one form, about 5 minutes. I'll email it as soon as the payment arrives. Have your IRS letter with your EIN next to you.
-3. Turn on forwarding on your business phone, about 1 minute. You'll get the exact steps for your phone company.
+${CLIENT_HOLDS_PHONE_ACCOUNT ? `3. We open your phone account together on a video call, about 20 minutes. It's in your company's name. The phone company bills you, and I take that amount off your next invoice.
+4.` : "3."} Turn on forwarding on your business phone, about 1 minute. You'll get the exact steps for your phone company.
 
 Missed calls and voicemails are caught from the day forwarding is on. Texting starts once US phone carriers approve your business, usually one to three weeks later.
 
@@ -289,8 +290,8 @@ There's no setup fee and no contract. ${GUARANTEE_LINE}
 
 Thank you, your form is in. Here's what happens now:
 
-- We get your number ready and send your registration to the carriers.
-- You get an email when it's time to turn on forwarding. That's your only step left, and it takes about a minute.
+${CLIENT_HOLDS_PHONE_ACCOUNT ? "- We open your phone account together on one video call, about 20 minutes. What time suits you?\n- Then we" : "- We"} get your number ready and send your registration to the carriers.
+- You get an email when it's time to turn on forwarding. It takes about a minute.
 - Carriers usually take one to three weeks to approve texting. Until then we catch your missed calls and voicemails, and email your team.
 
 Need anything? Reply to this email at any hour. A person answers within one hour.

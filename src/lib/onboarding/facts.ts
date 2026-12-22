@@ -3,6 +3,7 @@ import { adminDb } from "@/lib/supabase/admin";
 import { resolveSettings } from "@/lib/settings";
 import type { Organization } from "@/lib/types";
 import { firstPaymentConfirmed, paymentLink } from "./payment";
+import { phoneRoute } from "./provision";
 import { loadSetup, type SetupState } from "./store";
 import type { SetupFacts } from "./view";
 
@@ -21,6 +22,7 @@ export async function setupFacts(org: Organization): Promise<{ facts: SetupFacts
       formOpen: setup?.formOpen ?? false,
       step: setup?.step ?? null,
       number: org.sms_number,
+      call: phoneRoute() !== "managed",
       callSeen: Boolean(calls?.length),
       textingLive: Boolean(org.sms_number) && resolveSettings(org.settings).texting.live,
     },

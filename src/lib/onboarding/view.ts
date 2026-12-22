@@ -16,6 +16,8 @@ export type SetupFacts = {
   formOpen: boolean;
   step: Step | null;
   number: string | null;
+  /** Their phone account is opened with them on a call, in their own name. */
+  call: boolean;
   /** A forwarded call has reached ENQOR. */
   callSeen: boolean;
   textingLive: boolean;
@@ -29,7 +31,7 @@ export function setupView(f: SetupFacts): SetupView {
     { title: "Your details", detail: "We have everything we need.", mark: "done" },
     {
       title: "Your ENQOR number",
-      detail: f.number ? "Ready. Texts to your customers come from it." : "We're getting it ready. You don't need to do anything. We'll email you when it's here.",
+      detail: f.number ? "Ready. Texts to your customers come from it." : f.call ? "Next: one video call with us, about 20 minutes, to open your phone account in your company's name. We'll email you to pick a time." : "We're getting it ready. You don't need to do anything. We'll email you when it's here.",
       mark: f.number ? "done" : "now",
     },
     {

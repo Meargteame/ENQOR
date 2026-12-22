@@ -1,6 +1,6 @@
 # Starting a client
 
-What the client does: pays for the first month, fills in one form (about 5 minutes) and turns on forwarding (about 1 minute). Everything else is ours. The price and the promises are in `src/lib/offer.ts`.
+What the client does: pays for the first month, fills in one form (about 5 minutes) and turns on forwarding (about 1 minute). While the phone account has to be in their own name, there is also one video call with you, about 20 minutes. Everything else is ours. The price and the promises are in `src/lib/offer.ts`.
 
 ## The order, and what each step costs us
 
@@ -19,15 +19,17 @@ Step 3 is the lock. No account, number or registration is created before the com
 ## Who holds the phone account
 
 **A. The client's own Twilio account (works today).** Leave `PHONE_ACCOUNTS` empty. The form is saved and you get an email. Then one call with the client, about 20 minutes, screen shared:
-1. They sign up at Twilio with their own details, verify their identity and phone, and add their card. They pay Twilio directly, so tell them the amount before they pay you.
+1. They sign up at Twilio with their own details, verify their identity and phone, and add their card. Twilio bills them directly, about $32 in the first month and then about $12 to $40. Our price includes phone costs, so take that amount off their next invoice. Say so before they pay you.
 2. They buy a local number.
 3. ENQOR → Integrations → Twilio: paste the Account SID and Auth token, press Connect.
 4. Send the texting registration, with the answers from their form (`docs/a2p-registration.md`). They type their EIN themselves.
 5. Limit texts to the US and turn on SMS Pumping Protection.
 6. After approval: Settings → Calls → "Texting is approved", test it, then tick "Texting is on" on their CRM page.
 
+The site, the emails and the setup page tell clients about this call while `CLIENT_HOLDS_PHONE_ACCOUNT` in `src/lib/offer.ts` is true. Set it to false on the day you switch to B.
+
 **B. ENQOR holds the accounts (the form does everything).** The code is ready and tested against a pretend Twilio only. Before switching it on:
-1. A company registered in a place Twilio accepts. Twilio's guide for software companies that register clients leaves out businesses headquartered outside the US, Canada, the EU, the UK and Australia (help.twilio.com, article 53502193289755, read 2026-12-22). Ask Twilio in writing whether a US company run from Ethiopia counts.
+1. A company registered in a place Twilio accepts. Twilio's guide for software companies that register clients leaves out businesses headquartered outside the US, Canada, the EU, the UK and Australia (help.twilio.com, article 53502193289755, read 2026-12-22). If the company is run from another country, ask Twilio in writing whether it counts.
 2. ENQOR's own Primary Business Profile in Twilio, type "ISV Reseller or Partner", approved.
 3. In Vercel: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PRIMARY_PROFILE_SID` (starts with BU), then `PHONE_ACCOUNTS=managed`. Redeploy.
 4. Try it with your own business as the first client before a paying one.

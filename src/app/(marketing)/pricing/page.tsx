@@ -4,6 +4,7 @@ import "./pricing.css";
 import {
   EXTRA_LOCATION_LINE,
   GUARANTEE_LINE,
+  CLIENT_HOLDS_PHONE_ACCOUNT,
   INCLUDED,
   NOT_INCLUDED,
   NO_SETUP_FEE_LINE,
@@ -12,6 +13,7 @@ import {
   STEPS,
   SUPPORT_LINE,
   WAIT_LINE,
+  YOUR_TIME,
   usd,
 } from "@/lib/offer";
 import { Calculator } from "./plans";
@@ -24,11 +26,11 @@ export const metadata: Metadata = {
 const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
 
 const FAQ: Array<[string, string]> = [
-  ["Is there really no setup fee?", `Yes. You pay ${PRICE_LINE} and nothing else to start. That covers your ENQOR number, normal use of calls and texts, and the registration with US phone carriers.`],
+  ["Is there really no setup fee?", `Yes. You pay ${PRICE_LINE} and nothing else to start. That covers your ENQOR number, normal use of calls and texts, and the registration with US phone carriers.${CLIENT_HOLDS_PHONE_ACCOUNT ? " The phone company bills you for those in your own account, and we take that amount off your next ENQOR invoice." : ""}`],
   ["Do I pay before it works?", `You pay for the first month before we order your number and register your business. ${WAIT_LINE}`],
   ["How does the refund work?", `${GUARANTEE_LINE} The ${OFFER.guaranteeDays} days start when texting is switched on. We count the calls and tell you ourselves.`],
   ["Is there a contract?", "No. It's month to month. Stop whenever you like, and it runs to the end of the month you paid for."],
-  ["Can I keep my number if I leave?", "Your business number never moves, so you just turn off forwarding. If you also want the ENQOR number we text from, we transfer it to you."],
+  ["Can I keep my number if I leave?", "Your business number never moves, so you just turn off forwarding. The number we text from is yours to keep too."],
   ["We have more than one location", `${EXTRA_LOCATION_LINE} Each one gets its own number, hours, team and messages, on the same sign-in.`],
   ["Which companies is it for?", "Heating and cooling companies in the US. Tell us about your calls first if you're not sure it fits. If you rarely miss any, we'll say so."],
 ];
@@ -85,7 +87,7 @@ export default function PricingPage() {
           <h2 id="steps-h" className="h-md">
             What you do
           </h2>
-          <p className="lead muted">Under 10 minutes in all. {SUPPORT_LINE}</p>
+          <p className="lead muted">{YOUR_TIME} {SUPPORT_LINE}</p>
         </div>
         <ol className="pc-steps">
           {STEPS.map((s, i) => (

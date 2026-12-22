@@ -26,6 +26,13 @@ export const word = (n: number) => COUNT_WORDS[n] ?? String(n);
 
 export const PRICE_LINE = `${usd(OFFER.monthly)} a month`;
 export const EXTRA_LOCATION_LINE = `Each extra location is ${usd(OFFER.extraLocation)} a month.`;
+/**
+ * True while each client's phone account has to be in the client's own name (docs/ONBOARDING.md, way A).
+ * Then they need one call with us, and every page and email says so. Set it to false on the day ENQOR
+ * holds the accounts (PHONE_ACCOUNTS=managed): the call disappears everywhere.
+ */
+export const CLIENT_HOLDS_PHONE_ACCOUNT: boolean = true;
+
 export const NO_SETUP_FEE_LINE = "No setup fee, and phone costs are included.";
 export const SUPPORT_LINE = "Support is 24/7. A person replies within one hour, day or night.";
 export const GUARANTEE_SHORT = "If no missed caller texts back in your first month of texting, we refund your first month.";
@@ -37,8 +44,17 @@ export const STEPS: Array<{ title: string; when: string; detail: string }> = [
   { title: "See it work", when: "2 minutes", detail: "Follow a missed call from the first ring to the booked job, on our home page. Then ask us anything." },
   { title: "Pay for the first month", when: "2 minutes", detail: `${usd(OFFER.monthly)}. We send you an invoice. There's no setup fee and no contract.` },
   { title: "Fill in one form", when: "About 5 minutes", detail: "Your business details, your hours and who gets urgent calls. We set up the number, the messages and the texting registration from it." },
+  ...(CLIENT_HOLDS_PHONE_ACCOUNT
+    ? [{ title: "One call with us", when: "About 20 minutes", detail: "Your phone account is opened in your company's name, so it's yours. We do it with you on a video call. The phone company bills you, and we take that amount off your next ENQOR invoice." }]
+    : []),
   { title: "Turn on forwarding", when: "1 minute", detail: "One short code or setting on your business phone, so calls you don't answer come to us. You keep your number." },
 ];
+
+/** The same steps after payment, in a sentence. For answers and emails. */
+export const YOUR_PART = CLIENT_HOLDS_PHONE_ACCOUNT
+  ? "Fill in one form, about 5 minutes. Open your phone account with us on one video call, about 20 minutes. Then turn on forwarding on your business phone, about 1 minute."
+  : "Fill in one form, about 5 minutes, and turn on forwarding on your business phone, about 1 minute.";
+export const YOUR_TIME = CLIENT_HOLDS_PHONE_ACCOUNT ? "About half an hour in all, most of it on a call with us." : "Under 10 minutes in all.";
 
 /** What happens after that, without the client. */
 export const WAIT_LINE =
@@ -52,6 +68,9 @@ export const INCLUDED: Array<[title: string, detail: string]> = [
   ["Urgent jobs first", "No heat, no cooling and gas smell go to the top, at any hour"],
   ["A clock on every callback", "15 open minutes, or 10 for urgent jobs. Then a reminder, and 30 minutes later it goes to you"],
   ["Quote follow-up", "Text, email and text over 7 days, for customers who said texts are OK"],
+  ["Visits booked by text", "Callers can pick a time from the ones you set aside. On if you want it"],
+  ["Review requests", "One message after each finished visit, with your own review link. On if you want it"],
+  ["A “Text us” button", "For your website. Visitors leave a number and the conversation goes on by text"],
   ["Your whole team", "No limit on people. New leads can go into Housecall Pro or Jobber"],
   ["Monday results email", "Missed calls, how many were reached, how fast, and the jobs booked"],
   ["Support, 24/7", "A person replies within one hour. Tell us what to change and we do it"],
@@ -59,9 +78,9 @@ export const INCLUDED: Array<[title: string, detail: string]> = [
 
 export const NOT_INCLUDED: string[] = [
   "Answering calls live, by a person or by AI",
-  "Booking jobs into your calendar or dispatch board",
+  "Writing visits into Google Calendar, Jobber or Housecall Pro. They're on ENQOR's own schedule",
   "Emergency dispatch: keep your own on-call phone as the first line",
-  "Ads, websites, reviews or marketing texts",
+  "Ads, websites or marketing texts",
   "Texting bought lists, or anyone who hasn't contacted you",
 ];
 

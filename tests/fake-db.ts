@@ -33,6 +33,7 @@ const DEFAULTS: Record<string, () => Row> = {
   opt_outs: () => ({ channel: "sms" }),
   jobs: () => ({ id: randomUUID(), status: "pending", attempts: 0, max_attempts: 4, last_error: null, locked_at: null, dedupe_key: null, result: null }),
   alerts: () => ({ resolved_at: null, severity: "error" }),
+  sales_companies: () => ({ id: randomUUID() }),
 };
 
 const UNIQUE: Record<string, string[][]> = {

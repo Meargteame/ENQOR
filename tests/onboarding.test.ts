@@ -346,7 +346,7 @@ describe("what carriers are told", () => {
 });
 
 describe("what the client sees", () => {
-  const f = (over: Partial<SetupFacts> = {}): SetupFacts => ({ paid: true, payLink: null, form: { carrier: "verizon" }, formOpen: false, step: "brand_wait", number: "+15125550199", callSeen: false, textingLive: false, ...over });
+  const f = (over: Partial<SetupFacts> = {}): SetupFacts => ({ paid: true, payLink: null, form: { carrier: "verizon" }, formOpen: false, step: "brand_wait", number: "+15125550199", call: false, callSeen: false, textingLive: false, ...over });
   it("pays, then gets the form, then sees progress", () => {
     expect(setupView(f({ paid: false })).screen).toBe("pay");
     expect(setupView(f({ form: null }))).toEqual({ screen: "form", correcting: false });
@@ -358,6 +358,11 @@ describe("what the client sees", () => {
     expect(show({ number: null })).toBe(false);
     expect(show({})).toBe(true);
     expect(show({ callSeen: true })).toBe(false);
+  });
+  it("says there is a call to come when the phone account is in the client's name", () => {
+    const second = (o: Partial<SetupFacts>) => (setupView(f(o)) as { lines: Array<{ detail: string }> }).lines[1].detail;
+    expect(second({ number: null, call: true })).toMatch(/video call with us/);
+    expect(second({ number: null })).toMatch(/don't need to do anything/);
   });
   it("says everything is on only when it is", () => {
     const done = (o: Partial<SetupFacts>) => (setupView(f(o)) as { allDone: boolean }).allDone;

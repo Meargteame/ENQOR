@@ -232,7 +232,7 @@ Priority:
 
 **Positioning:** basic missed-call text-back is a commodity (bundled free, or $19–99/mo). ENQOR should lead with response discipline: urgent triage, the callback clock, escalation, on-call, and recovery reports in dollars. The target is owner-operated shops of about 2–15 people.
 
-**Pricing (proposal):**
+**Pricing (old proposal, replaced 2026-12-22 by the one plan in `src/lib/offer.ts`):**
 - **Pilot:** free for 30 days, then $99/mo locked for 12 months, in exchange for data access and a case study.
 - **Launch:** one plan at **$149/mo per location** (about $124/mo on annual), with unlimited users and every feature. Reports should not be held back to higher tiers.
 - **Each extra location:** +$99/mo.

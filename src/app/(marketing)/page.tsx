@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import { GUARANTEE_LINE, PRICE_LINE, SUPPORT_LINE, WAIT_LINE } from "@/lib/offer";
+import { GUARANTEE_LINE, PRICE_LINE, SUPPORT_LINE, WAIT_LINE, YOUR_PART } from "@/lib/offer";
 import { Calculator, Cases, Dock, Icon, Platform, StartForm } from "./live";
 import "./home.css";
 
@@ -46,7 +46,7 @@ const FAQ: Array<[string, string]> = [
   ],
   [
     "What do I have to do?",
-    "Fill in one form, which takes about 5 minutes, and turn on forwarding on your business phone, about 1 minute. We do the rest: the number, your hours and messages, and the texting registration.",
+    `${YOUR_PART} We do the rest: the number, your hours and messages, and the texting registration.`,
   ],
   [
     "When does it start working?",
