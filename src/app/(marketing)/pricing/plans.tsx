@@ -8,88 +8,65 @@ export type Plan = {
   forWhom: string;
   monthly: number;
   unit: string;
-  cta: string;
-  recommended?: boolean;
+  note: string;
+  main?: boolean;
   features: string[];
 };
 
 export type Pricing = {
-  annualMonthsFree: number;
   plans: Plan[];
 };
 
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
-/** Annual price shown as a per-month figure: (12 - free months) / 12. */
-const perMonth = (p: Plan, annual: boolean, free: number) => (annual ? (p.monthly * (12 - free)) / 12 : p.monthly);
-
 export function Plans({ pricing }: { pricing: Pricing }) {
-  const [annual, setAnnual] = useState(false);
-  const free = pricing.annualMonthsFree;
   return (
     <div className="pc-plans">
-      <div className="pc-bill" data-reveal style={{ "--d": "140ms" } as React.CSSProperties}>
-        <div className="seg" role="group" aria-label="Billing period">
-          <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>
-            Monthly
-          </button>
-          <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)}>
-            Annual
-          </button>
-        </div>
-        <span className={`badge ${annual ? "badge-ok" : ""}`}>{free} months free on annual</span>
-      </div>
-
       <div className="pc-cards">
-        {pricing.plans.map((p, i) => {
-          const price = perMonth(p, annual, free);
-          return (
-            <article
-              key={p.id}
-              className={`pc-plan${p.recommended ? " pc-plan-rec" : ""}`}
-              data-reveal
-              style={{ "--d": `${200 + i * 80}ms` } as React.CSSProperties}
-              aria-labelledby={`plan-${p.id}`}
-            >
-              <header className="pc-plan-head">
-                <div className="pc-plan-name">
-                  <h3 id={`plan-${p.id}`} className="h-sm">
-                    {p.name}
-                  </h3>
-                  {p.recommended ? <span className="badge badge-dark">Recommended</span> : null}
-                </div>
-                <p className="muted">{p.forWhom}</p>
-              </header>
-              <div className="pc-price">
-                <p>
-                  <span className="pc-amt num" key={`${p.id}-${annual}`}>
-                    {usd(price)}
-                  </span>
-                  <span className="pc-unit">{p.unit}</span>
-                </p>
-                <p className="small faint num">
-                  {annual
-                    ? `${usd(p.monthly * (12 - free))} billed yearly${p.unit.includes("location") ? " per location" : ""}`
-                    : "Billed monthly"}
-                </p>
+        {pricing.plans.map((p, i) => (
+          <article
+            key={p.id}
+            className={`pc-plan${p.main ? " pc-plan-rec" : ""}`}
+            data-reveal
+            style={{ "--d": `${200 + i * 80}ms` } as React.CSSProperties}
+            aria-labelledby={`plan-${p.id}`}
+          >
+            <header className="pc-plan-head">
+              <div className="pc-plan-name">
+                <h3 id={`plan-${p.id}`} className="h-sm">
+                  {p.name}
+                </h3>
               </div>
-              <Link
-                href="/login"
-                className={`sq-btn sq-btn-lg arrow pc-cta ${p.recommended ? "sq-btn-dark" : "sq-btn-soft"}`}
-              >
-                {p.cta}
+              <p className="muted">{p.forWhom}</p>
+            </header>
+            <div className="pc-price">
+              <p>
+                <span className="pc-amt num">{usd(p.monthly)}</span>
+                <span className="pc-unit">{p.unit}</span>
+              </p>
+              <p className="small faint">{p.note}</p>
+            </div>
+            {p.main ? (
+              <Link href="/login" className="sq-btn sq-btn-lg arrow pc-cta sq-btn-dark">
+                Get started
               </Link>
-              <ul className="pc-feats">
-                {p.features.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-            </article>
-          );
-        })}
+            ) : null}
+            <ul className="pc-feats">
+              {p.features.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          </article>
+        ))}
       </div>
       <p className="small faint pc-note" data-reveal style={{ "--d": "420ms" } as React.CSSProperties}>
-        Texts and calls go through your own Twilio account and are billed by Twilio at cost. Prices in US dollars. Launch prices are still being set and may change.
+        Texts and calls go through your own Twilio account and are billed by Twilio at cost. Prices in US dollars.
+      </p>
+      <p className="muted pc-note" data-reveal style={{ "--d": "460ms" } as React.CSSProperties}>
+        If at least 10 calls from mobiles are missed in your first 30 days of texting and none of those callers replies, we refund your first month.{" "}
+        <Link href="/refunds" className="text-link pc-ul">
+          Refunds and cancellation
+        </Link>
       </p>
     </div>
   );
@@ -145,8 +122,7 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
   const [calls, setCalls] = useState(10);
   const [job, setJob] = useState(400);
   const [lost, setLost] = useState(30);
-  const [planId, setPlanId] = useState(pricing.plans.find((p) => p.recommended)?.id ?? pricing.plans[0].id);
-  const plan = pricing.plans.find((p) => p.id === planId) ?? pricing.plans[0];
+  const plan = pricing.plans[0];
 
   const callsMonth = (calls * 52) / 12;
   const jobsLost = callsMonth * (lost / 100);
@@ -184,18 +160,6 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
           onChange={setLost}
           format={(v) => `${v}%`}
         />
-        <div className="pc-field">
-          <span className="pc-field-lab" id="calc-plan">
-            Compare with
-          </span>
-          <div className="seg pc-seg-night" role="group" aria-labelledby="calc-plan">
-            {pricing.plans.map((p) => (
-              <button key={p.id} type="button" aria-pressed={p.id === planId} onClick={() => setPlanId(p.id)}>
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
 
       <div className="pc-calc-out" aria-live="polite">
@@ -211,7 +175,7 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
         </div>
         <div className="pc-out-row pc-out-split">
           <div>
-            <p className="faint">{plan.name} plan</p>
+            <p className="faint">ENQOR, one location</p>
             <p className="pc-out-mid num">
               {usd(plan.monthly)}
               <span className="faint">{plan.unit}</span>
@@ -225,7 +189,7 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
             </p>
           </div>
         </div>
-        <p className="small faint">Estimate from your numbers. Uses 52 weeks a year and monthly plan prices.</p>
+        <p className="small faint">Estimate from your numbers. Uses 52 weeks a year and the monthly price.</p>
       </div>
     </div>
   );

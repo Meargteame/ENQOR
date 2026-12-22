@@ -1,5 +1,5 @@
 /**
- * Text of the three public legal pages: /privacy, /terms, /sms-terms.
+ * Text of the public legal pages: /privacy, /terms, /sms-terms, /refunds.
  *
  * ⚠️  NEEDS OWNER REVIEW BEFORE LAUNCH. These are plain-English drafts written from how ENQOR actually
  * works (docs/PRODUCT_FACTS.md). They are not legal advice; have a lawyer read them. Replace every
@@ -19,10 +19,12 @@ export const PLACEHOLDERS = {
 
 const { company: CO, supportEmail: MAIL, address: ADDR, governingLaw: LAW, retentionDays: DAYS } = PLACEHOLDERS;
 
-export type Block = { p: string } | { ul: string[] };
+export type Block = { p: string; link?: { href: string; label: string } } | { ul: string[] };
 export type Section = { id: string; h: string; blocks: Block[] };
 export type LegalDoc = {
-  slug: "privacy" | "terms" | "sms-terms";
+  slug: "privacy" | "terms" | "sms-terms" | "refunds";
+  /** Only when it changed after PLACEHOLDERS.effectiveDate. */
+  updated?: string;
   title: string;
   description: string;
   intro: string;
@@ -165,6 +167,7 @@ export const PRIVACY: LegalDoc = {
 /* ----------------------------------------------------------------- terms */
 export const TERMS: LegalDoc = {
   slug: "terms",
+  updated: "December 22, 2026",
   title: "Terms of Service",
   description: "The agreement between ENQOR and the businesses that use it: your account, texting rules, your data, and what we each promise.",
   intro: `These terms are an agreement between ${CO} ("ENQOR", "we") and the business that signs up ("you"). By creating an account or using ENQOR you agree to them. If you sign up for a company, you confirm you are allowed to commit it.`,
@@ -242,7 +245,10 @@ export const TERMS: LegalDoc = {
     {
       id: "fees",
       h: "Fees",
-      blocks: [p("During the pilot, the fees and any trial period are whatever we agreed with you in writing. Charges from your own messaging provider, if you use your own account, are separate.")],
+      blocks: [
+        p("ENQOR costs $299 a month for one location and $149 a month for each extra location, in US dollars, with no setup fee. If we agreed something different with you in writing, that applies instead. Charges from your own messaging provider, if you use your own account, are separate."),
+        { p: "When we refund, and how to cancel:", link: { href: "/refunds", label: "Refund and Cancellation Policy" } },
+      ],
     },
     {
       id: "availability",
@@ -370,4 +376,40 @@ export const SMS_TERMS: LegalDoc = {
   ],
 };
 
-export const LEGAL_DOCS = [PRIVACY, TERMS, SMS_TERMS] as const;
+/* --------------------------------------------------------------- refunds */
+// The owner's terms, agreed 2026-12-22. Don't add a condition here that they haven't decided.
+export const REFUNDS: LegalDoc = {
+  slug: "refunds",
+  updated: "December 22, 2026",
+  title: "Refund and Cancellation Policy",
+  description: "When ENQOR refunds your first month, and how to cancel.",
+  intro: `This policy is for businesses that pay for ENQOR. It says when we refund your first month and how to cancel. "ENQOR", "we" and "us" mean ${CO}.`,
+  sections: [
+    {
+      id: "refund",
+      h: "First-month refund",
+      blocks: [
+        p("We refund your first month if both of these are true:"),
+        ul(
+          "At least 10 calls from mobile phones were missed in your first 30 days of texting.",
+          "None of those missed callers replied to the text ENQOR sent.",
+        ),
+      ],
+    },
+    {
+      id: "cancel",
+      h: "Cancelling",
+      blocks: [p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}.`)],
+    },
+    {
+      id: "contact",
+      h: "Contact",
+      blocks: [
+        p(`Questions about a refund or cancelling: ${MAIL}.`),
+        { p: "This policy is part of our", link: { href: "/terms", label: "Terms of Service" } },
+      ],
+    },
+  ],
+};
+
+export const LEGAL_DOCS = [PRIVACY, TERMS, SMS_TERMS, REFUNDS] as const;
