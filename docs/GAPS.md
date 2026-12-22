@@ -42,15 +42,15 @@ Every done-for-you competitor runs the phone side: the owner never sees Twilio o
 - **Notes:**
 
 ### 4. Online booking into their calendar or job software
-- **Status:** open
-- **Decision:**
-- **Notes:**
+- **Status:** partly built (2026-12-22)
+- **Decision:** customers book by text into ENQOR's own Schedule, from times the business sets aside. Fixed words, no AI and no running cost.
+- **Notes:** still missing: writing the visit into Google Calendar, Jobber or Housecall Pro.
 
 ### 5. Automatic review requests after each job
 Who has it: Podium, Broadly, NoMissLeads.
-- **Status:** open
-- **Decision:**
-- **Notes:**
+- **Status:** built (2026-12-22), off by default
+- **Decision:** one request to every customer after a visit is marked done, with the business's own link.
+- **Notes:** the link must be in the business's texting registration (docs/a2p-registration.md).
 
 ### 6. Push alerts on the owner's phone (mobile app or installable web app)
 - **Status:** open
@@ -59,8 +59,8 @@ Who has it: Podium, Broadly, NoMissLeads.
 
 ### 7. A chat box on their website
 Who has it: Podium, Broadly, Media Pillars.
-- **Status:** open
-- **Decision:**
+- **Status:** built as a "Text us" button (2026-12-22)
+- **Decision:** the visitor leaves a number and the conversation goes on by text. No live chat, so nobody has to sit and watch it.
 - **Notes:**
 
 ### 8. ServiceTitan connection

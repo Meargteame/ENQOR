@@ -313,6 +313,8 @@ export const SMS_TERMS: LegalDoc = {
           "A missed-call follow-up: if you called the business and nobody picked up, we text you to ask how we can help and when to expect a call back.",
           "Replies to your enquiry: answers to a text you sent, or to a request you made on the business's website or request form.",
           "Follow-ups about that same request, such as a reminder that the business is still waiting to hear from you, or a visit confirmation if you book one.",
+          "Visit times you can pick by replying with a number, if the business offers that, and a reminder of the visit you picked.",
+          "After a finished visit, at most one message asking how it went, with a link to the business's own review page, if the business uses that.",
         ),
         p("We do not send marketing or promotional texts, and we do not text people who have not contacted the business or agreed on a form."),
       ],
@@ -324,6 +326,7 @@ export const SMS_TERMS: LegalDoc = {
         ul(
           "By calling or texting the business, you are asking to hear back, so we may text you about that call or message.",
           "On a website or request form, you agree by ticking the box next to the text-message wording before you submit.",
+          "By replying with a number to pick a visit time, you agree to texts about that visit, as the text with the times says.",
           "Agreeing to texts is not a condition of buying anything.",
         ),
       ],

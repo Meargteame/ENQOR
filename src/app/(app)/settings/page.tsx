@@ -40,6 +40,10 @@ import { CopyButton } from "./_components/copy-button";
 import { CallForwardingGuide } from "./_components/call-forwarding";
 import { SequenceEditor, type EditStep } from "./_components/sequence-editor";
 import { UrgentWords } from "./_components/urgent-words";
+import { BookingTimes } from "./_components/booking-fields";
+import { saveBooking, saveReviews } from "./growth-actions";
+import { findOpenSlots } from "@/lib/workflows/booking";
+import { offerText, pickOffer } from "@/lib/workflows/booking-rules";
 import { EscalationLadder, OnCallSchedule } from "./_components/escalation-editor";
 import { AssigneeAvatar, toPeople } from "../leads/_components/shared";
 import { localParts, onCallDay, scheduledOnCall } from "@/lib/workflows/rules";
@@ -161,6 +165,10 @@ export default async function SettingsPage() {
     textback: "Text-back sent.",
     error: "the number can't receive texts",
     seconds: "24",
+    visit: "Thu, Dec 3, 8-10 AM",
+    visit_kind: "Repair visit",
+    address: "Address: 12 Oak St, Austin.",
+    review_link: s.reviews.url ?? "https://g.page/r/example/review",
     transcript: "“Hi, our AC stopped blowing cold this morning, please call me back.”",
   };
 
@@ -197,6 +205,8 @@ export default async function SettingsPage() {
     ...(isAdmin
       ? [
           { id: "sequences", label: "Follow-ups", group: "Automation" },
+          { id: "booking", label: "Booking by text", group: "Automation" },
+          { id: "reviews", label: "Reviews", group: "Automation" },
           { id: "messages", label: "Messages", group: "Automation" },
           { id: "urgent", label: "Urgent words", group: "Automation" },
           { id: "escalation", label: "On call & escalation", group: "Automation" },
@@ -209,6 +219,13 @@ export default async function SettingsPage() {
     ...(isSimulated() ? [{ id: "demo", label: "Demo tools", group: "Connect" }] : []),
     { id: "businesses", label: "Businesses", group: "Connect" },
   ];
+
+  // What a customer would get right now, from the real schedule, so the owner can check it before turning it on.
+  const nextTimes = isAdmin ? pickOffer(await findOpenSlots(org), [], org.timezone) : [];
+  const bookingPreview = nextTimes.length
+    ? offerText({ company: org.name, slots: nextTimes, tz: org.timezone, feeNote: s.booking.feeNote, lead: "pick a visit time.", reviews: s.reviews.enabled })
+    : null;
+  const widget = `<script src="${base}/widget.js" data-key="${org.public_key}" async></script>`;
 
   const saveNote = "Saves business, hours and response rules together.";
 
@@ -447,6 +464,73 @@ export default async function SettingsPage() {
           ) : null}
 
           {isAdmin ? (
+            <Section id="booking" title="Booking by text" note="A missed caller replies BOOK, gets up to three open times and picks one with a number. The visit goes on your Schedule and your team is alerted, day or night.">
+              <form action={saveBooking}>
+                <Panel footer={<Footer note="Only new texts use the change."><SubmitButton>Save booking</SubmitButton></Footer>}>
+                  <div className="divide-y divide-line">
+                    <div className="px-5 py-4">
+                      <Toggle
+                        name="booking_on"
+                        defaultChecked={s.booking.enabled}
+                        title="Let customers book a visit by text"
+                        hint="ENQOR can't see other calendars, so set aside times you keep free for these visits. Gas and carbon monoxide messages never get a booking, only the safety line and your team's alert."
+                      />
+                    </div>
+                    <BookingTimes booking={s.booking} />
+                    <RuleRow id="booking_per" title="Visits per window" hint="How many visits one window can hold. Visits your team adds to the Schedule count too.">
+                      <UnitInput id="booking_per" name="booking_per" min={1} defaultValue={s.booking.perWindow} unit="visits" />
+                    </RuleRow>
+                    <RuleRow id="booking_notice" title="Shortest notice" hint="Nobody can pick a window that starts sooner than this.">
+                      <UnitInput id="booking_notice" name="booking_notice" min={0} defaultValue={s.booking.noticeHours} unit="hours" />
+                    </RuleRow>
+                    <RuleRow id="booking_ahead" title="How far ahead" hint="The last day customers can pick.">
+                      <UnitInput id="booking_ahead" name="booking_ahead" min={1} defaultValue={s.booking.daysAhead} unit="days" />
+                    </RuleRow>
+                    <div className="grid gap-x-5 gap-y-4 px-5 py-4 md:grid-cols-2">
+                      <Field label="Price line (optional)" name="booking_fee" defaultValue={s.booking.feeNote ?? ""} placeholder="The visit is $89" hint="Added to the list of times in your words, so nobody is surprised at the door." />
+                      <Field label="Days off (optional)" name="booking_off" defaultValue={s.booking.daysOff.map((d) => d.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$2/$3/$1")).join(", ")} placeholder="12/25/2026, 01/01/2027" hint="Holidays and days you're closed, separated by commas." />
+                    </div>
+                    <div className="px-5 py-4">
+                      <div className="label">What a customer would get right now</div>
+                      {bookingPreview ? (
+                        <p className="max-w-[34rem] rounded-[18px] rounded-bl-md bg-[#eaf0fd] px-4 py-2.5 text-[15px] leading-6 whitespace-pre-wrap text-ink">{bookingPreview}</p>
+                      ) : (
+                        <p className="text-[13px] text-negative">No open times with these settings, so nobody is offered one. Add a window or allow more visits per window.</p>
+                      )}
+                      {s.texting.live ? null : <p className="mt-2 text-[13px] text-muted">Starts working once texting is approved for your number (Calls, above).</p>}
+                    </div>
+                  </div>
+                </Panel>
+              </form>
+            </Section>
+          ) : null}
+
+          {isAdmin ? (
+            <Section id="reviews" title="Reviews" note="When a visit is marked done, the customer gets one message with your review link. Repeat customers are asked at most once in six months.">
+              <form action={saveReviews}>
+                <Panel footer={<Footer><SubmitButton>Save reviews</SubmitButton></Footer>}>
+                  <div className="divide-y divide-line">
+                    <div className="px-5 py-4">
+                      <Toggle
+                        name="reviews_on"
+                        defaultChecked={s.reviews.enabled}
+                        title="Ask for a review after a visit"
+                        hint="Every customer gets the same message. Google bars asking only the happy ones or offering a reward. It goes by text when they agreed to texts, otherwise by email, never at night or on a Sunday."
+                      />
+                    </div>
+                    <div className="px-5 py-4">
+                      <Field label="Your review link" name="reviews_url" type="url" defaultValue={s.reviews.url ?? ""} placeholder="https://g.page/r/…/review" hint="In your Google Business Profile, choose Ask for reviews and copy the link. Paste the full link, because phone companies block shortened ones." />
+                    </div>
+                    <RuleRow id="reviews_delay" title="Send it after" hint="Hours after the visit is marked done. Estimate visits aren't asked about.">
+                      <UnitInput id="reviews_delay" name="reviews_delay" min={0} defaultValue={s.reviews.delayHours} unit="hours" />
+                    </RuleRow>
+                  </div>
+                </Panel>
+              </form>
+            </Section>
+          ) : null}
+
+          {isAdmin ? (
             <Section id="messages" title="Messages" note="What ENQOR sends for you. Placeholders like {{first_name}} and {{company}} are filled in for each lead.">
               <form action={saveTemplates}>
                 <Panel
@@ -590,6 +674,16 @@ export default async function SettingsPage() {
             <Panel>
               <div className="divide-y divide-line">
                 <div className="p-5">
+                  <div className="mb-2 flex items-end justify-between gap-3">
+                    <div className="label mb-0">Text us button for your website</div>
+                    <CopyButton text={widget} />
+                  </div>
+                  <CodeBlock code={widget} />
+                  <p className="mt-2 text-[13px] text-faint">
+                    Paste this line before the closing body tag of your website. Visitors get a small “Text us” button, leave their number and what&apos;s wrong, and hear back by text. Add data-label=&quot;Get help&quot; or data-color=&quot;#0b5cff&quot; to change the words or the color.
+                  </p>
+                </div>
+                <div className="p-5">
                   <div className="label">Hosted enquiry form</div>
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <div className="num flex h-9 min-w-0 flex-1 items-center rounded-[8px] border border-control bg-paper px-3 text-[14px] text-ink">
@@ -694,6 +788,8 @@ const ICON: Record<string, { tile: string; d: string }> = {
   hours: { tile: "bg-[#d9f1ef] text-[#0f6e66]", d: "M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z" },
   rules: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M3 4.5h10M3 8h6M3 11.5h8M12 8.5v5M9.5 11l2.5 2.5 2.5-2.5" },
   sequences: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M9 1.8 3.5 9h4L7 14.2 12.5 7h-4Z" },
+  booking: { tile: "bg-[#d9f1ef] text-[#0f6e66]", d: "M3.6 3h8.8A1.6 1.6 0 0 1 14 4.6v7.8a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 12.4V4.6A1.6 1.6 0 0 1 3.6 3ZM2 6.5h12M5.2 1.8v2.4M10.8 1.8v2.4M5.6 10l1.6 1.6 3.2-3.2" },
+  reviews: { tile: "bg-[#ecf3d2] text-[#557200]", d: "m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5Z" },
   messages: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6.5l-3 2.5V11H4a1.5 1.5 0 0 1-1.5-1.5Z" },
   urgent: { tile: "bg-[#fbeedd] text-[#9a5b00]", d: "M8 2.5 14 13H2Zm0 4v3m0 1.8v.2" },
   escalation: { tile: "bg-[#dbe6fb] text-[#1246cc]", d: "M4 7a4 4 0 0 1 8 0c0 3 1.5 4.5 1.5 4.5h-11S4 10 4 7Zm2.5 6.5a1.6 1.6 0 0 0 3 0" },

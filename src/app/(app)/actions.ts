@@ -58,6 +58,7 @@ import {
   setAutomation,
 } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
+import { requestReviewNow } from "@/lib/workflows/reviews";
 import { withinRateLimit } from "@/lib/http/rate-limit";
 import { actorOf, diff, logAudit } from "@/lib/audit";
 import { assertCan, canSeeLead, PERMISSIONS, type Perms } from "@/lib/permissions";
@@ -816,6 +817,14 @@ export async function reassignAppointmentAction(apptId: string, formData: FormDa
   await reassignAppointment(appt, str(formData, "tech"), user.id);
   kick();
   revalidateVisits(appt.lead_id);
+}
+
+/** "Ask for a review" on a booked lead (work that never had a visit on the Schedule, or to ask sooner). */
+export async function requestReviewAction(leadId: string) {
+  const { lead, org } = await requireLead(leadId);
+  await requestReviewNow(org, lead);
+  kick();
+  revalidatePath(`/leads/${leadId}`);
 }
 
 export async function appointmentStatusAction(apptId: string, status: string) {

@@ -54,9 +54,13 @@ const EVENT_TEXT: Record<string, string> = {
   appointment_cancelled: "Visit cancelled",
   appointment_no_show: "Visit: no one home",
   appointments_cancelled: "Upcoming visits cancelled",
+  booking_offered: "Offered visit times",
+  booking_details: "Address added from their text",
+  safety_line: "Mentioned gas or carbon monoxide: sent the safety line",
+  review_requested: "Asked for a review",
 };
 
-const ALERT_EVENTS = new Set(["sla_missed", "sla_escalated", "reply_unanswered", "flagged_urgent", "opted_out"]);
+const ALERT_EVENTS = new Set(["sla_missed", "sla_escalated", "reply_unanswered", "flagged_urgent", "opted_out", "safety_line"]);
 /** Shown under "Messages": what was said plus the milestones. Everything else needs "Everything". */
 const KEY_EVENTS = new Set([
   "created",
@@ -79,6 +83,8 @@ const KEY_EVENTS = new Set([
   "opted_out",
   "opted_in",
   "flagged_urgent",
+  "safety_line",
+  "review_requested",
 ]);
 const label = (s: unknown) => String(s).replace(/_/g, " ");
 
@@ -86,7 +92,7 @@ type Cat = "enquiry" | "status" | "quote" | "visit" | "call" | "alert" | "auto" 
 const catOf = (type: string): Cat =>
   type.startsWith("quote_")
     ? "quote"
-    : type.startsWith("appointment")
+    : type.startsWith("appointment") || type.startsWith("booking_")
       ? "visit"
       : ALERT_EVENTS.has(type)
         ? "alert"
@@ -445,6 +451,8 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
   if (type === "missed_call" && data.own_line) return <span className="text-faint">: the phone system showed one of your own numbers instead of the caller&apos;s</span>;
   if (type === "consent_cleared" && data.reason === "number_changed") return <span className="text-faint">: their phone number was changed</span>;
   if (type === "duplicate_enquiry" && data.message) return <span className="block text-ink">{String(data.message)}</span>;
+  if ((type === "appointment_booked" || type === "appointment_moved") && data.by === "text") return <span className="text-faint">: by the customer, by text</span>;
+  if (type === "review_requested") return <span className="text-faint">: by {data.channel === "email" ? "email" : "text"}</span>;
   if (type === "crm_synced") return <span className="text-faint">: {data.provider === "jobber" ? "Jobber" : "Housecall Pro"}</span>;
   return null;
 }

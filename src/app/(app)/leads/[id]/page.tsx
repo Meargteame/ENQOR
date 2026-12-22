@@ -28,6 +28,7 @@ import {
   declineQuoteAction,
   deleteLeadAction,
   recordConsentAction,
+  requestReviewAction,
   undoConsentAction,
   deleteQuoteAction,
   logAttemptAction,
@@ -105,6 +106,10 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       nextNudge[qid] = { at: j.run_at, channel: j.payload.channel ?? "sms" };
     }
   }
+  // Review request: already sent, waiting to go out, or ready to be asked for by hand.
+  const reviewAsked = [...evs].reverse().find((e) => e.type === "review_requested")?.created_at ?? null;
+  const reviewDue = ((jobs ?? []) as Array<{ status: string; run_at: string; payload: { purpose?: string } }>).find((j) => j.status === "pending" && j.payload?.purpose === "review")?.run_at ?? null;
+  const showReview = settings.reviews.enabled && Boolean(settings.reviews.url) && (Boolean(reviewAsked || reviewDue) || (lead.status === "booked" && !upcomingAppts.length));
   const showQuotes = quotes.length > 0 || !["new", "booked", "lost"].includes(lead.status);
   const techOptions = [
     { value: "", label: "No one yet", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
@@ -413,6 +418,22 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                 <ApptRow key={a.id} appt={a} now={nowDate} tz={org.timezone} people={people} techOptions={techOptions} />
               ))}
             </ul>
+          ) : null}
+          {showReview ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 text-[14px]">
+              <span className="text-muted">
+                {reviewAsked
+                  ? `Asked for a review on ${new Intl.DateTimeFormat("en-US", { timeZone: org.timezone, month: "short", day: "numeric" }).format(new Date(reviewAsked))}.`
+                  : reviewDue
+                    ? `Review request goes out ${fmtDue(reviewDue, nowDate, org.timezone)}.`
+                    : "Job done? You can ask this customer for a review."}
+              </span>
+              {!reviewAsked && !reviewDue ? (
+                <form action={requestReviewAction.bind(null, lead.id)}>
+                  <SubmitButton className="btn-secondary btn-sm" pending="Sending…">Ask for a review now</SubmitButton>
+                </form>
+              ) : null}
+            </div>
           ) : null}
           {lead.status !== "lost" ? (
             <details key={`book-${appts.length}`} className="group border-t border-line">

@@ -105,11 +105,11 @@ export interface JobPayload {
   channel?: "sms" | "email";
   template?: string;
   /** "ack" and "missed_call" replies answer a customer who just contacted the business. */
-  purpose?: "ack" | "missed_call" | "followup" | "quote_followup" | "appointment";
+  purpose?: "ack" | "missed_call" | "followup" | "quote_followup" | "appointment" | "review";
   sequence?: string;
   step?: number;
   /** staff_notify */
-  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail" | "undelivered";
+  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail" | "undelivered" | "visit_booked" | "visit_moved";
   /** task_due: which task, and the due time this reminder was scheduled for (a reschedule makes it stale). */
   taskId?: string;
   dueAt?: string;

@@ -49,6 +49,8 @@ import { env } from "@/lib/env";
 import { must } from "@/lib/supabase/must";
 import { captureError } from "@/lib/monitoring";
 import { realCaller } from "./call-screening";
+import { handleBookingText, recordReply } from "./booking";
+import { queueReviewRequest } from "./reviews";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -281,7 +283,7 @@ export async function resolveCustomer(
  * requests from the same person can't both create a lead (FIX-LIST B-7). The second waits for the
  * first, then finds its lead. Fails open: after ~5 s, or if the database can't answer, fn runs anyway.
  */
-async function withContactLock<T>(orgId: string, contact: string | null, fn: () => Promise<T>): Promise<T> {
+export async function withContactLock<T>(orgId: string, contact: string | null, fn: () => Promise<T>): Promise<T> {
   if (!contact) return fn();
   let held = false;
   for (let i = 0; i < 20 && !held; i++) {
@@ -877,16 +879,25 @@ export async function handleInboundSms(
     return { reply: null };
   }
 
+  // Booking by text (off unless the business turned it on). It only answers messages about picking a time;
+  // null means a person should read it, which is what happens below.
+  let booking: Awaited<ReturnType<typeof handleBookingText>> = null;
   if (!lead || !(await isOngoing(lead))) {
-    const { lead: created } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
+    const { lead: created, isNew } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
     lead = created;
+    booking = await handleBookingText(org, lead.id, msg, isNew);
+    // The offer of times is the reply; "someone will call you shortly" on top would be a second text.
+    if (booking) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "answered with visit times");
   } else {
-    await onCustomerReply(org, lead, msg.body, "sms", msg.sid);
+    booking = await handleBookingText(org, lead.id, msg, false);
+    if (!booking?.handled) await onCustomerReply(org, lead, msg.body, "sms", msg.sid);
+    else await adminDb().from("leads").update({ last_inbound_at: new Date().toISOString() }).eq("id", lead.id);
   }
+  if (booking) await recordReply(org, lead, msg.sid, booking.reply);
   await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
   // Mark a missed call as recovered once the caller engages.
   await adminDb().from("calls").update({ recovered_at: new Date().toISOString() }).eq("lead_id", lead.id).is("recovered_at", null);
-  return { reply: null };
+  return { reply: booking?.reply ?? null };
 }
 
 /**
@@ -1569,7 +1580,7 @@ export async function closeTasksForLead(lead: Pick<Lead, "id" | "org_id">, byUse
 const DAY_BEFORE_MS = 24 * HOUR;
 
 /** Customer texts for a visit: a confirmation now and a reminder the day before (if that's still ahead). */
-async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: boolean; move?: string }) {
+export async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: boolean; move?: string }) {
   if (!appt.notify_customer || appt.status !== "scheduled") return;
   // Each move gets its own keys, so moving a visit away and back still confirms the time again (L-3).
   const move = opts.move ? `:moved:${opts.move}` : "";
@@ -1599,13 +1610,13 @@ async function scheduleAppointmentMessages(appt: Appointment, opts: { confirm: b
   }
 }
 
-async function notifyTechnician(appt: Appointment, byUserId: string, move?: string) {
+export async function notifyTechnician(appt: Appointment, byUserId: string | null, move?: string) {
   if (!appt.technician_id || appt.technician_id === byUserId) return;
   await enqueue({
     orgId: appt.org_id,
     leadId: appt.lead_id,
     kind: "staff_notify",
-    payload: { reason: "appointment", appointmentId: appt.id, startsAt: appt.starts_at, assigner: byUserId },
+    payload: { reason: "appointment", appointmentId: appt.id, startsAt: appt.starts_at, ...(byUserId ? { assigner: byUserId } : {}) },
     runAt: new Date(),
     dedupeKey: `notify:appt:${appt.id}:${appt.technician_id}:${appt.starts_at}${move ? `:moved:${move}` : ""}`,
   });
@@ -1691,6 +1702,7 @@ export async function setAppointmentStatus(appt: Appointment, status: Exclude<Ap
   if (appt.status === status) return;
   await adminDb().from("appointments").update({ status }).eq("id", appt.id);
   await logEvent({ id: appt.lead_id, org_id: appt.org_id }, `appointment_${status}`, { appointment: appt.id, kind: appt.kind }, "user", byUserId);
+  if (status === "completed") await queueReviewRequest(await loadOrg(appt.org_id), appt);
 }
 
 /** A lost lead's upcoming visits are cancelled so nobody drives out. */
