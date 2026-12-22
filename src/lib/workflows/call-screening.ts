@@ -17,6 +17,8 @@ import "server-only";
 import twilio from "twilio";
 import { env } from "@/lib/env";
 import { adminDb } from "@/lib/supabase/admin";
+import { resolveSettings } from "@/lib/settings";
+import type { Organization } from "@/lib/types";
 import { isWithheldNumber, normalizePhone } from "@/lib/workflows/rules";
 
 export const WHISPER = "ENQOR call. Press 1 to accept.";
@@ -88,26 +90,92 @@ export async function markAccepted(orgId: string, parentCallSid: string, legFrom
 
 export type CallRoute =
   | { ring: true }
-  | { ring: false; dialStatus: "forwarded" | "forwarded-back" | "no-forwarding"; say: string };
+  | { ring: false; dialStatus: "forwarded" | "forwarded-back" | "no-forwarding" };
 
 /**
  * What to do with a call arriving at the ENQOR number (R-2).
  * - "forwarded" mode: the business's own number forwarded an unanswered call here, so it is already
- *   missed. Ringing the office would loop straight back, so text back at once instead.
+ *   missed. Ringing the office would loop straight back, so text back at once instead. (Customers
+ *   ringing the texting number back are the exception: see returnCallPhone.)
  * - Twilio's ForwardedFrom equal to the office phone means the office forwarded the call back to us
  *   (forwarding set up without switching the mode): treat it as missed too, never ring again.
  * - No office phone: nothing to ring, so it's missed.
  */
 export function routeIncomingCall(
-  org: { name: string; office_phone: string | null; settings?: { calls?: { mode?: string } } | null },
+  org: { office_phone: string | null; settings?: { calls?: { mode?: string } } | null },
   p: { ForwardedFrom?: string },
 ): CallRoute {
-  const sorry = `Sorry we missed your call. ${org.name} will text you right away and call you back as soon as possible.`;
-  if (org.settings?.calls?.mode === "forwarded") return { ring: false, dialStatus: "forwarded", say: sorry };
-  if (!org.office_phone) return { ring: false, dialStatus: "no-forwarding", say: `Thanks for calling ${org.name}. We'll text you right back.` };
+  if (org.settings?.calls?.mode === "forwarded") return { ring: false, dialStatus: "forwarded" };
+  if (!org.office_phone) return { ring: false, dialStatus: "no-forwarding" };
   const forwardedFrom = normalizePhone(p.ForwardedFrom);
-  if (forwardedFrom && forwardedFrom === normalizePhone(org.office_phone)) return { ring: false, dialStatus: "forwarded-back", say: sorry };
+  if (forwardedFrom && forwardedFrom === normalizePhone(org.office_phone)) return { ring: false, dialStatus: "forwarded-back" };
   return { ring: true };
+}
+
+const RETURN_CALL_DAYS = 14;
+/** Longer than one ring plus the press-1 whisper, so a call that comes back around is still "ringing". */
+const LOOP_WINDOW_MS = 2 * 60_000;
+
+/**
+ * "forwarded" mode: a customer got our text and rings that number back. Nobody has missed this call
+ * yet, and the office can't be rung (it would forward straight back), so ring a mobile. Returns the
+ * number to ring, or null to treat the call as missed, which is the answer whenever it's unclear:
+ * - the phone company says the call was forwarded to us: it already rang at the office;
+ * - we haven't texted this caller in the last two weeks;
+ * - a call from them is still ringing: the mobile itself forwards to us, so ringing again would loop.
+ * A lookup that fails means null too: the caller still reaches voicemail.
+ */
+export async function returnCallPhone(org: Organization, p: { From?: string; CallSid: string; ForwardedFrom?: string }): Promise<string | null> {
+  const { calls } = resolveSettings(org.settings);
+  if (calls.mode !== "forwarded" || !calls.callbackRing || p.ForwardedFrom || isWithheldNumber(p.From)) return null;
+  const from = normalizePhone(p.From);
+  if (!from) return null;
+  try {
+    const target = await callbackPhone(org);
+    if (!target || target === from) return null;
+    const db = adminDb();
+    const { data: texts } = await db
+      .from("messages")
+      .select("id")
+      .eq("org_id", org.id)
+      .eq("to_addr", from)
+      .eq("direction", "outbound")
+      .eq("channel", "sms")
+      .eq("audience", "customer")
+      .not("status", "in", "(failed,undelivered)")
+      .gte("created_at", new Date(Date.now() - RETURN_CALL_DAYS * 86_400_000).toISOString())
+      .limit(1);
+    if (!texts?.length) return null;
+    const { data: ringing } = await db
+      .from("calls")
+      .select("id")
+      .eq("org_id", org.id)
+      .eq("from_number", from)
+      .eq("dial_status", RINGING)
+      .neq("call_sid", p.CallSid)
+      .gte("created_at", new Date(Date.now() - LOOP_WINDOW_MS).toISOString())
+      .limit(1);
+    return ringing?.length ? null : target;
+  } catch (e) {
+    console.error("couldn't work out who to ring for a returned call", e);
+    return null;
+  }
+}
+
+/** The mobile for returned calls: the one in Settings, else the first owner's or admin's. Never the office or the ENQOR number. */
+export async function callbackPhone(org: Pick<Organization, "id" | "office_phone" | "sms_number" | "settings">): Promise<string | null> {
+  const usable = (n: string | null | undefined) => {
+    const e164 = normalizePhone(n);
+    return e164 && e164 !== normalizePhone(org.office_phone) && e164 !== normalizePhone(org.sms_number) ? e164 : null;
+  };
+  const chosen = resolveSettings(org.settings).calls.callbackPhone;
+  if (chosen) return usable(chosen);
+  const { data } = await adminDb().from("memberships").select("role, phone").eq("org_id", org.id).in("role", ["owner", "admin"]).order("created_at", { ascending: true });
+  const people = (data ?? []) as Array<{ role: string; phone: string | null }>;
+  for (const role of ["owner", "admin"]) {
+    for (const m of people) if (m.role === role && usable(m.phone)) return usable(m.phone);
+  }
+  return null;
 }
 
 /**

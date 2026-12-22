@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { cleanKeywords, matchEmergency } from "@/lib/workflows/rules";
+import { cleanKeywords, urgentReason } from "@/lib/workflows/rules";
 
 /**
  * Urgent words: chips you can add and remove, and a box to test a message against them.
@@ -10,7 +10,7 @@ export function UrgentWords({ initial, defaults, disabled = false }: { initial: 
   const [words, setWords] = useState(initial);
   const [draft, setDraft] = useState("");
   const [test, setTest] = useState("Hi, our furnace stopped and there's no heat upstairs");
-  const hit = matchEmergency(test, words);
+  const hit = urgentReason(test, words);
   const add = () => {
     const parts = draft.split(",").map((w) => w.trim()).filter(Boolean);
     if (!parts.length) return;

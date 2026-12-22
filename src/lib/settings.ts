@@ -89,6 +89,18 @@ export interface OrgSettings {
     mode: "ring_office" | "forwarded";
     /** After a missed call, invite the caller to leave a voicemail, recorded and transcribed into the lead (R-3). */
     voicemail: boolean;
+    /**
+     * "forwarded" mode: when a customer ENQOR has texted rings the texting number back, ring a mobile
+     * (press 1 to take it) before voicemail. The office can't be rung: it would forward straight back.
+     */
+    callbackRing?: boolean;
+    /** Which mobile to ring. Null = the owner's (or an admin's) mobile from Team. */
+    callbackPhone?: string | null;
+    /**
+     * Address Twilio reads instead when ENQOR can't be reached. Must not be hosted by ENQOR (e.g. a
+     * TwiML Bin in the business's Twilio account). Null = VOICE_BACKUP_URL, or no backup.
+     */
+    backupUrl?: string | null;
   };
   /**
    * Whether US carriers will deliver this business's texts yet. A newly connected Twilio number stays
@@ -133,9 +145,9 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   roi: { monthlyCost: null },
   staff: { allLeads: true, reports: true, closeLeads: true, editCustomers: true, deleteLeads: false },
   assignment: { mode: "off" },
-  calls: { mode: "ring_office", voicemail: true },
+  calls: { mode: "ring_office", voicemail: true, callbackRing: true, callbackPhone: null, backupUrl: null },
   texting: { live: true },
-  emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "carbon monoxide", "co alarm", "no hot water", "emergency"],
+  emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "smells like gas", "smelling gas", "smell of gas", "gas odor", "gas leak", "leaking gas", "carbon monoxide", "co alarm", "co detector", "no hot water", "emergency", "urgent", "urgently"],
   templates: {
     ack_sms_open:
       "Hi {{first_name}}, thanks for contacting {{company}}. We've got your request and someone will call you shortly. Reply STOP to opt out.",
@@ -171,8 +183,9 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     appt_reminder_sms: "Hi {{first_name}}, a reminder from {{company}}: we'll see you {{visit}}. Reply here if you need to change it. Reply STOP to opt out.",
     staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
     staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. {{textback}} Call them back: {{link}}",
-    staff_voicemail: "Voicemail from {{phone}}{{name_suffix}} ({{seconds}}s): {{transcript}} Listen: {{link}}",
+    staff_voicemail: "{{urgency_word}}Voicemail from {{phone}}{{name_suffix}} ({{seconds}}s): {{transcript}} Listen: {{link}}",
     staff_automation_failed: "ENQOR could not send a message to {{name}}: {{error}}. {{link}}",
+    staff_undelivered: "Your text to {{name}} wasn't delivered: {{error}}. Call them instead: {{phone}} {{link}}",
     staff_opted_out: "{{urgency_word}}{{name}} asked not to be texted: \"{{reply}}\" Call them instead. {{link}}",
   },
   sequences: {
@@ -199,7 +212,13 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     businessHours: { ...DEFAULT_SETTINGS.businessHours, ...(s.businessHours ?? {}) },
     quietHours: { ...DEFAULT_SETTINGS.quietHours, ...(s.quietHours ?? {}) },
     assignment: { ...DEFAULT_SETTINGS.assignment, ...(s.assignment ?? {}) },
-    calls: { mode: s.calls?.mode === "forwarded" ? "forwarded" : "ring_office", voicemail: s.calls?.voicemail !== false },
+    calls: {
+      mode: s.calls?.mode === "forwarded" ? "forwarded" : "ring_office",
+      voicemail: s.calls?.voicemail !== false,
+      callbackRing: s.calls?.callbackRing !== false,
+      callbackPhone: s.calls?.callbackPhone || null,
+      backupUrl: s.calls?.backupUrl || null,
+    },
     texting: { live: s.texting?.live !== false },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
     weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },

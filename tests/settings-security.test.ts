@@ -276,3 +276,30 @@ describe("protecting the owner (FIX-LIST S-7)", () => {
     expect(roleOf("u-admin")).toBe("owner");
   });
 });
+
+describe("returned calls and the backup address", () => {
+  const withCalls = (fields: Record<string, string>) => {
+    const fd = form("");
+    fd.set("call_mode", "forwarded");
+    for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+    return fd;
+  };
+  const calls = () => (org().settings as { calls: Record<string, unknown> }).calls;
+  beforeEach(() => {
+    user = { id: "u-owner", email: "owner@riverahvac.com" };
+  });
+
+  it("saves the mobile, the switch and the backup", async () => {
+    await saveBusinessSettings(withCalls({ callback_ring: "on", callback_phone: "(512) 555-0147", backup_url: "https://handler.twilio.com/twiml/EH1" }));
+    expect(calls()).toMatchObject({ mode: "forwarded", callbackRing: true, callbackPhone: "+15125550147", backupUrl: "https://handler.twilio.com/twiml/EH1" });
+    await saveBusinessSettings(withCalls({}));
+    expect(calls()).toMatchObject({ callbackRing: false, callbackPhone: null, backupUrl: null });
+  });
+
+  it("refuses a mobile that would loop, and addresses that can't work", async () => {
+    await expect(saveBusinessSettings(withCalls({ callback_phone: "512-555-0100" }))).rejects.toThrow(/can't be your office phone/);
+    await expect(saveBusinessSettings(withCalls({ callback_phone: "+15125550199" }))).rejects.toThrow(/ENQOR number/);
+    await expect(saveBusinessSettings(withCalls({ callback_phone: "ask Dana" }))).rejects.toThrow(/isn't a phone number/);
+    await expect(saveBusinessSettings(withCalls({ backup_url: "http://x.example" }))).rejects.toThrow(/https/);
+  });
+});

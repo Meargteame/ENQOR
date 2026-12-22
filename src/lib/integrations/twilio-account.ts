@@ -1,4 +1,6 @@
 import "server-only";
+import twilio from "twilio";
+import { resolveSettings, type OrgSettings } from "@/lib/settings";
 import { adminDb } from "@/lib/supabase/admin";
 import { env } from "@/lib/env";
 import { getCredentials } from "./credentials";
@@ -27,7 +29,8 @@ export async function twilioAccountFor(orgId: string): Promise<TwilioAccount | n
 
 /** Businesses that connected this Twilio account themselves (an agency may connect one account to several). */
 async function orgsWithOwnAccount(accountSid: string): Promise<string[]> {
-  const { data } = await adminDb().from("integration_credentials").select("org_id, hints").eq("provider", "twilio");
+  const { data, error } = await adminDb().from("integration_credentials").select("org_id, hints").eq("provider", "twilio");
+  if (error) throw new Error(`Could not look up Twilio accounts: ${error.message}`);
   return ((data ?? []) as Array<{ org_id: string; hints: Record<string, string> | null }>)
     .filter((r) => r.hints?.account_sid === accountSid)
     .map((r) => r.org_id);
@@ -58,7 +61,8 @@ export async function tokensForAccount(accountSid: string | undefined): Promise<
 export async function webhookMayActFor(orgId: string, verifiedBy: VerifiedBy | undefined): Promise<boolean> {
   if (verifiedBy === "demo") return true;
   if (!verifiedBy) return false;
-  const own = await getCredentials(orgId, "twilio").catch(() => null);
+  // If this can't be read, fail: answering "not configured" would stop Twilio using the number's backup.
+  const own = await getCredentials(orgId, "twilio");
   if (own?.account_sid) return verifiedBy === own.account_sid;
   return verifiedBy === "platform";
 }
@@ -92,14 +96,52 @@ export async function listNumbers(a: { sid: string; token: string }): Promise<Tw
 
 export const webhookUrls = () => ({ voice: `${env.baseUrl()}/api/twilio/voice`, sms: `${env.baseUrl()}/api/twilio/sms` });
 
-/** Points the number's "A call comes in" and "A message comes in" at ENQOR. */
-export async function pointNumberAtEnqor(a: { sid: string; token: string }, numberSid: string): Promise<void> {
+/**
+ * What Twilio should do with calls when ENQOR can't be reached (Twilio's "Primary handler fails").
+ * Null when none is set. ENQOR can't host this itself: it would be down at the same moment.
+ */
+export function backupUrlFor(settings: Partial<OrgSettings> | null | undefined): string | null {
+  return resolveSettings(settings).calls.backupUrl ?? env.voiceBackupUrl() ?? null;
+}
+
+/** Checks a backup address someone typed. Returns what's wrong, or null when it's fine. */
+export function backupUrlProblem(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "The backup address should be a full https:// address.";
+  }
+  if (u.protocol !== "https:") return "The backup address must start with https://.";
+  const host = (h: string) => h.toLowerCase().replace(/^www\./, "");
+  if (host(u.hostname) === host(new URL(env.baseUrl()).hostname)) return "The backup address can't be on ENQOR: if ENQOR is down, so is the backup. Use a TwiML Bin in Twilio.";
+  return null;
+}
+
+/**
+ * Ready to paste into a TwiML Bin: ring a person, then ask the caller to try again. In forwarded mode
+ * it rings the mobile, never the office, which would forward the call straight back.
+ */
+export function backupTwiml(o: { name: string; mode: "ring_office" | "forwarded"; officePhone: string | null; mobile: string | null }): string {
+  const vr = new twilio.twiml.VoiceResponse();
+  const ring = o.mode === "forwarded" ? o.mobile : o.officePhone ?? o.mobile;
+  if (ring) vr.dial({ timeout: 25 }, ring);
+  vr.say(`Sorry, ${o.name} can't take your call right now. Please call again in a few minutes.`);
+  return vr.toString();
+}
+
+/**
+ * Points the number's "A call comes in" and "A message comes in" at ENQOR, and sets its backup when
+ * there is one. With none, whatever backup the number already has in Twilio is left alone.
+ */
+export async function pointNumberAtEnqor(a: { sid: string; token: string }, numberSid: string, backupUrl: string | null = null): Promise<void> {
   const urls = webhookUrls();
   await twilioApi(a, `/IncomingPhoneNumbers/${encodeURIComponent(numberSid)}.json`, {
     VoiceUrl: urls.voice,
     VoiceMethod: "POST",
     SmsUrl: urls.sms,
     SmsMethod: "POST",
+    ...(backupUrl ? { VoiceFallbackUrl: backupUrl, VoiceFallbackMethod: "POST" } : {}),
   });
 }
 
@@ -156,7 +198,8 @@ export async function connectTwilioNumber(
   let note: string | undefined;
   if (opts.setWebhooks) {
     try {
-      await pointNumberAtEnqor(account, chosen.sid);
+      const { data: saved } = await db.from("organizations").select("settings").eq("id", org.id).maybeSingle();
+      await pointNumberAtEnqor(account, chosen.sid, backupUrlFor(saved?.settings as Partial<OrgSettings> | null));
       webhooksSet = true;
     } catch (e) {
       const error = `Couldn't update the number in Twilio: ${e instanceof Error ? e.message : "unknown error"}`;
@@ -178,6 +221,19 @@ export async function connectTwilioNumber(
   if (error) return { ok: false, error: "Couldn't save the number. Please try again." };
   await mark("ok", null);
   return { ok: true, phone: chosen.phone, webhooksSet, note };
+}
+
+/**
+ * Sends a changed backup address to the connected number, so Settings and Twilio agree. Nothing to do
+ * when the business hasn't connected its own Twilio (Connect sets it then). An empty address clears it.
+ */
+export async function saveBackupToTwilio(org: { id: string; sms_number: string | null }, backupUrl: string | null): Promise<void> {
+  const own = await getCredentials(org.id, "twilio");
+  if (!own?.account_sid || !own.auth_token || !org.sms_number) return;
+  const account = { sid: own.account_sid, token: own.auth_token };
+  const n = (await listNumbers(account)).find((x) => x.phone === org.sms_number);
+  if (!n) throw new Error(`${org.sms_number} isn't on this Twilio account any more.`);
+  await twilioApi(account, `/IncomingPhoneNumbers/${encodeURIComponent(n.sid)}.json`, { VoiceFallbackUrl: backupUrl ?? "", VoiceFallbackMethod: "POST" });
 }
 
 // ---------------------------------------------------------------------------

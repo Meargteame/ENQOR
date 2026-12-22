@@ -5,6 +5,8 @@ import { requireMember } from "@/lib/auth";
 import { isOperator } from "@/lib/ops";
 import { adminDb } from "@/lib/supabase/admin";
 import { env, isSimulated } from "@/lib/env";
+import { backupTwiml, backupUrlFor } from "@/lib/integrations/twilio-account";
+import { callbackPhone } from "@/lib/workflows/call-screening";
 import { captchaSiteKey } from "@/lib/http/captcha";
 import { DEFAULT_SETTINGS, resolveSettings, type Day, type Sequence } from "@/lib/settings";
 import type { Membership } from "@/lib/types";
@@ -110,6 +112,9 @@ export default async function SettingsPage() {
   const captchaOn = Boolean(captchaSiteKey());
   const embed = `<iframe src="${formUrl}" title="Request service" style="width:100%;height:1500px;border:0"></iframe>`;
   const webhooks = `A call comes in     POST ${base}/api/twilio/voice\nA message comes in  POST ${base}/api/twilio/sms`;
+
+  const returnMobile = await callbackPhone(org);
+  const backupXml = backupTwiml({ name: org.name, mode: s.calls.mode, officePhone: org.office_phone, mobile: returnMobile });
 
   const scheduledNow = scheduledOnCall(new Date(), org.timezone, s.onCall);
   const teamRows: TeamRow[] = members.map((m) => {
@@ -304,6 +309,42 @@ export default async function SettingsPage() {
                         title="Let missed callers leave a voicemail"
                         hint="After the apology they hear a beep and can talk for up to 2 minutes. ENQOR adds the recording and a written transcript to the lead and alerts your team. Twilio charges a few cents per voicemail for the recording and transcript."
                       />
+                    </div>
+                    <div className="space-y-4 bg-white px-5 pt-4 pb-5">
+                      <Toggle
+                        name="callback_ring"
+                        defaultChecked={s.calls.callbackRing}
+                        title="Ring a mobile when a customer calls the texting number back"
+                        hint="Only used when your number forwards missed calls to ENQOR. Customers you've texted in the last two weeks sometimes ring that number: ENQOR rings this mobile, whoever answers presses 1, and if nobody does the caller can leave a message."
+                      />
+                      <div className="max-w-[300px]">
+                        <Field
+                          label="Mobile to ring"
+                          name="callback_phone"
+                          type="tel"
+                          defaultValue={s.calls.callbackPhone ? fmtPhone(s.calls.callbackPhone) : ""}
+                          placeholder={returnMobile && !s.calls.callbackPhone ? fmtPhone(returnMobile) : "(512) 555-0147"}
+                          hint={
+                            s.calls.callbackPhone || returnMobile
+                              ? "Leave empty to ring the owner's mobile from Team. Not your office phone, and not a phone that forwards to ENQOR."
+                              : "No owner has a mobile in Team yet, so returned calls go to voicemail until you enter one."
+                          }
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-4 bg-white px-5 pt-4 pb-5">
+                      <Field
+                        label="Backup if ENQOR can't be reached"
+                        name="backup_url"
+                        type="url"
+                        defaultValue={s.calls.backupUrl ?? ""}
+                        placeholder="https://handler.twilio.com/twiml/…"
+                        hint={`An address Twilio reads instead, so callers still reach a person. ${backupUrlFor(org.settings) ? "" : "None is set: if ENQOR is down, callers hear an error. "}In Twilio, create a TwiML Bin with the text below, then paste its address here. If your office phone or the mobile above changes, update the bin too.`}
+                      />
+                      <div className="flex items-start gap-3">
+                        <pre className="num min-w-0 flex-1 overflow-x-auto rounded-lg border border-line bg-paper px-4 py-3 font-sans text-[13px] leading-6 whitespace-pre-wrap text-ink">{backupXml}</pre>
+                        <CopyButton text={backupXml} />
+                      </div>
                     </div>
                     <div className="p-5">
                       <p className="mb-3 text-[13px] font-medium text-ink">Set up forwarding from your existing number</p>

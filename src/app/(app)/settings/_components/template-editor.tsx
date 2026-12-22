@@ -33,6 +33,7 @@ const GROUPS: Group[] = [
       { kind: "sms", key: "staff_escalation", label: "Escalation to the owner", audience: "team" },
       { kind: "sms", key: "staff_customer_reply", label: "Customer replied", audience: "team" },
       { kind: "sms", key: "staff_opted_out", label: "Customer asked not to be texted", audience: "team" },
+      { kind: "sms", key: "staff_undelivered", label: "A text wasn't delivered", audience: "team" },
       { kind: "sms", key: "staff_automation_failed", label: "A message failed", audience: "team" },
     ],
   },

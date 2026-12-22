@@ -16,8 +16,8 @@ import { env } from "@/lib/env";
 import { adminDb } from "@/lib/supabase/admin";
 import { resolveSettings } from "@/lib/settings";
 import type { Lead, Organization } from "@/lib/types";
-import { matchEmergency } from "@/lib/workflows/rules";
-import { enqueue, logEvent } from "@/lib/workflows/engine";
+import { isWithheldNumber, urgentReason } from "@/lib/workflows/rules";
+import { enqueue, logEvent, startUrgentClock } from "@/lib/workflows/engine";
 
 export const VOICEMAIL_MAX_SECONDS = 120;
 /** Twilio only transcribes recordings longer than 2 s and shorter than 120 s. */
@@ -37,14 +37,14 @@ export type VoicemailData = {
 const voicemailUrl = () => `${env.baseUrl()}/api/twilio/voice/voicemail`;
 
 /** What a missed caller hears: the apology, then (if voicemail is on) a beep and up to 2 minutes to talk. */
-export function missedCallTwiml(org: Pick<Organization, "settings">, say: string): string {
+export function missedCallTwiml(org: Pick<Organization, "settings">, say: string, invite = "Or leave a message after the beep."): string {
   const vr = new twilio.twiml.VoiceResponse();
   if (!resolveSettings(org.settings).calls.voicemail) {
     vr.say(say);
     vr.hangup();
     return vr.toString();
   }
-  vr.say(`${say} Or leave a message after the beep.`);
+  vr.say(`${say} ${invite}`);
   vr.record({
     action: voicemailUrl(),
     method: "POST",
@@ -57,6 +57,21 @@ export function missedCallTwiml(org: Pick<Organization, "settings">, say: string
   });
   vr.hangup();
   return vr.toString();
+}
+
+/**
+ * The missed-call message for this caller. It only promises a text when one is really going out:
+ * not before carriers approve texting, to a hidden or opted-out number, or when they were already
+ * texted in the last two hours.
+ */
+export function missedCallReply(org: Pick<Organization, "name" | "settings">, c: { willText: boolean; from: string; opening?: "sorry" | "thanks" }): string {
+  const opening = c.opening === "thanks" ? `Thanks for calling ${org.name}.` : "Sorry we missed your call.";
+  const we = c.opening === "thanks" ? "We" : org.name;
+  if (c.willText) return missedCallTwiml(org, c.opening === "thanks" ? `${opening} We'll text you right back.` : `${opening} ${we} will text you right away and call you back as soon as possible.`);
+  if (isWithheldNumber(c.from)) {
+    return missedCallTwiml(org, `${opening} Your number was hidden, so we can't see who to call back.`, "Please leave your name and number after the beep.");
+  }
+  return missedCallTwiml(org, `${opening} ${we} will call you back as soon as possible.`);
 }
 
 /** The lead a call was recorded against (set by recordMissedCall before the caller hears the beep). */
@@ -135,10 +150,10 @@ export async function saveTranscript(
     .from("lead_events")
     .update({ data: { ...vm.data, transcript, transcript_status: ok ? "completed" : "failed" } })
     .eq("id", vm.id);
-  const word = transcript && lead.urgency !== "emergency" ? matchEmergency(transcript, resolveSettings(org.settings).emergencyKeywords) : null;
+  const word = transcript && lead.urgency !== "emergency" ? urgentReason(transcript, resolveSettings(org.settings).emergencyKeywords) : null;
   if (word) {
     await adminDb().from("leads").update({ urgency: "emergency" }).eq("id", lead.id);
-    await logEvent(lead, "flagged_urgent", { word, channel: "voicemail" }, "system");
+    await startUrgentClock(lead, { word, channel: "voicemail" });
   }
   return "saved";
 }

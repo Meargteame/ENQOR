@@ -17,10 +17,20 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
     is never rung (that would loop). Settings shows the carrier codes with the number filled in (Verizon `*71`,
     off `*73`; AT&T/T-Mobile `**004*…#`, off `##004#`). Texts come from the ENQOR number unless the business
     ports its number into Twilio.
+    **Customers who ring the texting number back** (texted by ENQOR in the last 14 days) ring a mobile first,
+    with the same press-1 screen: the one in Settings → Calls, else the owner's from Team. Unanswered, they can
+    leave a voicemail. Answered counts as reached. Can be switched off. Limit: if the phone company doesn't say
+    a call was forwarded, a recently texted customer who redials the main number also rings the mobile.
+- **What the caller is told:** "will text you right away" is only said when a text is going out (texting approved,
+  number not hidden or opted out, not already texted in the last 2 hours). Otherwise "will call you back".
+- **Backup if ENQOR is down (optional, Settings → Calls):** an address Twilio reads instead, such as a TwiML Bin
+  that rings the office or the mobile. Not set by default, and only for calls: texts sent during an outage are
+  not covered.
 - **Voicemail (R-3, on by default, Settings → Calls):** every missed caller hears the apology, then "Or leave a
   message after the beep." and can talk for up to 2 minutes. The recording and Twilio's transcript (American
   English, 3–119 s recordings) appear on the lead with a player; the team gets "Voicemail from … (24s): “…”
-  Listen: …" about 90 s later; urgent words in the transcript flag the lead urgent. Twilio charges the business a
+  Listen: …" about 90 s later; urgent words in the transcript flag the lead urgent, start the 10-minute target
+  if nobody has reached them, and put "URGENT" in front of the alert. Twilio charges the business a
   few cents per voicemail. Recordings stay in the business's Twilio account.
 - The business gets an ENQOR (Twilio) phone number. Calls to it ring the office phone for **20 seconds**.
 - Call screening (2026-12-18): when the office phone picks up it hears "ENQOR call. Press 1 to accept." Only
@@ -58,6 +68,11 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   alert the team; emails from someone new become an email enquiry.
 - Any reply (text or email) containing an urgent word flags the lead urgent; if nobody has reached them
   yet it moves to the 10-minute target. The alert starts with "URGENT".
+- Heating or cooling that has stopped ("furnace died", "AC is down") counts as urgent in every channel, whatever
+  is on the list of urgent words. A repeat enquiry that turns urgent also moves to the 10-minute target.
+- If a text to a customer isn't delivered (a landline, a blocked number), the team is told to call instead.
+- A teammate's text to the ENQOR number (their mobile is in Team) is saved as a team note on the lead their last
+  alert was about, never as a new customer. They're told the customer hasn't seen it. STOP moves their alerts to email.
 - Urgent words are editable in Settings → Urgent words, with a box to test a message against them.
 
 ## Quotes
@@ -150,7 +165,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - Quiet hours **8 PM – 8 AM** (configurable): follow-ups wait. No follow-ups on **Sundays**. At most
   **1 automatic follow-up text per day** per lead. Instant replies to someone who just contacted you are
   allowed even in the evening.
-- STOP (and plain-language "don't text me", "remove me", "unsubscribe"…) opts the customer out at once;
+- STOP (and plain-language "please stop", "no more texts", "don't text me", "remove me", "unsubscribe"…) opts the customer out at once;
   they get one confirmation. START resubscribes.
 
 ## Controls
