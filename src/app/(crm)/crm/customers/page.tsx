@@ -13,25 +13,25 @@ export default async function CrmCustomers() {
   const today = localDate(new Date(), s.timezone);
   const pilots = all.filter((c) => c.stage === "pilot").sort((a, b) => (a.pilot_end ?? "9").localeCompare(b.pilot_end ?? "9"));
   const paying = all.filter((c) => c.stage === "paying").sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
-  const mrr = paying.reduce((n, c) => n + (c.price ?? 0), 0);
+  const mrr = [...paying, ...pilots.filter((c) => c.paid_since)].reduce((n, c) => n + (c.price ?? 0), 0);
   const won = all.filter((c) => c.stage === "paying").length;
   const triedPilot = all.filter((c) => c.pilot_start).length;
   const setupDone = (c: (typeof all)[number]) => SETUP_STEPS.filter(([k]) => c.setup?.[k]).length;
 
   return (
     <>
-      <PageHeader title="Customers" finding="Pilots you're running and businesses that pay you." />
+      <PageHeader title="Customers" finding="Clients in their first month, and everyone after it." />
       <StatTiles
         items={[
           { label: "Monthly revenue", value: money(mrr), tone: "money" },
-          { label: "Paying customers", value: paying.length, tone: "calm" },
-          { label: "Pilots running", value: pilots.length, tone: "wait" },
-          { label: "Pilot → paying", value: triedPilot ? `${Math.round((won / triedPilot) * 100)}%` : "—", hint: `${won} of ${triedPilot}`, tone: "repeat" },
+          { label: "After the first month", value: paying.length, tone: "calm" },
+          { label: "In their first month", value: pilots.length, tone: "wait" },
+          { label: "Stayed after month one", value: triedPilot ? `${Math.round((won / triedPilot) * 100)}%` : "—", hint: `${won} of ${triedPilot}`, tone: "repeat" },
         ]}
       />
 
       <div className="mt-6 grid gap-5">
-        <Panel title="Pilots" aside="30 days free, then they decide">
+        <Panel title="First month" aside="Paid up front. The 30 days count from live texting">
           {pilots.length ? (
             <Table
               head={["Company", "Day", "Ends", "Missed calls / wk before", "Job value", "Setup", "Result"]}
@@ -42,7 +42,7 @@ export default async function CrmCustomers() {
                   id: c.id,
                   cells: [
                     c.name,
-                    day ? `${day} / 30` : "—",
+                    day ? `${day} / 30` : c.paid_since ? "Setting up" : "—",
                     <span key="e" className={left !== null && left <= 5 ? "text-negative" : ""}>{fmtDay(c.pilot_end)}{left !== null && left >= 0 && left <= 5 ? ` · ${left}d left` : ""}</span>,
                     c.baseline_missed ?? "—",
                     money(c.job_value),
@@ -53,14 +53,14 @@ export default async function CrmCustomers() {
               })}
             />
           ) : (
-            <EmptyState title="No pilots running.">When someone says yes to a free pilot, move them to Pilot — the 30 days start automatically.</EmptyState>
+            <EmptyState title="Nobody in their first month.">When a first payment arrives, open the company&rsquo;s page and press &ldquo;Open their setup&rdquo;.</EmptyState>
           )}
         </Panel>
 
-        <Panel title="Paying" aside={paying.length ? `${money(mrr)} / month` : undefined}>
+        <Panel title="After the first month" aside={paying.length ? `${money(paying.reduce((n, c) => n + (c.price ?? 0), 0))} / month` : undefined}>
           {paying.length ? (
             <Table
-              head={["Company", "Price / month", "Paying since", "Months", "Result"]}
+              head={["Company", "Price / month", "First payment", "Months", "Result"]}
               rows={paying.map((c) => ({
                 id: c.id,
                 cells: [

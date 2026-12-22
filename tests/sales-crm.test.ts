@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addDays, cleanInput, csvToCompanies, daysBetween, digestText, dueState, fillTemplate, firstName, fromHtmlBackup,
+  DEFAULT_TEMPLATES, addDays, cleanInput, csvToCompanies, daysBetween, digestText, dueState, fillTemplate, firstName, fromHtmlBackup,
   gmailUrl, localDate, localHour, parseCsv, quickLogPatch, sameCompany, stagePatch,
 } from "@/lib/sales/model";
 import { mapPlace } from "@/lib/sales/places";
@@ -29,9 +29,14 @@ describe("sales CRM dates", () => {
 });
 
 describe("stage changes", () => {
-  it("starting a pilot sets a 30-day window once", () => {
-    expect(stagePatch({ stage: "call_booked", ...none }, "pilot", "2026-12-19")).toMatchObject({ stage: "pilot", pilot_start: "2026-12-19", pilot_end: "2027-01-18" });
-    expect(stagePatch({ stage: "lost", pilot_start: "2026-11-01", paid_since: null }, "pilot", "2026-12-19")).not.toHaveProperty("pilot_start");
+  it("moving to the first month sets no dates: they count from the day texting goes live", () => {
+    expect(stagePatch({ stage: "call_booked", ...none }, "pilot", "2026-12-19")).toEqual({ stage: "pilot" });
+  });
+  it("the emails quote the one offer, and none still promises a free month or an old price", () => {
+    const all = DEFAULT_TEMPLATES.map((t) => `${t.subject} ${t.body}`).join(" ");
+    expect(all).toContain("$299 a month");
+    expect(all).toContain("at least 10 calls");
+    expect(all).not.toMatch(/free 30|30 days free|\$99|\$149|pilot|Twilio|setup call/i);
   });
   it("paying sets paid_since and clears the next step; lost clears it too", () => {
     expect(stagePatch({ stage: "pilot", ...none }, "paying", "2026-12-19")).toMatchObject({ paid_since: "2026-12-19", next_date: null });

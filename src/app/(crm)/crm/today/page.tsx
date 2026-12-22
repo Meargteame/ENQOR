@@ -33,7 +33,7 @@ export default async function CrmToday() {
       />
       {block("Overdue", late, "Nothing overdue.")}
       {block("Due today", now, "Nothing due today.")}
-      {block("Pilots ending within 5 days", ending, "No pilots ending soon. When one ends, ask for a testimonial and offer the paid plan.", (c) => (
+      {block("First months ending within 5 days", ending, "Nobody's first month ends soon. When one does, send their results and check the refund promise.", (c) => (
         <span className="hidden text-[13px] text-muted md:inline">ends {fmtDay(c.pilot_end)}</span>
       ))}
       {block(`Next ${s.daily_goal} to email`, fresh, "Nobody with an email left in To contact. Add more from Find companies.")}

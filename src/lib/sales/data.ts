@@ -7,6 +7,7 @@ import { adminDb } from "@/lib/supabase/admin";
 import {
   ACTIVITY_LABEL,
   DEFAULT_TEMPLATES,
+  RETIRED_TEMPLATES,
   STAGE_LABEL,
   localDate,
   quickLogPatch,
@@ -137,6 +138,18 @@ export async function saveTemplate(t: Partial<Template> & { id?: string }) {
     const all = await listTemplates();
     must(await db().from("sales_templates").insert({ ...clean, position: all.length }));
   }
+}
+/**
+ * Brings the standard emails up to the current offer: rewrites the ones with a standard name, adds the
+ * missing ones and removes those from earlier offers. Emails you added yourself aren't touched.
+ */
+export async function applyCurrentOffer(): Promise<void> {
+  const have = await listTemplates();
+  for (const t of DEFAULT_TEMPLATES) {
+    const old = have.find((x) => x.name === t.name);
+    must(old ? await db().from("sales_templates").update(t).eq("id", old.id) : await db().from("sales_templates").insert(t));
+  }
+  for (const t of have) if (RETIRED_TEMPLATES.includes(t.name)) await deleteTemplate(t.id);
 }
 export async function deleteTemplate(id: string) {
   must(await db().from("sales_templates").delete().eq("id", id));

@@ -9,6 +9,7 @@ import { checkQuietBusinesses } from "@/lib/workflows/quiet-calls";
 import { withinRateLimit } from "@/lib/http/rate-limit";
 import { runDueWebhookDeliveries } from "@/lib/integrations/webhooks";
 import { runSalesDigest } from "@/lib/sales/digest";
+import { advanceOpenSetups } from "@/lib/onboarding/provision";
 
 export const maxDuration = 60;
 
@@ -41,6 +42,11 @@ async function handle(req: Request) {
     await captureError(e, { kind: "cron", route: "/api/cron/run" });
     return NextResponse.json({ error: "runner failed", processed, failed }, { status: 500 });
   }
+  // New clients' phone lines: carry on where the last run stopped, or check whether carriers have answered.
+  const setups = await advanceOpenSetups().catch(async (e) => {
+    await captureError(e, { kind: "cron", route: "/api/cron/run:setups" });
+    return 0;
+  });
   // Outgoing webhooks: send new deliveries and retry failed ones whose backoff is up.
   const webhooks = await runDueWebhookDeliveries().catch(async (e) => {
     await captureError(e, { kind: "cron", route: "/api/cron/run:webhooks" });
@@ -67,7 +73,7 @@ async function handle(req: Request) {
     await captureError(e, { kind: "cron", route: "/api/cron/run:sales-digest" });
     return null;
   });
-  return NextResponse.json({ processed, failed, sweptCalls, webhooks, twilio, quiet, salesDigest, ms: Date.now() - started });
+  return NextResponse.json({ processed, failed, sweptCalls, webhooks, setups, twilio, quiet, salesDigest, ms: Date.now() - started });
 }
 
 export const GET = handle;

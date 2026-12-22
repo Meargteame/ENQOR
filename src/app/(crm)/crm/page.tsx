@@ -53,7 +53,7 @@ export default async function CrmDashboard() {
         items={[
           { label: "Emailed", value: emailed.length, hint: `${firstThisWeek} first emails in 7 days`, tone: "new" },
           { label: "Reply rate", value: `${emailed.length ? Math.round((replied.length / emailed.length) * 100) : 0}%`, hint: `${replied.length} replied`, tone: "wait" },
-          { label: "Pilots running", value: pilots.length, hint: `${companies.filter((c) => c.stage === "call_booked").length} calls booked`, tone: "repeat" },
+          { label: "In their first month", value: pilots.length, hint: `${companies.filter((c) => c.stage === "call_booked").length} calls booked`, tone: "repeat" },
           { label: "Monthly revenue", value: money(mrr), hint: `${paying.length} paying customer${paying.length === 1 ? "" : "s"}`, tone: "money" },
         ]}
       />
