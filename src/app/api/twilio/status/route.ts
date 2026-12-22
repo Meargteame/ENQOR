@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { forbidden, readTwilio, twilioMayActFor } from "@/lib/http/twilio";
+import { runDueJobs } from "@/lib/workflows/runner";
 import { adminDb } from "@/lib/supabase/admin";
-import { raiseAlert } from "@/lib/workflows/engine";
+import { enqueue, raiseAlert } from "@/lib/workflows/engine";
 
 /** Delivery receipts for outbound SMS. */
 export async function POST(req: Request) {
@@ -25,6 +26,18 @@ export async function POST(req: Request) {
       kind: "sms_undelivered",
       message: `SMS to ${data.to_addr} was ${status}${p.ErrorCode ? ` (Twilio error ${p.ErrorCode})` : ""}.`,
     });
+    // The team was told "Text-back sent." Landlines and blocked numbers only show up here, minutes
+    // later, so tell them the customer got nothing and needs a call.
+    if (data.audience === "customer" && data.lead_id) {
+      await enqueue({
+        orgId: data.org_id,
+        leadId: data.lead_id,
+        kind: "staff_notify",
+        payload: { reason: "undelivered", messageSid: p.MessageSid },
+        dedupeKey: `notify:undelivered:${p.MessageSid}`,
+      });
+      after(() => runDueJobs().catch(console.error));
+    }
   }
   return new NextResponse(null, { status: 204 });
 }

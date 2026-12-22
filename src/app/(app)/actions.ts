@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { ORG_COOKIE, requireLead, requireMember } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/admin";
-import { env, isSimulated } from "@/lib/env";
+import { baseUrlProblem, env, isProduction, isSimulated } from "@/lib/env";
+import { backupUrlFor, backupUrlProblem, saveBackupToTwilio } from "@/lib/integrations/twilio-account";
 import { sendEmail } from "@/lib/integrations/email";
 import { resolveSettings, type Day, type EscalationStep, type OrgSettings, type Sequence, type Window } from "@/lib/settings";
 import {
@@ -333,6 +334,16 @@ export async function saveBusinessSettings(formData: FormData) {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new UserError(`Quiet hours must be a time like 20:00 (got "${v}").`);
     return v;
   };
+  const officePhone = normalizePhone(str(formData, "office_phone"));
+  const typedCallback = str(formData, "callback_phone");
+  const callbackPhone = normalizePhone(typedCallback);
+  if (typedCallback && !callbackPhone) throw new UserError(`"${typedCallback}" isn't a phone number we can ring. Enter the mobile with its area code.`);
+  if (callbackPhone && (callbackPhone === officePhone || callbackPhone === normalizePhone(org.sms_number))) {
+    throw new UserError("The mobile for returned calls can't be your office phone or your ENQOR number: those send the call straight back to ENQOR.");
+  }
+  const backupUrl = str(formData, "backup_url");
+  const backupWrong = backupUrl ? backupUrlProblem(backupUrl) : null;
+  if (backupWrong) throw new UserError(backupWrong);
   const settings: Partial<OrgSettings> = {
     ...org.settings,
     businessHours,
@@ -342,13 +353,19 @@ export async function saveBusinessSettings(formData: FormData) {
     escalationMinutes: num(formData, "escalation_minutes") ?? current.escalationMinutes,
     maxFollowupSmsPerDay: num(formData, "max_sms_day") ?? current.maxFollowupSmsPerDay,
     assignment: { mode: str(formData, "assignment_mode") === "balanced" ? "balanced" : "off" },
-    calls: { mode: str(formData, "call_mode") === "forwarded" ? "forwarded" : "ring_office", voicemail: formData.get("voicemail") === "on" },
+    calls: {
+      mode: str(formData, "call_mode") === "forwarded" ? "forwarded" : "ring_office",
+      voicemail: formData.get("voicemail") === "on",
+      callbackRing: formData.get("callback_ring") === "on",
+      callbackPhone,
+      backupUrl,
+    },
     texting: { live: formData.get("texting_live") === "on" },
   };
   await auditedOrgUpdate(ctx, "business details, hours and response rules", {
       name: str(formData, "name") ?? org.name,
       timezone,
-      office_phone: normalizePhone(str(formData, "office_phone")),
+      office_phone: officePhone,
       // Only the people running ENQOR assign texting numbers: the number decides which business
       // receives its calls and texts, so a business must not be able to claim one (FIX-LIST S-3).
       sms_number: isOperator(ctx.user.email) ? normalizePhone(str(formData, "sms_number")) : org.sms_number,
@@ -358,6 +375,15 @@ export async function saveBusinessSettings(formData: FormData) {
       settings,
     });
   revalidatePath("/settings");
+  // Twilio keeps its own copy of the backup address. Only a change made here is sent there.
+  if (backupUrl !== (current.calls.backupUrl ?? null) && isProduction() && !baseUrlProblem()) {
+    try {
+      await saveBackupToTwilio(org, backupUrlFor(settings));
+    } catch (e) {
+      console.error("backup address not sent to Twilio", e);
+      throw new UserError("Your settings are saved, but Twilio didn't take the backup address. Go to Integrations → Twilio and press Reconnect.");
+    }
+  }
 }
 
 export async function saveTemplates(formData: FormData) {

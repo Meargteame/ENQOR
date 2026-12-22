@@ -338,12 +338,34 @@ async function staffActedSince(leadId: string, since: string): Promise<boolean> 
  * What happened to the caller's text-back, for the team's missed-call alert (FIX-LIST B-8). Worked
  * out when the alert goes out: the alert used to say "Text-back sent" even when it wasn't.
  */
-async function textbackNote(org: Organization, lead: Lead): Promise<string> {
+async function textbackNote(org: Organization, settings: OrgSettings, lead: Lead): Promise<string> {
   if (!lead.phone) return "No text-back: their number was withheld.";
   if (await isOptedOut(org.id, lead.phone)) return "No text-back: they opted out of texts.";
+  if (!settings.texting.live) return "No text-back: texting isn't approved for your number yet.";
   if (org.automation_paused) return "No text-back: the emergency stop is on.";
   if (!isTextableNumber(lead.phone)) return "No text-back: not a US or Canadian number.";
   return "Text-back sent.";
+}
+
+/** Why a text didn't arrive, in plain words, from the "Twilio 30006" saved with it. */
+export function deliveryProblem(error: string | null): string {
+  switch (error?.match(/\d{5}/)?.[0]) {
+    case "30006":
+      return "that number can't get texts, it's probably a landline";
+    case "30003":
+      return "their phone was off or out of reach";
+    case "30004":
+    case "21610":
+      return "their number blocks texts from you";
+    case "30005":
+      return "the number isn't in use";
+    case "30007":
+      return "the phone company filtered it as spam";
+    case "30034":
+      return "your number isn't approved for texting yet";
+    default:
+      return `the phone company refused it${error ? ` (${error})` : ""}`;
+  }
 }
 
 /** Corrects the fixed "Text-back sent." line in templates written before {{textback}} existed. */
@@ -359,6 +381,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     .select("body")
     .eq("lead_id", lead.id)
     .eq("direction", "inbound")
+    .eq("audience", "customer")
     .order("created_at", { ascending: false })
     .limit(1);
   const { data: lastFail } = await adminDb()
@@ -389,6 +412,11 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   }
   const voicemail = reason === "voicemail" ? (await findVoicemail(lead.id, job.payload.callSid ?? ""))?.data ?? null : null;
   if (reason === "voicemail" && !voicemail) return { kind: "skipped", result: "voicemail not found" };
+  let undelivered: { error: string | null } | null = null;
+  if (reason === "undelivered") {
+    const { data: m } = await adminDb().from("messages").select("error").eq("provider_id", job.payload.messageSid ?? "").maybeSingle();
+    undelivered = (m as { error: string | null } | null) ?? { error: null };
+  }
   let assigner = "Someone";
   if (job.payload.assigner) {
     const { data: a } = await adminDb().from("memberships").select("full_name, email").eq("org_id", org.id).eq("user_id", job.payload.assigner).maybeSingle();
@@ -400,7 +428,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     assigner,
     minutes,
     reply: (lastReply?.[0]?.body ?? "").slice(0, 140),
-    error: lastFail?.[0]?.last_error ?? "provider error",
+    error: undelivered ? deliveryProblem(undelivered.error) : lastFail?.[0]?.last_error ?? "provider error",
     waited: job.payload.since ? Math.max(1, Math.round((Date.now() - new Date(job.payload.since).getTime()) / MINUTE)) : minutes,
     ...visitVars(appt, org.timezone),
     seconds: String(voicemail?.seconds ?? ""),
@@ -419,15 +447,16 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     reply_unanswered: "staff_reply_unanswered",
     opted_out: "staff_opted_out",
     voicemail: "staff_voicemail",
+    undelivered: "staff_undelivered",
   }[reason];
-  const textback = reason === "missed_call" ? await textbackNote(org, lead) : "";
+  const textback = reason === "missed_call" ? await textbackNote(org, settings, lead) : "";
   let body = renderTemplate(settings.templates[templateKey] ?? "", { ...vars, textback });
   if (textback) body = withTextbackLine(body, textback);
 
   // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
   // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
   const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
-  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail"].includes(reason);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered"].includes(reason);
   let people: Membership[];
   const taskOwner = task?.assigned_to ?? lead.assigned_to;
   if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);

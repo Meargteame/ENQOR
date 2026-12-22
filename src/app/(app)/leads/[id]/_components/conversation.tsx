@@ -28,7 +28,7 @@ const EVENT_TEXT: Record<string, string> = {
   quote_declined: "Quote declined",
   quote_expired: "Quote expired: follow-ups stopped",
   quote_deleted: "Draft quote deleted",
-  flagged_urgent: "Reply sounded urgent: flagged urgent",
+  flagged_urgent: "Sounded urgent: flagged urgent",
   customer_replied: "Customer replied — follow-ups stopped",
   opted_out: "Opted out of texts",
   asked_for_help: "Texted HELP (Twilio sent the help message)",

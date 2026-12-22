@@ -109,7 +109,7 @@ export interface JobPayload {
   sequence?: string;
   step?: number;
   /** staff_notify */
-  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail";
+  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail" | "undelivered";
   /** task_due: which task, and the due time this reminder was scheduled for (a reschedule makes it stale). */
   taskId?: string;
   dueAt?: string;
@@ -130,6 +130,8 @@ export interface JobPayload {
   quoteId?: string;
   /** staff_notify "voicemail": the call whose voicemail this is about. */
   callSid?: string;
+  /** staff_notify "undelivered": the Twilio id of the text that didn't arrive. */
+  messageSid?: string;
   /** crm_push: which connected CRM to create the lead in. */
   provider?: "housecallpro" | "jobber";
 }

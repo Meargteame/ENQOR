@@ -127,10 +127,38 @@ const STOP_PHRASES = [
   /\b(stop|quit) sending (me )?(texts|text messages|messages|these)\b/i,
   /\b(do not|don'?t|dont) (text|message)\b/i,
   /\b(do not|don'?t|dont) contact me\b/i,
-  /\bremove me\b/i,
+  /\bno more (texts?|text messages|messages)\b/i,
   /\bunsubscribe\b/i,
   /\bleave me alone\b/i,
 ];
+
+// "STOP" with nothing but politeness around it: "please stop", "stop it", "STOP STOP", "ok stop now thanks".
+const JUST_STOP = /^(?:(?:PLEASE|PLS|PLZ|OK|OKAY|HI|HEY|HELLO|NO|JUST) )*STOP(?: (?:STOP|IT|THIS|THESE|NOW|ALREADY|PLEASE|PLS|PLZ|THANKS|THANK YOU))*$/;
+// What else a message may say when one of its sentences is only "stop": "wrong number, stop". Anything
+// else ("Stop, don't send the tech today") is about the job.
+const STOP_COMPANY = /\b(wrong (number|person)|not interested|no thanks?( you)?|who is this|don'?t know you|spam|texts?|texting|messages?|messaging)\b/i;
+// "Remove me", "take me off", "opt me out": an opt-out, unless it's a booking or a plan they mean.
+const REMOVE_ME = /\b(?:remove me|(?:take|get) me off|opt(?:ing)? (?:me )?out)\b([\s\S]*)/i;
+const TEXT_LIST = /\b(?:texts?|texting|sms|messages?|messaging|reminders?|notifications?|alerts?|updates?|offers?|(?:your|ur|this|mailing|contact|marketing) list)\b/i;
+const BOOKING = /\b(?:appointments?|appt|schedule|slots?|visits?|estimate|maintenance|tune[- ]?up|plan|membership|wait(?:ing)?[- ]?list|service (?:call|agreement)|warranty)\b/i;
+const BOOKED_TIME = /^\s*(?:from|off|for)\s+(?:the |my |your )?(?:\d|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|afternoon)/i;
+
+/** When it's unclear, it's an opt-out: texting someone who asked us not to is the worse mistake. */
+function isRemoveMe(body: string): boolean {
+  const m = body.match(REMOVE_ME);
+  if (!m) return false;
+  const from = m[1].split(/[.,;!?\n]/)[0]; // what they want off: the rest of that sentence only
+  if (TEXT_LIST.test(from)) return true;
+  if (BOOKING.test(from) || BOOKED_TIME.test(from)) return false;
+  // "Take me off" on its own needs a list: "take me off the 2 pm", "get me off hold".
+  return !/^(take|get)/i.test(m[0]) || /\blist\b/i.test(from);
+}
+
+function hasStopSentence(body: string): boolean {
+  const parts = body.split(/[.,;:!?\n]+/).map((p) => p.trim()).filter(Boolean);
+  const rest = parts.filter((p) => !JUST_STOP.test(normalizeKeyword(p)));
+  return rest.length < parts.length && rest.every((p) => STOP_COMPANY.test(p) || /^(please|pls|thanks|thank you|ok|no|nope|hi|hello)$/i.test(p));
+}
 
 const normalizeKeyword = (body: string) => body.trim().toUpperCase().replace(/[^A-Z ]/g, "").replace(/\s+/g, " ").trim();
 
@@ -139,7 +167,8 @@ export function parseOptOut(body: string): "stop" | "start" | null {
   const normalized = normalizeKeyword(body);
   if (STOP_WORDS.has(normalized)) return "stop";
   if (START_WORDS.has(normalized)) return "start";
-  if (STOP_PHRASES.some((re) => re.test(body))) return "stop";
+  const text = body.replace(/[‘’`]/g, "'");
+  if (STOP_PHRASES.some((re) => re.test(text)) || hasStopSentence(text) || isRemoveMe(text)) return "stop";
   return null;
 }
 
@@ -158,6 +187,14 @@ export function isBareStopKeyword(body: string): boolean {
   return STOP_WORDS.has(normalizeKeyword(body));
 }
 
+/**
+ * Nothing in the message but the request to stop ("please stop", "wrong number, stop"). Unlike a bare
+ * keyword, Twilio doesn't answer or block these, so ENQOR confirms them; but there's no enquiry in them.
+ */
+export function isOnlyStopRequest(body: string): boolean {
+  return isBareStopKeyword(body) || hasStopSentence(body.replace(/[‘’`]/g, "'"));
+}
+
 // ---------------------------------------------------------------------------
 // Classification
 // ---------------------------------------------------------------------------
@@ -170,7 +207,7 @@ export function detectEmergency(text: string | null | undefined, keywords: strin
 // NOT "no" or "don't": a custom word "heat" must still match "no heat", and "I don't smell gas" is
 // safer flagged than missed.
 const NEGATED_BEFORE =
-  /(?:^|[^a-z0-9'])(?:not|non|isn'?t|wasn'?t|aren'?t|ain'?t)(?:[\s-]+(?:a|an|the|really|real|true|actually|exactly|very|that|so|super))*[\s-]+$/;
+  /(?:^|[^a-z0-9'])(?:not|non|nothing|isn'?t|wasn'?t|aren'?t|ain'?t)(?:[\s-]+(?:a|an|the|really|real|true|actually|exactly|very|that|so|super|too|all))*[\s-]+$/;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -194,6 +231,24 @@ export function matchEmergency(text: string | null | undefined, keywords: string
     }
   }
   return null;
+}
+
+// Heating or cooling that has stopped, said any of the usual ways: "furnace died", "heater stopped
+// working", "AC is down", "heat went out", "furnace won't turn on".
+const STOPPED =
+  "(?:(?:'s| is| has| just| completely| totally| suddenly| went| gave)*(?: (?:out(?! of (?:warranty|date|stock))|died|dead|down|quit|broke|broken|busted|not working|not turning on|stopped(?! by)))|(?: just| still)*(?: (?:isn'?t|won'?t|ain'?t|doesn'?t|not|will not|is not)) (?:work|working|turn|turning|come|coming|start|starting|kick|kicking|run|running|heat|heating|cool|cooling|blow|blowing|light|ignite))(?![a-z0-9])";
+const HEAT_STOPPED = new RegExp(`(?<![a-z0-9])(?:furnace|heater|heating|heat pump|heat|boiler)${STOPPED}`);
+const COOL_STOPPED = new RegExp(`(?<![a-z0-9])(?:a\\/c|a\\.c\\.|ac|air conditioner|air conditioning|central air|cooling)(?: unit| system)?${STOPPED}`);
+const plain = (text: string | null | undefined) => (text ?? "").toLowerCase().replace(/[‘’`]/g, "'").replace(/\s+/g, " ");
+
+/**
+ * Why a message is urgent, or null: one of the business's urgent words, or heating or cooling that
+ * has stopped. Used everywhere a customer's words arrive (forms, texts, emails, voicemails), so the
+ * same sentence is urgent whichever way it comes in.
+ */
+export function urgentReason(text: string | null | undefined, keywords: string[]): string | null {
+  const t = plain(text);
+  return matchEmergency(text, keywords) ?? t.match(HEAT_STOPPED)?.[0] ?? t.match(COOL_STOPPED)?.[0] ?? null;
 }
 
 /** Cleans an urgent-word list: trimmed, lower-case, no blanks or duplicates, at most 60 words of 40 chars. */
@@ -231,9 +286,9 @@ export function stripQuotedReply(text: string | null | undefined): string {
 }
 
 export function guessServiceType(text: string | null | undefined): ServiceType {
-  const t = (text ?? "").toLowerCase();
-  if (/\b(no heat|not heating|furnace (not|won'?t|isn'?t)|(furnace|heater|heat|boiler)( is)? out|heater (not|won'?t|broke)|heat pump not heating)\b/.test(t)) return "no_heat";
-  if (/\b(no (ac|a\/c|air|cool)|not cooling|ac (not|won'?t|isn'?t|broke)|(ac|a\/c|air conditioner|air conditioning)( is)? out|warm air)\b/.test(t)) return "no_cool";
+  const t = plain(text);
+  if (/\b(no heat|not heating|furnace (not|won'?t|isn'?t)|(furnace|heater|heat|boiler)( is)? out(?! of (?:warranty|date|stock))|heater (not|won'?t|broke)|heat pump not heating)\b/.test(t) || HEAT_STOPPED.test(t)) return "no_heat";
+  if (/\b(no (ac|a\/c|air|cool)|not cooling|ac (not|won'?t|isn'?t|broke)|(ac|a\/c|air conditioner|air conditioning)( is)? out(?! of (?:warranty|date|stock))|warm air)\b/.test(t) || COOL_STOPPED.test(t)) return "no_cool";
   if (/\b(replace|replacement|new (system|unit|furnace|ac)|install|estimate|quote)\b/.test(t)) return "replacement";
   if (/\b(tune[- ]?up|maintenance|service plan|check[- ]?up|annual)\b/.test(t)) return "maintenance";
   if (/\b(repair|broken|leak|noise|noisy|thermostat|not working)\b/.test(t)) return "repair";

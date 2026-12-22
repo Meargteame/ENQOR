@@ -25,25 +25,27 @@ import {
   formatUsPhone,
   isBareStopKeyword,
   isHelpKeyword,
+  isOnlyStopRequest,
+  isTextableNumber,
   isWithheldNumber,
   isBusinessOpen,
   nextOpenTime,
-  detectEmergency,
   guessServiceType,
   normalizeEmail,
   normalizePhone,
   phoneExtension,
-  matchEmergency,
   parseEmailAddress,
   parseOptOut,
   quoteHigh,
   quoteLow,
   scheduledOnCall,
   stripQuotedReply,
+  urgentReason,
 } from "./rules";
 import { sendSms } from "@/lib/integrations/sms";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { UserError } from "@/lib/errors";
+import { env } from "@/lib/env";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -59,7 +61,9 @@ export async function loadOrg(orgId: string): Promise<Organization> {
 }
 
 export async function loadOrgByNumber(number: string): Promise<Organization | null> {
-  const { data } = await adminDb().from("organizations").select("*").eq("sms_number", number).maybeSingle();
+  const { data, error } = await adminDb().from("organizations").select("*").eq("sms_number", number).maybeSingle();
+  // "Couldn't look" must not read as "no such business": the error makes Twilio use the number's backup.
+  if (error) throw new Error(`Could not look up ${number}: ${error.message}`);
   return (data as Organization) ?? null;
 }
 
@@ -312,7 +316,7 @@ async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promis
   const text = [input.message, input.serviceType].filter(Boolean).join(" ");
   const serviceType = input.serviceType ?? guessServiceType(input.message);
   const emergency =
-    detectEmergency(text, settings.emergencyKeywords) || serviceType === "no_heat" || serviceType === "no_cool";
+    urgentReason(text, settings.emergencyKeywords) !== null || serviceType === "no_heat" || serviceType === "no_cool";
   const now = new Date().toISOString();
 
   const existing = await findRecentOpenLead(org.id, phone, email);
@@ -338,6 +342,7 @@ async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promis
     const { data } = await adminDb().from("leads").update(patch).eq("id", existing.id).select("*").single();
     const lead = (data as Lead) ?? existing;
     await logEvent(lead, "duplicate_enquiry", { source: input.source, message: input.message ?? null }, "customer");
+    if (patch.urgency) await startUrgentClock(lead, { word: urgentReason(text, settings.emergencyKeywords) ?? serviceType, channel: input.source });
     await enqueue({
       orgId: org.id,
       leadId: lead.id,
@@ -381,6 +386,25 @@ async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promis
   if (assignee) await logEvent(lead, "assigned", { to: assignee, auto: true }, "system");
   await scheduleNewLeadWorkflow(org, lead);
   return { lead, isNew: true };
+}
+
+/**
+ * An existing lead has just turned urgent (a reply, a voicemail or a repeat enquiry): note why, and if
+ * nobody has reached them yet, swap the normal response clock for the 10-minute one. The restarted
+ * ladder has its own dedupe keys (FIX-LIST B-2), so calling this twice is harmless.
+ */
+export async function startUrgentClock(lead: Lead, why: { word: string; channel: string }) {
+  await logEvent(lead, "flagged_urgent", why, "system");
+  if (lead.status !== "new" || lead.first_human_contact_at || lead.handed_off_at) return;
+  await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "now urgent: 10-minute target");
+  await enqueue({
+    orgId: lead.org_id,
+    leadId: lead.id,
+    kind: "sla_check",
+    payload: { level: 1, run: "urgent" },
+    runAt: new Date(Date.now() + 10 * 60_000),
+    dedupeKey: `sla:urgent:1:${lead.id}`,
+  });
 }
 
 /** Acknowledgement, staff alert, SLA timer and the follow-up sequence for a new lead. */
@@ -451,12 +475,15 @@ export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opt
 // ---------------------------------------------------------------------------
 type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean };
 
-export async function recordMissedCall(org: Organization, call: MissedCall): Promise<{ lead: Lead | null; duplicate: boolean }> {
+/** `willText`: this call's text-back is on its way, so the caller may be told so. */
+type MissedCallResult = { lead: Lead | null; duplicate: boolean; willText: boolean };
+
+export async function recordMissedCall(org: Organization, call: MissedCall): Promise<MissedCallResult> {
   const contact = isWithheldNumber(call.from) ? null : normalizePhone(call.from);
   return withContactLock(org.id, contact, () => recordMissedCallNow(org, call));
 }
 
-async function recordMissedCallNow(org: Organization, call: MissedCall): Promise<{ lead: Lead | null; duplicate: boolean }> {
+async function recordMissedCallNow(org: Organization, call: MissedCall): Promise<MissedCallResult> {
   const from = normalizePhone(call.from) ?? call.from;
   // A call only counts as already handled once it's linked to a lead, which happens last. If an
   // earlier attempt failed part way, Twilio's retry (or the stuck-call sweep) finishes the job
@@ -467,8 +494,8 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
     .eq("call_sid", call.callSid)
     .maybeSingle();
   const prior = existing as { id: string; lead_id: string | null; missed: boolean; dial_status: string | null } | null;
-  if (prior?.missed && prior.lead_id) return { lead: null, duplicate: true };
-  if (prior && !prior.missed && prior.dial_status === "completed") return { lead: null, duplicate: true }; // answered
+  if (prior?.missed && prior.lead_id) return { lead: null, duplicate: true, willText: false };
+  if (prior && !prior.missed && prior.dial_status === "completed") return { lead: null, duplicate: true, willText: false }; // answered
   const { data: inserted, error } = await adminDb()
     .from("calls")
     .upsert(
@@ -542,13 +569,17 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
   // One text-back per number per 2 hours, however many times they call.
   const bucket = Math.floor(Date.now() / (2 * HOUR));
   const blocked = withheld || (await isOptedOut(org.id, from));
+  const textKey = `missed:${org.id}:${from}:${bucket}`;
+  let willText = false;
   if (!blocked) {
+    const { data: already } = await adminDb().from("jobs").select("id").eq("dedupe_key", textKey).maybeSingle();
+    willText = !already && canTextNow(org, lead);
     await enqueue({
       orgId: org.id,
       leadId: lead.id,
       kind: "customer_message",
       payload: { channel: "sms", purpose: "missed_call", template: "missed_call_sms" },
-      dedupeKey: `missed:${org.id}:${from}:${bucket}`,
+      dedupeKey: textKey,
     });
   }
   if (isNew) {
@@ -564,7 +595,12 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
   }
   // Last: linking the call marks it fully handled (see the duplicate check at the top).
   await adminDb().from("calls").update({ lead_id: lead.id }).eq("call_sid", call.callSid);
-  return { lead, duplicate: false };
+  return { lead, duplicate: false, willText };
+}
+
+/** Would an automatic text to this lead go out right now? (The runner checks the same things when it sends.) */
+function canTextNow(org: Organization, lead: Lead): boolean {
+  return settingsOf(org).texting.live && Boolean(org.sms_number) && !org.automation_paused && lead.automation !== "stopped" && isTextableNumber(lead.phone);
 }
 
 /**
@@ -640,6 +676,65 @@ async function hasUpcomingVisit(leadId: string): Promise<boolean> {
   return Boolean(data?.length);
 }
 
+type Teammate = { user_id: string; full_name: string | null; email: string | null; phone: string | null };
+
+async function teammateByPhone(orgId: string, phone: string): Promise<Teammate | null> {
+  const { data } = await adminDb().from("memberships").select("user_id, full_name, email, phone").eq("org_id", orgId).eq("phone", phone).limit(1);
+  return (data?.[0] as Teammate) ?? null;
+}
+
+/**
+ * A text from someone on the team, almost always a reply to an ENQOR alert ("on my way"). It is not an
+ * enquiry: no lead, no acknowledgement, no customer opt-out. It becomes a team note on the lead their
+ * last alert was about, or an alert in the app when there wasn't one in the last week, and they're told
+ * the customer hasn't seen it.
+ */
+async function handleTeamText(org: Organization, who: Teammate, msg: { from: string; body: string }, messageId: string): Promise<{ reply: string | null }> {
+  const db = adminDb();
+  const name = who.full_name || who.email || "A teammate";
+  // Marks the message handled, and keeps it out of customer conversations. Done last, so Twilio's
+  // retry finishes a failed attempt.
+  const done = (leadId: string | null) => db.from("messages").update({ audience: "staff", lead_id: leadId }).eq("id", messageId);
+  // After HELP and STOP, Twilio answers by itself; anything more from us would be blocked or doubled.
+  if (isHelpKeyword(msg.body)) {
+    await done(null);
+    return { reply: null };
+  }
+  if (isBareStopKeyword(msg.body)) {
+    await db.from("memberships").update({ notify_sms: false, ...(who.email ? { notify_email: true } : {}) }).eq("org_id", org.id).eq("user_id", who.user_id);
+    await raiseAlert({ orgId: org.id, severity: "warning", kind: "staff_opted_out", message: `${name} texted STOP, so ENQOR can't text them alerts any more.${who.email ? " They now get alerts by email." : " They have no email address, so they get no alerts."}` });
+    await done(null);
+    return { reply: null };
+  }
+  if (parseOptOut(msg.body) === "start") {
+    await db.from("memberships").update({ notify_sms: true }).eq("org_id", org.id).eq("user_id", who.user_id);
+    await done(null);
+    return { reply: null };
+  }
+  const { data: last } = await db
+    .from("messages")
+    .select("lead_id")
+    .eq("org_id", org.id)
+    .eq("audience", "staff")
+    .eq("direction", "outbound")
+    .eq("to_addr", msg.from)
+    .not("lead_id", "is", null)
+    .gte("created_at", new Date(Date.now() - 7 * DAY).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const leadId = (last?.[0] as { lead_id: string } | undefined)?.lead_id;
+  const lead = leadId ? await loadLead(leadId) : null;
+  if (lead) await logEvent(lead, "note", { note: msg.body, via: "sms" }, "user", who.user_id);
+  else await raiseAlert({ orgId: org.id, severity: "info", kind: "staff_text", message: `${name} texted the ENQOR number: "${msg.body.slice(0, 300)}"` });
+  await done(lead?.id ?? null);
+  if (!settingsOf(org).texting.live) return { reply: null };
+  return {
+    reply: lead
+      ? `ENQOR: saved as a team note on ${lead.name || (lead.phone && formatUsPhone(lead.phone)) || "the lead"}. The customer hasn't seen it. To reach them, open the lead: ${env.baseUrl()}/leads/${lead.id}`
+      : "ENQOR: this number is for customers. Your text was saved as an alert for your team. No customer has seen it.",
+  };
+}
+
 export async function handleInboundSms(
   org: Organization,
   msg: { from: string; to: string; body: string; sid: string },
@@ -648,8 +743,9 @@ export async function handleInboundSms(
 
   // Idempotency: Twilio may deliver the same webhook twice. A message only counts as handled once
   // it's linked to its lead (done last), so a retry after a failure part way finishes the job (B-6).
-  const { data: seen } = await adminDb().from("messages").select("id, lead_id").eq("provider_id", msg.sid).maybeSingle();
-  if ((seen as { lead_id: string | null } | null)?.lead_id) return { reply: null };
+  const { data: seen } = await adminDb().from("messages").select("id, lead_id, audience").eq("provider_id", msg.sid).maybeSingle();
+  const prior = seen as { lead_id: string | null; audience?: string } | null;
+  if (prior?.lead_id || prior?.audience === "staff") return { reply: null };
   let messageId = (seen as { id: string } | null)?.id;
   if (!messageId) {
     const { data: inserted, error } = await adminDb()
@@ -672,6 +768,9 @@ export async function handleInboundSms(
     if (!inserted?.length) return { reply: null }; // a simultaneous delivery got there first
     messageId = inserted[0].id as string;
   }
+
+  const teammate = await teammateByPhone(org.id, from);
+  if (teammate) return handleTeamText(org, teammate, { ...msg, from }, messageId);
 
   const { data: leads } = await adminDb()
     .from("leads")
@@ -704,8 +803,10 @@ export async function handleInboundSms(
     // is still an enquiry, and "CANCEL" the day before a visit may mean the visit. So unless the
     // message is a bare keyword with nothing open, the team sees exactly what they wrote.
     const bare = isBareStopKeyword(msg.body);
+    // "Please stop" or "wrong number, stop" has nothing else to read either, but Twilio doesn't answer it.
+    const nothingElse = isOnlyStopRequest(msg.body);
     const openLead = lead && lead.status !== "booked" && lead.status !== "lost" ? lead : null;
-    if (!bare && !openLead) {
+    if (!nothingElse && !openLead) {
       // A new enquiry. The opt-out is already on record, so no acknowledgement text goes out.
       const { lead: created } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
       await adminDb().from("leads").update({ automation: "stopped" }).eq("id", created.id);
@@ -714,7 +815,7 @@ export async function handleInboundSms(
     }
     if (lead) {
       await adminDb().from("leads").update({ last_inbound_at: new Date().toISOString() }).eq("id", lead.id);
-      if (!bare || openLead || (await hasUpcomingVisit(lead.id))) {
+      if (!nothingElse || openLead || (await hasUpcomingVisit(lead.id))) {
         await enqueue({
           orgId: org.id,
           leadId: lead.id,
@@ -766,7 +867,7 @@ export async function handleInboundSms(
 async function onCustomerReply(org: Organization, lead: Lead, text: string, channel: "sms" | "email", replyId: string) {
   const now = new Date();
   const settings = settingsOf(org);
-  const word = lead.urgency === "emergency" ? null : matchEmergency(text, settings.emergencyKeywords);
+  const word = lead.urgency === "emergency" ? null : urgentReason(text, settings.emergencyKeywords);
   await adminDb()
     .from("leads")
     .update({
@@ -778,21 +879,7 @@ async function onCustomerReply(org: Organization, lead: Lead, text: string, chan
   await cancelPendingJobs(lead.id, { purposes: FOLLOWUP_PURPOSES }, "customer replied");
   await adminDb().from("quotes").update({ responded_at: now.toISOString() }).eq("lead_id", lead.id).eq("status", "sent").is("responded_at", null);
   await logEvent(lead, "customer_replied", { text: text.slice(0, 2000), channel }, "customer");
-  if (word) {
-    await logEvent(lead, "flagged_urgent", { word, channel }, "system");
-    const waiting = lead.status === "new" && !lead.first_human_contact_at && !lead.handed_off_at;
-    if (waiting) {
-      await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "now urgent: 10-minute target");
-      await enqueue({
-        orgId: org.id,
-        leadId: lead.id,
-        kind: "sla_check",
-        payload: { level: 1, run: "urgent" },
-        runAt: new Date(now.getTime() + 10 * 60_000),
-        dedupeKey: `sla:urgent:1:${lead.id}`,
-      });
-    }
-  }
+  if (word) await startUrgentClock(lead, { word, channel });
   await enqueue({
     orgId: org.id,
     leadId: lead.id,
@@ -1232,7 +1319,7 @@ export async function expireQuotes(now = new Date()): Promise<number> {
   return due.length;
 }
 
-export async function logContactAttempt(lead: Lead, userId: string, outcome: "reached" | "voicemail" | "no_answer", note?: string) {
+export async function logContactAttempt(lead: Lead, userId: string | null, outcome: "reached" | "voicemail" | "no_answer", note?: string) {
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = { first_response_at: lead.first_response_at ?? now };
   if (outcome === "reached") {
@@ -1247,6 +1334,18 @@ export async function logContactAttempt(lead: Lead, userId: string, outcome: "re
   }
   await logEvent(lead, "contact_attempt", { outcome, note: note ?? null }, "user", userId);
   await trackCallback(lead, userId, outcome);
+}
+
+/**
+ * "forwarded" mode: a customer we texted rang the texting number back and a person took the call
+ * (pressed 1). That is the customer reached: stop the clock and the follow-ups on their open lead.
+ */
+export async function recordReturnedCall(org: Organization, from: string, answeredBy: string | null) {
+  const phone = isWithheldNumber(from) ? null : normalizePhone(from);
+  const lead = await findRecentOpenLead(org.id, phone, null);
+  if (!lead) return;
+  const who = answeredBy ? await teammateByPhone(org.id, answeredBy) : null;
+  await logContactAttempt(lead, who?.user_id ?? null, "reached", "They called the texting number back and the call was answered.");
 }
 
 export async function addNote(lead: Lead, userId: string, note: string) {
@@ -1542,7 +1641,7 @@ export async function ensureCallbackTask(org: Organization, lead: Lead, callId: 
  * Voicemail / no answer: the call-back moves to the next try (in 1 hour, then 3 hours, then the next
  * business morning) and its owner is reminded then.
  */
-async function trackCallback(lead: Lead, userId: string, outcome: "reached" | "voicemail" | "no_answer") {
+async function trackCallback(lead: Lead, userId: string | null, outcome: "reached" | "voicemail" | "no_answer") {
   const now = new Date();
   const iso = now.toISOString();
   const { data: calls } = await adminDb().from("calls").select("id, first_callback_at, callback_attempts").eq("lead_id", lead.id).eq("missed", true);

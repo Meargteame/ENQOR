@@ -151,12 +151,14 @@ export function mergeFields(spec: ProviderSpec, input: Record<string, unknown>, 
 }
 
 async function loadRow(orgId: string, provider: string) {
-  const { data } = await adminDb()
+  const { data, error } = await adminDb()
     .from("integration_credentials")
     .select("id, secrets_enc")
     .eq("org_id", orgId)
     .eq("provider", provider)
     .maybeSingle();
+  // Not the same as "nothing saved": a webhook must fail loudly so Twilio uses the number's backup.
+  if (error) throw new Error(`Could not read the saved ${provider} connection: ${error.message}`);
   return data as { id: string; secrets_enc: string } | null;
 }
 

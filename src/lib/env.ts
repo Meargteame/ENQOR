@@ -14,6 +14,8 @@ export const env = {
   emailProvider: () => (process.env.EMAIL_PROVIDER ?? "simulated") as "simulated" | "resend",
   twilioSid: () => required("TWILIO_ACCOUNT_SID"),
   twilioToken: () => required("TWILIO_AUTH_TOKEN"),
+  /** Backup call address for numbers with none of their own in Settings → Calls. Must not be hosted by ENQOR. */
+  voiceBackupUrl: () => process.env.VOICE_BACKUP_URL || undefined,
   twilioMessagingServiceSid: () => process.env.TWILIO_MESSAGING_SERVICE_SID || undefined,
   resendKey: () => required("RESEND_API_KEY"),
   defaultEmailFrom: () => process.env.DEFAULT_EMAIL_FROM ?? "ENQOR <alerts@example.com>",

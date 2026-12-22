@@ -1,12 +1,13 @@
 import twilio from "twilio";
 import { after } from "next/server";
 import { forbidden, orgForTwilio, readTwilio, twiml } from "@/lib/http/twilio";
-import { recordMissedCall } from "@/lib/workflows/engine";
+import { recordMissedCall, recordReturnedCall } from "@/lib/workflows/engine";
 import { runDueJobs } from "@/lib/workflows/runner";
 import { adminDb } from "@/lib/supabase/admin";
 import { normalizePhone } from "@/lib/workflows/rules";
-import { classifyDial, clearAccepted, wasAccepted } from "@/lib/workflows/call-screening";
-import { missedCallTwiml } from "@/lib/workflows/voicemail";
+import { callbackPhone, classifyDial, clearAccepted, wasAccepted } from "@/lib/workflows/call-screening";
+import { resolveSettings } from "@/lib/settings";
+import { missedCallReply } from "@/lib/workflows/voicemail";
 
 /**
  * Called by Twilio when the forwarded call ends. It only counts as answered when a person at the
@@ -36,12 +37,19 @@ export async function POST(req: Request) {
       })
       .eq("org_id", org.id)
       .eq("call_sid", p.CallSid);
+    // In forwarded mode only a customer returning our text ever gets through, so they've been reached.
+    // Best effort: Twilio must still get a clean answer, or it would ring the backup after a good call.
+    if (resolveSettings(org.settings).calls.mode === "forwarded") {
+      await callbackPhone(org)
+        .then((mobile) => recordReturnedCall(org, p.From, mobile))
+        .catch((e) => console.error("couldn't mark the returned call as reached", e));
+    }
     vr.hangup();
     return twiml(vr.toString());
   }
   // Someone pressed 1 but the call never connected (e.g. the caller hung up at that moment).
   if (accepted) await clearAccepted(org.id, p.CallSid);
-  await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus: outcome.reason });
+  const { willText } = await recordMissedCall(org, { callSid: p.CallSid, from: p.From, to: p.To, dialStatus: outcome.reason });
   after(() => runDueJobs().catch(console.error));
-  return twiml(missedCallTwiml(org, `Sorry we missed your call. ${org.name} will text you right away and call you back as soon as possible.`));
+  return twiml(missedCallReply(org, { willText, from: p.From }));
 }

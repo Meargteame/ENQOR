@@ -38,7 +38,7 @@ vi.mock("twilio", async (orig) => {
 });
 
 import { saveCredentials } from "@/lib/integrations/credentials";
-import { connectTwilioNumber } from "@/lib/integrations/twilio-account";
+import { connectTwilioNumber, saveBackupToTwilio } from "@/lib/integrations/twilio-account";
 import { sendSms } from "@/lib/integrations/sms";
 import { POST as smsWebhook } from "@/app/api/twilio/sms/route";
 import { checkTwilioConnections } from "@/lib/integrations/twilio-health";
@@ -129,6 +129,40 @@ describe("connect in one step", () => {
     await save(A);
     expect(await connect(A)).toMatchObject({ ok: false, error: expect.stringMatching(/already connected to another business/) });
     expect(twilioCalls.some((c) => c.method === "POST")).toBe(false);
+  });
+});
+
+describe("the backup for when ENQOR is down", () => {
+  const BIN = "https://handler.twilio.com/twiml/EH-a";
+  const lastPost = () => new URLSearchParams(twilioCalls.filter((c) => c.method === "POST").at(-1)!.body);
+
+  it("Connect sends the business's backup address to Twilio with the webhooks", async () => {
+    org(A.org).settings = { calls: { mode: "forwarded", voicemail: true, backupUrl: BIN } };
+    await save(A);
+    await connect(A);
+    expect(lastPost().get("VoiceFallbackUrl")).toBe(BIN);
+    expect(lastPost().get("VoiceUrl")).toBe(`${BASE}/api/twilio/voice`);
+    // connecting keeps the address in Settings
+    expect((org(A.org).settings as { calls: { backupUrl: string } }).calls.backupUrl).toBe(BIN);
+  });
+
+  it("with none set, a backup already in Twilio is left alone", async () => {
+    await save(A);
+    await connect(A);
+    expect(lastPost().has("VoiceFallbackUrl")).toBe(false);
+  });
+
+  it("a changed address goes to the connected number only, and can be cleared", async () => {
+    await save(A);
+    await connect(A);
+    const o = { id: A.org, sms_number: A.number };
+    await saveBackupToTwilio(o, BIN);
+    expect(Object.fromEntries(lastPost())).toEqual({ VoiceFallbackUrl: BIN, VoiceFallbackMethod: "POST" });
+    await saveBackupToTwilio(o, null);
+    expect(lastPost().get("VoiceFallbackUrl")).toBe("");
+    const before = twilioCalls.length;
+    await saveBackupToTwilio({ id: B.org, sms_number: null }, BIN); // nothing connected: nothing sent
+    expect(twilioCalls).toHaveLength(before);
   });
 });
 
