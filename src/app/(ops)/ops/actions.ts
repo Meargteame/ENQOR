@@ -4,6 +4,9 @@ import { logOpsAction, requireOperator } from "@/lib/ops";
 import { resolveErrorGroup } from "@/lib/monitoring";
 import { reencryptAll } from "@/lib/integrations/credentials";
 import { hasEncryptionKey } from "@/lib/integrations/crypto";
+import { aiReady } from "@/lib/ai/claude";
+import { adminDb } from "@/lib/supabase/admin";
+import { resolveSettings, type OrgSettings } from "@/lib/settings";
 
 export type OpsResult = { ok?: boolean; text?: string; at?: number };
 
@@ -40,4 +43,34 @@ export async function resolveErrorAction(fd: FormData) {
   await resolveErrorGroup(fp);
   await logOpsAction(op, { action: "error.resolved", summary: `Marked an error group fixed.`, targetType: "error_group", targetId: fp });
   revalidatePath("/ops", "layout");
+}
+
+/**
+ * AI call answering for one business. Only here, never in the business's own Settings: every call it
+ * takes costs money. It can't be switched on until the server has its key, so nothing looks on that isn't.
+ */
+export async function saveAiAnsweringAction(...args: [OpsResult, FormData]): Promise<OpsResult> {
+  const fd = args[1];
+  const op = await requireOperator();
+  const say = (ok: boolean, text: string): OpsResult => ({ ok, text, at: Date.now() });
+  const orgId = String(fd.get("org") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(orgId)) return say(false, "That business couldn't be found.");
+  const { data: org } = await adminDb().from("organizations").select("id, name, settings").eq("id", orgId).maybeSingle();
+  if (!org) return say(false, "That business couldn't be found.");
+  const before = resolveSettings(org.settings as Partial<OrgSettings>).aiAnswering;
+  const enabled = fd.get("ai_on") === "on";
+  if (enabled && !aiReady()) return say(false, "Set ANTHROPIC_API_KEY and AI_CALLS_LIVE=true on the server first. Nothing was changed.");
+  const monthly = Number(String(fd.get("ai_monthly") ?? "").trim() || NaN);
+  if (!Number.isInteger(monthly) || monthly < 1 || monthly > 1000) return say(false, "The monthly limit must be a whole number from 1 to 1000.");
+  const facts = String(fd.get("ai_facts") ?? "").replace(/\s+/g, " ").trim();
+  if (facts.length > 800) return say(false, "Keep the notes under 800 characters.");
+  const { error } = await adminDb()
+    .from("organizations")
+    .update({ settings: { ...(org.settings as Partial<OrgSettings>), aiAnswering: { enabled, monthlyCalls: monthly, facts: facts || null } } })
+    .eq("id", orgId);
+  if (error) return say(false, `Couldn't save: ${error.message}`);
+  const what = enabled === before.enabled ? "Changed AI call answering" : enabled ? "Turned AI call answering on" : "Turned AI call answering off";
+  await logOpsAction(op, { action: "ai_answering.changed", summary: `${what} for ${org.name} (up to ${monthly} calls a month).`, targetType: "organization", targetId: orgId });
+  revalidatePath(`/ops/${orgId}`);
+  return say(true, enabled ? "Saved. The assistant answers this business's missed calls from now on." : "Saved. The assistant is off for this business.");
 }

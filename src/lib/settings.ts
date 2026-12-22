@@ -66,6 +66,18 @@ export interface ReviewSettings {
   delayHours: number;
 }
 
+/**
+ * An AI assistant talks to callers nobody picked up for. It costs money per call, so only the people
+ * running ENQOR can switch it on (operator console), and it also needs a key on the server.
+ */
+export interface AiAnsweringSettings {
+  enabled: boolean;
+  /** Calls it may take in a calendar month. After that, callers get the usual message and voicemail. */
+  monthlyCalls: number;
+  /** What it may tell callers about the business, in the business's words: area served, prices, services. */
+  facts: string | null;
+}
+
 export interface OrgSettings {
   businessHours: Record<Day, Window[]>;
   /** No automated customer messages inside this window (local time). */
@@ -142,6 +154,7 @@ export interface OrgSettings {
    */
   texting: { live: boolean };
   booking: BookingSettings;
+  aiAnswering: AiAnsweringSettings;
   reviews: ReviewSettings;
   templates: Record<string, string>;
   sequences: {
@@ -193,6 +206,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     daysOff: [],
   },
   reviews: { enabled: false, url: null, delayHours: 3 },
+  aiAnswering: { enabled: false, monthlyCalls: 100, facts: null },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "smells like gas", "smelling gas", "smell of gas", "gas odor", "gas leak", "leaking gas", "carbon monoxide", "co alarm", "co detector", "no hot water", "emergency", "urgent", "urgently"],
   templates: {
     ack_sms_open:
@@ -206,6 +220,8 @@ export const DEFAULT_SETTINGS: OrgSettings = {
       "Hi {{first_name}},\n\nThanks for contacting {{company}}. We've received your request ({{service}}) and will be in touch {{when}}.\n\nIf anything changes, just reply to this email.\n\n{{company}}",
     missed_call_sms:
       "Hi, this is {{company}}. Sorry we missed your call! How can we help? Reply here or we'll call you back {{when}}. Reply STOP to opt out.",
+    ai_call_sms:
+      "Hi, this is {{company}}. Thanks for calling. We've got your message and we'll call you back {{when}}. Reply here to add anything. Reply STOP to opt out.",
     followup_1_sms:
       "Hi {{first_name}}, {{company}} here following up on your request. Still need help? Reply here and we'll get you booked in. Reply STOP to opt out.",
     quote_1_sms:
@@ -236,6 +252,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
     staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. {{textback}} Call them back: {{link}}",
     staff_voicemail: "{{urgency_word}}Voicemail from {{phone}}{{name_suffix}} ({{seconds}}s): {{transcript}} Listen: {{link}}",
+    staff_ai_call: "{{urgency_word}}The assistant took a call from {{phone}}{{name_suffix}}. {{summary}} {{address}} Lead: {{link}}",
     staff_automation_failed: "ENQOR could not send a message to {{name}}: {{error}}. {{link}}",
     staff_undelivered: "Your text to {{name}} wasn't delivered: {{error}}. Call them instead: {{phone}} {{link}}",
     staff_opted_out: "{{urgency_word}}{{name}} asked not to be texted: \"{{reply}}\" Call them instead. {{link}}",
@@ -276,6 +293,7 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     texting: { live: s.texting?.live !== false },
     booking: { ...DEFAULT_SETTINGS.booking, ...(s.booking ?? {}) },
     reviews: { ...DEFAULT_SETTINGS.reviews, ...(s.reviews ?? {}) },
+    aiAnswering: { ...DEFAULT_SETTINGS.aiAnswering, ...(s.aiAnswering ?? {}), enabled: s.aiAnswering?.enabled === true },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
     weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },
     roi: { ...DEFAULT_SETTINGS.roi, ...(s.roi ?? {}) },

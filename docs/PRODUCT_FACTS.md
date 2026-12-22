@@ -250,6 +250,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   on the lead's history.
 
 ## Not facts (do not claim)
+- AI call answering. The code exists but is switched off and has never taken a real call (docs/AI-ANSWERING.md).
 - No customer names, logos, testimonials, ratings, uptime, user counts, revenue figures.
 - No integrations beyond: Twilio (calls/texts), email sending, website forms via the hosted page or API,
   Housecall Pro, Jobber, and outgoing webhooks (Zapier/Make). No ServiceTitan or other CRMs.

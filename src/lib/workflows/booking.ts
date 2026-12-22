@@ -54,7 +54,7 @@ type StateEvent = {
   type: string;
   actor: string;
   created_at: string;
-  data: { sid?: string; reply?: string; slots?: Slot[]; shown?: string[]; move?: string | null; appointment?: string; reviews?: boolean; full?: boolean };
+  data: { sid?: string; reply?: string; slots?: Slot[]; shown?: string[]; move?: string | null; appointment?: string; reviews?: boolean; full?: boolean; by?: string };
 };
 
 export interface BookingReply {
@@ -165,7 +165,7 @@ async function upcomingOwnVisit(lead: Lead, events: StateEvent[]): Promise<Appoi
 }
 
 /** Any visit still ahead for this customer, whoever booked it and on whichever of their enquiries. */
-async function hasScheduledVisit(lead: Lead): Promise<boolean> {
+export async function hasScheduledVisit(lead: Lead): Promise<boolean> {
   const q = adminDb().from("appointments").select("id").eq("org_id", lead.org_id).eq("status", "scheduled").gte("starts_at", new Date().toISOString());
   const rows = must(await (lead.customer_id ? q.eq("customer_id", lead.customer_id) : q.eq("lead_id", lead.id)).limit(1), "their visits") as unknown[] | null;
   return Boolean(rows?.length);
@@ -250,15 +250,15 @@ async function pick(org: Organization, lead: Lead, msg: { sid: string }, slot: S
  * to them, so "first person to reach them" stays empty and Reports don't count it as the team's speed.
  * An urgent lead keeps its 10-minute clock: a visit on Thursday doesn't replace a call tonight.
  */
-async function afterBooking(lead: Lead, kind: ApptKind) {
+async function afterBooking(lead: Lead, kind: ApptKind, by: "text" | "phone" = "text") {
   if (lead.urgency === "emergency" || !["new", "contacted", "qualified"].includes(lead.status)) return;
   const status = kind === "estimate" ? "qualified" : "booked";
   if (lead.status !== status) {
     await adminDb().from("leads").update({ status, ...(status === "booked" ? { booked_at: new Date().toISOString() } : {}) }).eq("id", lead.id);
-    await logEvent(lead, "status_changed", { from: lead.status, to: status, by: "text" }, "customer");
+    await logEvent(lead, "status_changed", { from: lead.status, to: status, by }, "customer");
   }
-  await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "booked a visit by text");
-  await cancelPendingJobs(lead.id, { purposes: ["ack", "missed_call", "followup"] }, "booked a visit by text");
+  await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, `booked a visit by ${by}`);
+  await cancelPendingJobs(lead.id, { purposes: ["ack", "missed_call", "followup"] }, `booked a visit by ${by}`);
   await closeTasksForLead(lead, null);
 }
 
@@ -309,9 +309,43 @@ async function saveDetails(org: Organization, lead: Lead, msg: { body: string; s
  * message about how it went). It never covers follow-ups, quotes or anything else.
  */
 export async function visitTextConsent(leadId: string, appointmentId: string): Promise<{ visit: boolean; review: boolean }> {
-  const rows = (must(await adminDb().from("lead_events").select("actor, data").eq("lead_id", leadId).eq("type", "appointment_booked"), "what they agreed to") ?? []) as StateEvent[];
-  const own = rows.find((e) => e.actor === "customer" && e.data.appointment === appointmentId);
-  return { visit: Boolean(own), review: Boolean(own?.data.reviews) };
+  const rows = (must(await adminDb().from("lead_events").select("type, actor, data").eq("lead_id", leadId).in("type", ["appointment_booked", "visit_texts_agreed"]), "what they agreed to") ?? []) as StateEvent[];
+  const mine = rows.filter((e) => e.actor === "customer" && e.data.appointment === appointmentId);
+  const own = mine.find((e) => e.type === "appointment_booked");
+  // Booking on a call says nothing about texts: that takes its own yes, asked out loud.
+  const agreed = own?.data.by === "phone" ? mine.some((e) => e.type === "visit_texts_agreed") : Boolean(own);
+  return { visit: agreed, review: Boolean(own?.data.reviews) };
+}
+
+/**
+ * Books a time the caller said yes to on the phone (AI answering). Null when someone else got it first.
+ * The team hears about it in the call's own summary, and no text goes out until allowVisitTexts.
+ */
+export async function bookByPhone(org: Organization, lead: Lead, slot: Slot, callSid: string): Promise<Appointment | null> {
+  return withContactLock(org.id, "visit-times", async () => {
+    const db = adminDb();
+    const mine = must(await db.from("appointments").select("*").eq("lead_id", lead.id).eq("status", "scheduled").eq("starts_at", slot.startsAt).limit(1), "their visits") as Appointment[] | null;
+    if (mine?.[0]) return mine[0];
+    if (!(await findOpenSlots(org)).some((s) => s.startsAt === slot.startsAt && s.endsAt === slot.endsAt)) return null;
+    const kind = KIND[lead.service_type] ?? "service";
+    const { data, error } = await db
+      .from("appointments")
+      .insert({ org_id: org.id, lead_id: lead.id, customer_id: lead.customer_id ?? null, kind, starts_at: slot.startsAt, ends_at: slot.endsAt, note: "Booked on a call with the AI assistant", notify_customer: true })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(`Could not book the visit: ${error?.message}`);
+    const appt = data as Appointment;
+    await logEvent(lead, "appointment_booked", { appointment: appt.id, kind: appt.kind, starts_at: appt.starts_at, by: "phone", call_sid: callSid }, "customer");
+    await afterBooking(lead, kind, "phone");
+    return appt;
+  });
+}
+
+/** The caller said yes to texts about their visit: keeps the exact question they answered, then sends them. */
+export async function allowVisitTexts(lead: Lead, appointmentId: string, question: string) {
+  await logEvent(lead, "visit_texts_agreed", { appointment: appointmentId, consent_text: question, by: "phone" }, "customer");
+  const appt = must(await adminDb().from("appointments").select("*").eq("id", appointmentId).eq("lead_id", lead.id).maybeSingle(), "their visit") as Appointment | null;
+  if (appt) await scheduleAppointmentMessages(appt, { confirm: true });
 }
 
 /** Saves the answer Twilio is about to deliver, so the conversation shows both sides. Safe to repeat. */
