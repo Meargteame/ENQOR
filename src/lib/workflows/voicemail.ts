@@ -76,7 +76,7 @@ export function missedCallReply(org: Pick<Organization, "name" | "settings">, c:
 }
 
 /** The lead a call was recorded against (set by recordMissedCall before the caller hears the beep). */
-async function leadForCall(orgId: string, callSid: string): Promise<Lead | null> {
+export async function leadForCall(orgId: string, callSid: string): Promise<Lead | null> {
   const { data: call } = await adminDb().from("calls").select("lead_id").eq("org_id", orgId).eq("call_sid", callSid).maybeSingle();
   const leadId = (call as { lead_id: string | null } | null)?.lead_id;
   if (!leadId) return null;

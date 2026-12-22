@@ -10,6 +10,7 @@ import "server-only";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/admin";
+import { resolveSettings, type AiAnsweringSettings, type OrgSettings } from "@/lib/settings";
 
 // ---------------------------------------------------------------------------
 // Access
@@ -104,6 +105,7 @@ export async function listBusinesses(q = ""): Promise<{ rows: BusinessRow[]; tot
 
 export type BusinessDetail = {
   org: { id: string; name: string; created_at: string; timezone: string; automation_paused: boolean; has_number: boolean };
+  aiAnswering: AiAnsweringSettings & { calls30: number };
   team: Array<{ name: string | null; email: string | null; role: string; joined: string }>;
   leads: { last30: number; booked30: number; total: number };
   alerts: Array<{ kind: string; count: number }>;
@@ -130,13 +132,13 @@ export async function businessDetail(orgId: string, now = new Date()): Promise<B
   const db = adminDb();
   const { data: org } = await db
     .from("organizations")
-    .select("id, name, created_at, timezone, automation_paused, sms_number")
+    .select("id, name, created_at, timezone, automation_paused, sms_number, settings")
     .eq("id", orgId)
     .maybeSingle();
   if (!org) return null;
   const ago = (days: number) => new Date(now.getTime() - days * DAY).toISOString();
 
-  const [team, leads30, booked30, leadsAll, alerts, jobs, creds, endpoints, deliveries, keys, errors] = await Promise.all([
+  const [team, leads30, booked30, leadsAll, alerts, jobs, creds, endpoints, deliveries, keys, errors, aiCalls] = await Promise.all([
     db.from("memberships").select("full_name, email, role, created_at").eq("org_id", orgId).order("created_at"),
     db.from("leads").select("id", { count: "exact", head: true }).eq("org_id", orgId).gte("created_at", ago(30)),
     db.from("leads").select("id", { count: "exact", head: true }).eq("org_id", orgId).eq("status", "booked").gte("created_at", ago(30)),
@@ -148,6 +150,7 @@ export async function businessDetail(orgId: string, now = new Date()): Promise<B
     db.from("webhook_deliveries").select("id", { count: "exact", head: true }).eq("org_id", orgId).eq("status", "failed").gte("updated_at", ago(1)),
     db.from("api_keys").select("id", { count: "exact", head: true }).eq("org_id", orgId).is("revoked_at", null),
     db.from("error_groups").select("fingerprint, kind, message, route, count, last_seen").eq("last_org_id", orgId).is("resolved_at", null).order("last_seen", { ascending: false }).limit(20),
+    db.from("lead_events").select("id", { count: "exact", head: true }).eq("org_id", orgId).eq("type", "ai_call").gte("created_at", ago(30)),
   ]);
 
   const alertGroups = groupBy((alerts.data ?? []) as Row[], (r) => String(r.kind));
@@ -164,6 +167,7 @@ export async function businessDetail(orgId: string, now = new Date()): Promise<B
       automation_paused: Boolean(o.automation_paused),
       has_number: Boolean(o.sms_number),
     },
+    aiAnswering: { ...resolveSettings(o.settings as Partial<OrgSettings>).aiAnswering, calls30: aiCalls.count ?? 0 },
     team: ((team.data ?? []) as Row[]).map((m) => ({
       name: (m.full_name as string) ?? null,
       email: (m.email as string) ?? null,
@@ -214,7 +218,7 @@ export async function webhookQueue(now = new Date()) {
 // ---------------------------------------------------------------------------
 // Log of operator actions
 // ---------------------------------------------------------------------------
-export type OpsAction = "secrets.reencrypted" | "error.resolved";
+export type OpsAction = "secrets.reencrypted" | "error.resolved" | "ai_answering.changed";
 
 export type OpsLogEntry = {
   id: number;

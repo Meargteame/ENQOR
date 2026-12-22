@@ -10,6 +10,7 @@ import { maybeSendWeeklySummaries } from "./summary";
 import { enqueue, expireQuotes, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
 import { customerEmailSender, describeTime, firstName, fmtVisitWindow, formatUsPhone, isBusinessOpen, isTextableNumber, nextAllowedSendTime, nextOpenTime, renderTemplate, scheduledOnCall } from "./rules";
 import { captureError, heartbeat } from "@/lib/monitoring";
+import { callSummary, findCall, settleCall, visitFromCall } from "./ai-answering";
 import { findVoicemail, transcriptLine } from "./voicemail";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { pushLeadToCrm } from "@/lib/integrations/crm";
@@ -186,6 +187,14 @@ async function automatedSmsInLast24h(leadId: string): Promise<number> {
 async function customerMessage(job: Job, org: Organization, settings: OrgSettings, lead: Lead): Promise<Outcome> {
   const { purpose = "followup" } = job.payload;
   let { channel = "sms" } = job.payload;
+  let template = job.payload.template;
+  if (job.payload.assistantCall) {
+    const call = await settleCall(org, lead, job.payload.assistantCall);
+    if (call?.live) return { kind: "reschedule", at: new Date(Date.now() + MINUTE / 2), result: "held: the assistant is on the phone with them" };
+    if (call?.data.outcome === "danger") return { kind: "skipped", result: "told to leave the home and call 911" };
+    if (call?.data.appointment) return { kind: "skipped", result: "booked a visit on the call" };
+    if (call?.spoke) template = "ai_call_sms";
+  }
   const isFollowup = purpose === "followup" || purpose === "quote_followup";
 
   // --- stop conditions -----------------------------------------------------
@@ -265,7 +274,7 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
 
   // --- render and send -------------------------------------------------------
   const vars = templateVars(org, settings, lead, { ...visitVars(appt, org.timezone), ...(purpose === "review" ? { review_link: settings.reviews.url ?? "" } : {}) });
-  let templateKey = job.payload.template ?? (purpose === "review" ? (channel === "sms" ? "review_sms" : "review_email") : undefined);
+  let templateKey = template ?? (purpose === "review" ? (channel === "sms" ? "review_sms" : "review_email") : undefined);
   if (!templateKey && purpose === "ack") {
     templateKey =
       lead.urgency === "emergency"
@@ -284,7 +293,7 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     if (!body) return { kind: "skipped", result: `template ${templateKey} is empty` };
     // An edited template may have lost the link, and a review request without one is only noise.
     if (purpose === "review" && !body.includes(settings.reviews.url!)) body = `${body} ${settings.reviews.url}`;
-    if (["missed_call_sms", "ack_sms_open", "ack_sms_closed"].includes(templateKey) && (await canInviteToBook(org, lead))) body = withBookingHint(body);
+    if (["missed_call_sms", "ai_call_sms", "ack_sms_open", "ack_sms_closed"].includes(templateKey) && (await canInviteToBook(org, lead))) body = withBookingHint(body);
     res = await sendSms({ to: lead.phone!, from: org.sms_number, body, orgId: org.id });
   } else {
     subject = renderTemplate(settings.templates[`${templateKey}_subject`] ?? `Message from ${org.name}`, vars);
@@ -401,6 +410,14 @@ function withTextbackLine(body: string, note: string): string {
 
 async function staffNotify(job: Job, org: Organization, settings: OrgSettings, lead: Lead): Promise<Outcome> {
   const reason = job.payload.reason ?? "new_lead";
+  if (job.payload.assistantCall) {
+    const call = await settleCall(org, lead, job.payload.assistantCall);
+    if (call?.live) return { kind: "reschedule", at: new Date(Date.now() + MINUTE / 2), result: "held: the assistant is on the phone with them" };
+    if (call?.spoke) return { kind: "skipped", result: "the assistant's own summary covers this call" };
+  }
+  const aiCall = reason === "ai_call" ? (await findCall(lead.id, job.payload.callSid ?? ""))?.data ?? null : null;
+  if (reason === "ai_call" && !aiCall) return { kind: "skipped", result: "call not found" };
+  const aiVisit = aiCall ? await visitFromCall(aiCall) : null;
   const minutes = Math.round((Date.now() - new Date(lead.created_at).getTime()) / MINUTE);
   const { data: lastReply } = await adminDb()
     .from("messages")
@@ -459,6 +476,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     seconds: String(voicemail?.seconds ?? ""),
     transcript: transcriptLine(voicemail),
     address: lead.address ? `Address: ${lead.address}.` : "No address yet.",
+    summary: aiCall ? callSummary(aiCall, lead, aiVisit ? `${APPT_LABEL[aiVisit.kind]}, ${fmtVisitWindow(aiVisit.starts_at, aiVisit.ends_at, org.timezone)}` : null, aiCall.callback && aiCall.callback !== lead.phone ? formatUsPhone(aiCall.callback) : null) : "",
   });
   const templateKey = {
     new_lead: "staff_new_lead",
@@ -476,6 +494,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     undelivered: "staff_undelivered",
     visit_booked: "staff_visit_booked",
     visit_moved: "staff_visit_moved",
+    ai_call: "staff_ai_call",
   }[reason];
   const textback = reason === "missed_call" ? await textbackNote(org, settings, lead) : "";
   let body = renderTemplate(settings.templates[templateKey] ?? "", { ...vars, textback });
@@ -484,7 +503,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
   // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
   const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
-  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered", "visit_booked", "visit_moved"].includes(reason);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered", "visit_booked", "visit_moved", "ai_call"].includes(reason);
   let people: Membership[];
   const taskOwner = task?.assigned_to ?? lead.assigned_to;
   if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);

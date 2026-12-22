@@ -4,6 +4,8 @@ import { businessDetail, requireOperator } from "@/lib/ops";
 import { PageHeader, StatTiles } from "@/components/ui";
 import { resolveErrorAction } from "../actions";
 import { SubmitButton } from "@/components/submit-button";
+import { aiReady } from "@/lib/ai/claude";
+import { AiAnsweringForm } from "../_components/ai-answering";
 import { Ago, human, plural, Quiet, Section } from "../_components/bits";
 
 export const dynamic = "force-dynamic";
@@ -130,6 +132,10 @@ export default async function OpsBusiness({ params }: { params: Promise<{ orgId:
                 <dd className={d.integrations.apiKeys ? "text-ink" : "text-faint"}>{d.integrations.apiKeys ? `${d.integrations.apiKeys} active` : "None"}</dd>
               </div>
             </dl>
+          </Section>
+
+          <Section title="AI call answering" aside={d.aiAnswering.enabled ? `On, ${plural(d.aiAnswering.calls30, "call")} in 30 days` : "Off"}>
+            <AiAnsweringForm orgId={d.org.id} enabled={d.aiAnswering.enabled} monthlyCalls={d.aiAnswering.monthlyCalls} facts={d.aiAnswering.facts} ready={aiReady()} />
           </Section>
 
           <Section title="Team" aside={plural(d.team.length, "person", "people")}>
