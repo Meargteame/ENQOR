@@ -118,6 +118,7 @@ export function SiteFooter() {
           <Link href="/trust#data">Your data</Link>
           <Link href="/privacy">Privacy Policy</Link>
           <Link href="/terms">Terms of Service</Link>
+          <Link href="/refunds">Refunds and cancellation</Link>
           <Link href="/sms-terms">SMS Terms</Link>
         </nav>
         <nav className="foot-col" aria-label="Account">

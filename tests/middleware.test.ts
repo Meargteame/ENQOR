@@ -55,7 +55,7 @@ describe("connected mode", () => {
   });
 
   it("lets signed-out visitors reach /login and the legal pages", async () => {
-    for (const path of ["/login", "/privacy", "/terms", "/sms-terms", "/api/health"]) {
+    for (const path of ["/login", "/privacy", "/terms", "/sms-terms", "/refunds", "/api/health"]) {
       const res = await middleware(req(path));
       expect(res.headers.get("location"), path).toBeNull();
     }

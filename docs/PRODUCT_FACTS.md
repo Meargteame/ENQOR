@@ -12,7 +12,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - One plan, set up for the client: $299 a month for one location, $149 for each extra location, no setup fee, US only.
   All wording and numbers come from `src/lib/offer.ts`.
 - Refund promise: at least 10 calls from mobiles missed in the first 30 days of texting and no caller replies = the
-  first month back. The CRM page counts both (`src/lib/onboarding/guarantee.ts`). A STOP isn't a reply.
+  first month back. The CRM page counts both (`src/lib/onboarding/guarantee.ts`). The public policy is /refunds.
 - Support: 24/7, a person replies within one hour. That's a promise people keep, not software.
 - The client pays, fills in one form (about 5 minutes) and turns on forwarding (about 1 minute). They keep their number.
 - Nothing is bought before the operator marks the first payment as received.

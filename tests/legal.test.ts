@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
-import { LEGAL_DOCS, PLACEHOLDERS, PRIVACY, SMS_TERMS, TERMS, type LegalDoc } from "@/app/(marketing)/legal/content";
+import { LEGAL_DOCS, PLACEHOLDERS, PRIVACY, REFUNDS, SMS_TERMS, TERMS, type LegalDoc } from "@/app/(marketing)/legal/content";
 import { middleware } from "@/middleware";
 
 const text = (doc: LegalDoc) =>
@@ -44,6 +44,20 @@ describe("legal pages: wording carriers and customers rely on", () => {
     expect(t).toMatch(/only way to take emergency calls/);
   });
 
+  it("the refund policy states the owner's terms and nothing they haven't decided", () => {
+    const t = text(REFUNDS);
+    expect(t).toMatch(/At least 10 calls from mobile phones were missed in your first 30 days of texting/);
+    expect(t).toMatch(/None of those missed callers replied/);
+    expect(t).toMatch(/close your account at any time/);
+    expect(t).not.toMatch(/notice period|business days|part.month|pro.?rat|carriers? refuse/i);
+  });
+
+  it("the terms give the current price and link the refund policy", () => {
+    const t = text(TERMS);
+    expect(t).toMatch(/\$299 a month for one location and \$149 a month for each extra location/);
+    expect(TERMS.sections.flatMap((s) => s.blocks).some((b) => "link" in b && b.link?.href === "/refunds")).toBe(true);
+  });
+
   it("every page has unique section ids, an intro, and the shared placeholders only", () => {
     const known = new Set(Object.values(PLACEHOLDERS));
     for (const doc of LEGAL_DOCS) {
@@ -67,7 +81,7 @@ describe("legal pages are public, even before the app is connected to Supabase",
     if (saved.key) process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = saved.key;
   });
 
-  it.each(["/privacy", "/terms", "/sms-terms"])("%s is served, not redirected to the home page (landing-only mode)", async (path) => {
+  it.each(["/privacy", "/terms", "/sms-terms", "/refunds"])("%s is served, not redirected to the home page (landing-only mode)", async (path) => {
     const res = await middleware(new NextRequest(`https://enqor.test${path}`));
     expect(res.headers.get("location")).toBeNull();
   });

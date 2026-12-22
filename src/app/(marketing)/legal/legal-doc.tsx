@@ -2,14 +2,14 @@ import Link from "next/link";
 import "./legal.css";
 import { LEGAL_DOCS, PLACEHOLDERS, type LegalDoc } from "./content";
 
-/** Shared layout for the three public legal pages. Wording lives in ./content.ts. */
+/** Shared layout for the public legal pages. Wording lives in ./content.ts. */
 export function LegalPage({ doc }: { doc: LegalDoc }) {
   const others = LEGAL_DOCS.filter((d) => d.slug !== doc.slug);
   return (
     <article className="wrap lg">
       <div className="lg-in">
         <h1 className="h-display lg-title">{doc.title}</h1>
-        <p className="lg-meta">Last updated: {PLACEHOLDERS.effectiveDate}</p>
+        <p className="lg-meta">Last updated: {doc.updated ?? PLACEHOLDERS.effectiveDate}</p>
         <p className="lg-intro">{doc.intro}</p>
         <nav className="lg-toc" aria-label="On this page">
           {doc.sections.map((s) => (
@@ -23,7 +23,18 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
             <h2>{s.h}</h2>
             {s.blocks.map((b, i) =>
               "p" in b ? (
-                <p key={i}>{b.p}</p>
+                <p key={i}>
+                  {b.p}
+                  {b.link ? (
+                    <>
+                      {" "}
+                      <Link href={b.link.href} className="text-link">
+                        {b.link.label}
+                      </Link>
+                      .
+                    </>
+                  ) : null}
+                </p>
               ) : (
                 <ul key={i}>
                   {b.ul.map((item) => (

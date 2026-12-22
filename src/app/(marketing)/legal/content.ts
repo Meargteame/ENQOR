@@ -1,5 +1,5 @@
 /**
- * Text of the three public legal pages: /privacy, /terms, /sms-terms.
+ * Text of the public legal pages: /privacy, /terms, /sms-terms, /refunds.
  *
  * ⚠️  NEEDS OWNER REVIEW BEFORE LAUNCH. These are plain-English drafts written from how ENQOR actually
  * works (docs/PRODUCT_FACTS.md). They are not legal advice; have a lawyer read them. Replace every
@@ -8,7 +8,7 @@
  * No JSX in this file so the wording can be tested (tests/legal.test.ts).
  */
 
-import { FIRST_PAYMENT_LINE, GUARANTEE_LINE, OFFER, usd } from "@/lib/offer";
+import { FIRST_PAYMENT_LINE, OFFER, usd } from "@/lib/offer";
 
 export const PLACEHOLDERS = {
   company: "Meareg Teame Gebremeskel, doing business as ENQOR",
@@ -21,10 +21,12 @@ export const PLACEHOLDERS = {
 
 const { company: CO, supportEmail: MAIL, address: ADDR, governingLaw: LAW, retentionDays: DAYS } = PLACEHOLDERS;
 
-export type Block = { p: string } | { ul: string[] };
+export type Block = { p: string; link?: { href: string; label: string } } | { ul: string[] };
 export type Section = { id: string; h: string; blocks: Block[] };
 export type LegalDoc = {
-  slug: "privacy" | "terms" | "sms-terms";
+  slug: "privacy" | "terms" | "sms-terms" | "refunds";
+  /** Only when it changed after PLACEHOLDERS.effectiveDate. */
+  updated?: string;
   title: string;
   description: string;
   intro: string;
@@ -168,6 +170,7 @@ export const PRIVACY: LegalDoc = {
 /* ----------------------------------------------------------------- terms */
 export const TERMS: LegalDoc = {
   slug: "terms",
+  updated: "December 22, 2026",
   title: "Terms of Service",
   description: "The agreement between ENQOR and the businesses that use it: your account, texting rules, your data, and what we each promise.",
   intro: `These terms are an agreement between ${CO} ("ENQOR", "we") and the business that signs up ("you"). By creating an account or using ENQOR you agree to them. If you sign up for a company, you confirm you are allowed to commit it.`,
@@ -246,14 +249,14 @@ export const TERMS: LegalDoc = {
       id: "fees",
       h: "Fees",
       blocks: [
-        p(`ENQOR costs ${usd(OFFER.monthly)} a month for one location and ${usd(OFFER.extraLocation)} a month for each extra location, in US dollars. There is no setup fee.`),
+        p(`ENQOR costs ${usd(OFFER.monthly)} a month for one location and ${usd(OFFER.extraLocation)} a month for each extra location, in US dollars. There is no setup fee. If we agreed something different with you in writing, that applies instead.`),
         ul(
           "You pay for each month in advance. We start setting up your number and your texting registration once your first payment has arrived.",
           FIRST_PAYMENT_LINE,
           "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If your phone-provider account is in your own name, the provider bills you for these, and we take that amount off your next invoice.",
-          `Refund promise: ${GUARANTEE_LINE} The ${OFFER.guaranteeDays} days start when texting is switched on for your business. A request to stop texts does not count as a reply. The refund is the full first month's price for that location, returned the way you paid.`,
           "You can stop at any time. You keep the service until the end of the month you paid for, and we do not charge you again.",
         ),
+        { p: "When we refund, and how to cancel:", link: { href: "/refunds", label: "Refund and Cancellation Policy" } },
       ],
     },
     {
@@ -382,4 +385,40 @@ export const SMS_TERMS: LegalDoc = {
   ],
 };
 
-export const LEGAL_DOCS = [PRIVACY, TERMS, SMS_TERMS] as const;
+/* --------------------------------------------------------------- refunds */
+// The owner's terms, agreed 2026-12-22. Don't add a condition here that they haven't decided.
+export const REFUNDS: LegalDoc = {
+  slug: "refunds",
+  updated: "December 22, 2026",
+  title: "Refund and Cancellation Policy",
+  description: "When ENQOR refunds your first month, and how to cancel.",
+  intro: `This policy is for businesses that pay for ENQOR. It says when we refund your first month and how to cancel. "ENQOR", "we" and "us" mean ${CO}.`,
+  sections: [
+    {
+      id: "refund",
+      h: "First-month refund",
+      blocks: [
+        p("We refund your first month if both of these are true:"),
+        ul(
+          "At least 10 calls from mobile phones were missed in your first 30 days of texting.",
+          "None of those missed callers replied to the text ENQOR sent.",
+        ),
+      ],
+    },
+    {
+      id: "cancel",
+      h: "Cancelling",
+      blocks: [p(`ENQOR is month to month. You can close your account at any time. To do that, write to ${MAIL}.`)],
+    },
+    {
+      id: "contact",
+      h: "Contact",
+      blocks: [
+        p(`Questions about a refund or cancelling: ${MAIL}.`),
+        { p: "This policy is part of our", link: { href: "/terms", label: "Terms of Service" } },
+      ],
+    },
+  ],
+};
+
+export const LEGAL_DOCS = [PRIVACY, TERMS, SMS_TERMS, REFUNDS] as const;

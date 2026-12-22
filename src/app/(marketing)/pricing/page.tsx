@@ -66,6 +66,9 @@ export default function PricingPage() {
             <div className="pc-promise">
               <h3 className="h-xs">Refund promise</h3>
               <p className="muted">{GUARANTEE_LINE}</p>
+              <Link href="/refunds" className="text-link pc-ul">
+                Refunds and cancellation
+              </Link>
             </div>
           </div>
           <div className="pc-one-b">
