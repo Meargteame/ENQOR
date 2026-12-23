@@ -35,7 +35,7 @@ const YEAR = "((?:19[3-9]|20[0-2])\\d)";
 const FOUNDED = new RegExp(`\\b(?:(?:year\\s+)?(?:established|founded|started|opened)|in business since|family[- ]owned(?: and operated)? since)\\b[^\\n!?]{0,60}?\\b${YEAR}\\b`, "gi");
 const SINCE = new RegExp(`\\bsince\\s+${YEAR}\\b`, "gi");
 /** "Since 1972" is often one person's career, a brand they sell or a member's date, not the company's. */
-const NOT_THE_COMPANY = /\b(?:he|she|his|her|him|worked|been with|been in|dealer|label|member|certified|accredited|customers?|clients?|homeowners?|using|employee|technician|owner|manager)\b/i;
+const NOT_THE_COMPANY = /\b(?:he|she|his|her|him|worked|been with|been in|dealer|label|member|certified|accredited|customers?|clients?|homeowners?|using|used|employee|technician|owner|manager)\b/i;
 const GENERATION = /\b(second|third|fourth|fifth|2nd|3rd|4th|5th)[\s-]+generation\b/i;
 const ANSWERED = /\blive\s+(?:call cent(?:er|re)|answering|operators?|person|agents?)\b|\banswering service\b|\bdispatch(?:ers?)?(?:\s+cent(?:er|re))?\b[^.\n]{0,50}\b(?:24\s*\/\s*7|day and night|around the clock)\b|\bphones?(?:\s+lines?)?\s+(?:are|is)\s+(?:open|answered)\s+24\b/i;
 const TEXTING = /\btext\s+us\b|\bcall\s+or\s+text\b|\btext\s+or\s+call\b/i;
