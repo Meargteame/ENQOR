@@ -24,7 +24,7 @@ export async function writeEmailAction(id: string, withAi: boolean): Promise<Wri
   const [s, site] = await Promise.all([getSettings(), readSiteText(c.website)]);
   if (!site.ok) return { ok: false, text: site.why ? WHY[site.why] : "That website address doesn't look right. Check it under Details." };
 
-  const found = findFacts(site.pages);
+  const found = findFacts(site.pages, c.name);
   const moved = site.movedTo && !sameBusiness(c.name, site.movedTo) ? site.movedTo : null;
   const rules = openingFromFacts(c, found, Number(localDate(new Date(), "America/Chicago").slice(5, 7)));
   if (!withAi || !emailAiReady()) return { ok: true, email: assembleEmail(c, rules, found, s, "rules", moved) };

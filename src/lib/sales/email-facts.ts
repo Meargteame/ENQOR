@@ -4,6 +4,7 @@
  * Every fact keeps the words it came from and the page, so the operator can check it in one look.
  */
 import { siteHost } from "./contact";
+import { findOwner } from "./owner-name";
 import type { SitePage } from "./website";
 
 export type FactKind = "hours" | "weekend" | "emergency" | "since" | "generation" | "towns" | "owner" | "answered" | "texting" | "read";
@@ -76,22 +77,7 @@ export function townList(text: string): { towns: string[]; at: number; len: numb
   return best && (best as { towns: string[] }).towns.length >= 4 ? best : null;
 }
 
-const NOT_A_NAME = /\b(heating|cooling|air|hvac|plumbing|service|services|company|inc|llc|our|team|meet|the|about|contact|home|comfort|customer|office|general|vice|sales|project|family|free|new|call|request|owned|locally)\b/i;
-const isName = (s: string) => /^[A-Z][a-z'’.-]+(?: [A-Z][A-Za-z'’.-]*){1,2}(?:,? (?:Jr|Sr|II|III)\.?)?$/.test(s) && !NOT_A_NAME.test(s);
-/** Only a name their own site puts next to "Owner" or under a signed letter. Nobody named in a review. */
-export function ownerName(text: string): { name: string; quote: string } | null {
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const next = lines[i + 1] ?? "";
-    if (isName(lines[i]) && /^(?:co-?)?(?:owner|founder|president)\b/i.test(next) && next.length < 60) return { name: lines[i], quote: `${lines[i]}, ${next}` };
-    const m = lines[i].match(/^(?:owner|founder)s?\s*[:–—-]\s*(.+)$/i) ?? lines[i].match(/^(.+?)\s*[,–—|-]\s*(?:owner|founder)(?:\b.{0,30})?$/i);
-    if (m && isName(m[1].trim())) return { name: m[1].trim(), quote: lines[i].slice(0, 120) };
-    if (/^(?:sincerely|warm regards|best regards|regards)\s*,?$/i.test(lines[i]) && isName(next)) return { name: next, quote: `${lines[i]} ${next}` };
-  }
-  return null;
-}
-
-export function findFacts(pages: SitePage[], year = new Date().getUTCFullYear()): Found {
+export function findFacts(pages: SitePage[], company = "", year = new Date().getUTCFullYear()): Found {
   const out: Found = { facts: [] };
   const add = (kind: FactKind, say: string, quote: string, url: string) => out.facts.push({ kind, say, quote, url });
   let started: { year: number; sure: boolean; quote: string; url: string } | null = null;
@@ -121,11 +107,12 @@ export function findFacts(pages: SitePage[], year = new Date().getUTCFullYear())
       const t = townList(text);
       if (t) { out.towns = { count: t.towns.length, first: t.towns[0], last: t.towns[t.towns.length - 1] }; add("towns", `Lists ${t.towns.length} towns, from ${out.towns.first} to ${out.towns.last}`, text.slice(t.at, t.at + t.len).replace(/\s+/g, " ").slice(0, 200), url); }
     }
-    if (!out.owner) { const o = ownerName(text); if (o) { out.owner = o.name; add("owner", `${o.name} signs or is named as owner`, o.quote, url); } }
     if (!out.answered) { const a = find(ANSWERED); if (a) { out.answered = true; add("answered", "Says people answer their phones", a.quote, url); } }
     if (!out.texting) { const t = find(TEXTING); if (t) { out.texting = true; add("texting", "Already takes texts from customers", t.quote, url); } }
   }
   if (started) { out.since = started.year; add("since", `Started in ${started.year}`, started.quote, started.url); }
+  const o = findOwner(pages, company, out.since, year);
+  if (o) { out.owner = o.name; add("owner", `Their site names ${o.name} as the person behind the company`, o.quote, o.url); }
   return out;
 }
 
