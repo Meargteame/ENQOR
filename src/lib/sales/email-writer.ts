@@ -4,6 +4,7 @@
  * here, so nothing read on a website can change them. Pure logic: nothing is sent, ever.
  */
 import { otherTrade } from "./contact";
+import { greetingName } from "./owner-name";
 import { firstName, type Company, type SalesSettings } from "./model";
 import type { Fact, Found } from "./email-facts";
 import type { SitePage } from "./website";
@@ -71,7 +72,9 @@ export const OFFER_TEXT = [
 export const OPT_OUT = 'This is a sales email. If you\'d rather not hear from me, reply "no thanks" and I won\'t email again.';
 
 export function assembleEmail(c: Who, o: Opening, found: Pick<Found, "owner" | "answered" | "texting">, s: Pick<SalesSettings, "your_name" | "address">, by: WrittenEmail["by"], movedTo: string | null = null): WrittenEmail {
-  const owner = c.owner_name || found.owner || null;
+  // A web address that now belongs to someone else names someone else's owner.
+  const fromSite = movedTo ? undefined : found.owner;
+  const owner = c.owner_name || fromSite || null;
   const notes: string[] = [];
   const other = otherTrade(c.source);
   if (other) notes.push(`This company is from your ${other} list. The link in the email opens a page written for heating and cooling companies, so check it fits before you send.`);
@@ -79,8 +82,8 @@ export function assembleEmail(c: Who, o: Opening, found: Pick<Found, "owner" | "
   if (found.answered) notes.push("Their website says people already answer their calls, so ENQOR may help them less.");
   if (found.texting) notes.push("Their website already invites customers to text, so expect to be asked what's different.");
   if (!o.used.length) notes.push("Nothing on their website was specific enough to use, so this is the general version.");
-  if (!c.owner_name && found.owner) notes.push(`The name ${found.owner} is from their website.`);
-  const body = [`Hi ${firstName(owner)},`, o.opening, ...OFFER_TEXT, [s.your_name || "{Your name}", "ENQOR", s.address || "{Your mailing address}", OPT_OUT].join("\n")].join("\n\n");
+  if (!c.owner_name && fromSite) notes.push(`The name ${fromSite} is from their website.`);
+  const body = [`Hi ${owner ? greetingName(owner) : firstName(null)},`, o.opening, ...OFFER_TEXT, [s.your_name || "{Your name}", "ENQOR", s.address || "{Your mailing address}", OPT_OUT].join("\n")].join("\n\n");
   return { subject: o.subject, body, used: o.used, by, notes };
 }
 

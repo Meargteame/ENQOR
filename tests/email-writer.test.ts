@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { findFacts, ownerName, sameBusiness, townList } from "@/lib/sales/email-facts";
+import { findFacts, sameBusiness, townList } from "@/lib/sales/email-facts";
+import { greetingName } from "@/lib/sales/owner-name";
 import { aiPrompt, aiSystemFor, assembleEmail, checkOpening, openingFromFacts, shortName } from "@/lib/sales/email-writer";
 import { pageText, readSiteText, storyLinks } from "@/lib/sales/website";
 
@@ -63,18 +64,91 @@ describe("facts", () => {
     expect(findFacts([page("He has worked in the industry since 1972."), page("We've been a Bryant dealer since 1984")]).since).toBeUndefined();
     expect(findFacts([page("Serving Irwin since 1984"), page("Founded in 1979 by two brothers")]).since).toBe(1979);
     expect(findFacts([page("Since 1984\nTrusted since 1990")]).since).toBeUndefined();
-    expect(findFacts([page("Open at our new shop since 2026")], 2026).since).toBeUndefined();
+    expect(findFacts([page("Open at our new shop since 2026")], "", 2026).since).toBeUndefined();
   });
   it("counts a real list of towns, not addresses", () => {
     const t = townList("the surrounding areas:\nAlton, MO | Cape Milton, MO |\nE. Cape Milton, MO | McClure, IL | Wyatt, MO\nHale, 218 Cross Creek Lane, Cape Milton, MO 63701");
     expect(t?.towns).toEqual(["Alton", "Cape Milton", "E. Cape Milton", "McClure", "Wyatt"]);
     expect(townList("Irwin, PA 15642. Visit us in Greensburg, PA today")).toBeNull();
   });
-  it("names an owner only from their own words", () => {
-    expect(ownerName("Our Team\nJohnny Hale\nOwner/Sales\nJohnny started it")?.name).toBe("Johnny Hale");
-    expect(ownerName("We look forward to serving you.\nSincerely,\nDavid Grant, Jr.")?.name).toBe("David Grant, Jr.");
-    expect(ownerName("Great service, highly recommend the owner!\nJudy Example")).toBeNull();
-    expect(ownerName("Family Owned\nOwner operated")).toBeNull();
+  const owner = (text: string, name = "Hale Heating & Air") => findFacts([page(text)], name, 2026).owner;
+  it("names an owner from their own words, the common ways small companies write it", () => {
+    for (const [text, name] of [
+      ["D. Hale Plumbing, Heating & Air Conditioning was started in May of 2002 by Dan Hale then living in Northtown, PA. Dan began in 1989.", "Dan Hale"],
+      ["Our Team\nJohnny Hale\nOwner/Sales\nJohnny started it", "Johnny Hale"],
+      ["DAN HALE\nOWNER", "Dan Hale"],
+      ["OWNERS\nDan and Sue Hale\nJoe Pike\nService Manager", "Dan and Sue Hale"],
+      ["Our customers mean everything to us and we look forward to serving you.\nSincerely,\nDavid Hale, Jr.", "David Hale, Jr."],
+      ["Owned and operated by brothers Scott and Mike Hale, our company brings a high level of skill.", "Scott and Mike Hale"],
+      ["Hale Heating is family owned and operated by Dan O'Hale.", "Dan O'Hale"],
+      ["Hale Heating & Air, owned and operated by Dan Hale, serves the county.", "Dan Hale"],
+      ["Locally owned and operated by Dan Hale", "Dan Hale"],
+      ["Our owner, Dan Hale, has 20 years of experience.", "Dan Hale"],
+      ["Owner Dan Hale answers every call himself.", "Dan Hale"],
+      ["Hale’s owner, Dan Pike, shares tips on the radio.", "Dan Pike"],
+      ["Dana P - Owner", "Dana P"],
+      ["Before starting his own business, Dan Hale worked for two other companies.\nWith 30 years of experience, Dan has the training to help.", "Dan Hale"],
+      ["Dan Hale, the Founder of Hale Heating, talked about the early days.\nFamily owned since 2012", "Dan Hale"],
+      ["Our owner, Dan, answers every call.", "Dan"],
+      ["Hi, I'm Dan, the owner of Hale Heating.", "Dan"],
+      ["Dan Hale is the owner of Hale Heating & Air.", "Dan Hale"],
+      ["Dan J. Hale, founder and owner, still runs jobs.", "Dan J. Hale"],
+      ["Sue McHale, President of Hale Heating", "Sue McHale"],
+      ["Hi, my name is Dan Hale and I started this company to do things right.", "Dan Hale"],
+      ["Dan Hale and his wife Sue started the company in 2008.", "Dan Hale"],
+      ["Founded in 2011 by Dan Hale, we serve the whole county.", "Dan Hale"],
+      ["Dan and Sue Hale, both lifelong residents of the county, purchased Hale Heating & Air in June 2021.", "Dan and Sue Hale"],
+      ["Hale Heating was founded in 1974 by Bob Pike and is now owned by his son Dan Hale.", "Dan Hale"],
+    ]) expect(`${text} => ${owner(text)}`).toBe(`${text} => ${name}`);
+  });
+  it("gives no name when it isn't sure", () => {
+    for (const text of [
+      "Family Owned\nOwner operated",
+      "Great service, highly recommend the owner!\nJudy Example",
+      "What our customers say\nDan Pike, the owner, came by and explained every single step of the job to us.\nOwner Dan Pike is honest and fair with everyone, start to finish.",
+      "Morty was patient and explained the whole job.\nBrenda Z",
+      "\"They keep our kitchen cool all summer.\"\nJane Pike, Owner",
+      "Jane Pike, owner of Pike's Diner, has used Hale Heating for years.",
+      "Joe Pike\nService Manager\nJoe has 27 years in the trade",
+      "Joe Pike, our lead technician, has been with the company since 2009.",
+      "Sincerely,\nJudy Example",
+      "Our customers come first at our company.\nSincerely,\nJoe Pike\nService Manager",
+      "Hale Heating was founded in 1974 by Bob Hale.",
+      "Hale Heating was founded in 2001 by Bob Hale.\nNow in our second generation",
+      "Hale Heating was founded in 2001 by Bob Hale. His son took over in 2019.",
+      "Hale Heating was founded in 2001 by Bob Hale.\nUnder new ownership",
+      "Hale Heating was founded by Bob Hale.",
+      "Hale Heating was founded in 1974 by Bob Hale. Bob is remembered by all.",
+      "Jimmy Peake, founder and Chief Executive Officer at Peake Plumbing, was glad to help.",
+      "My father, Bob Hale, started the company in 2001.",
+      "Dan Hale's father founded the company in 2001.",
+      "The owner, Jane Peake, needed a new rooftop unit before summer.",
+      "Hale Heating services every home for Broad Oil, owned and operated by Pat Lee.",
+      "Hale Heating services every home for Broad Oil (owned by Pat Lee).",
+      "We replaced the boiler in a building owned by Jane Peake.",
+      "The owner, Jane Peake, of a Dallas bakery was pleased.",
+      "Our owner, Pike, is a dog.",
+      "Former owner Bob Hale built the shop in 2001.",
+      "The company was owned by Bob Hale until 2015.",
+      "Hale Heating is owned by Blue Harbor Partners.",
+      "Hale Heating is owned by Morgan Pike Holdings.",
+      "Trane was founded in 2001 by James Example.",
+      "Dan Hale started Hale Heating in 2001.\nBob Pike founded the company in 2001.",
+      "Joe Pike, president of the Rotary Club, spoke here.",
+      "1979: Bob's son, Roger Hale took over the business.",
+      "Aaron Hale Sr., Founder, Retired",
+      "Hale Heating is a family business.\nWe got both units from Bobby Peake and he did well.\nLeslie Peake, Northtown, GA",
+      "Winner of the President's Award\nMax the Dog",
+      "Master License: 00XX00   Michael D Hale",
+    ]) expect(`${text} => ${owner(text)}`).toBe(`${text} => undefined`);
+  });
+  it("prefers today's owner on any page over the founder, and keeps the words and the page", () => {
+    const f = findFacts([{ url: "https://h.test/about", text: "Hale Heating was started in 2001 by Bob Pike." }, { url: "https://h.test/team", text: "Dan Hale\nOwner" }], "Hale Heating", 2026);
+    expect(f.owner).toBe("Dan Hale");
+    expect(f.facts.find((x) => x.kind === "owner")).toMatchObject({ quote: "Dan Hale, Owner", url: "https://h.test/team" });
+  });
+  it("greets one person or a couple", () => {
+    expect(["Dan Hale", "Dan and Sue Hale", "David Hale, Jr.", "Dan"].map(greetingName)).toEqual(["Dan", "Dan and Sue", "David", "Dan"]);
   });
   it("knows a different company at the old address", () => {
     expect(sameBusiness("Bell's Heating & Cooling", "morrisheatingac.com")).toBe(false);
@@ -107,10 +181,15 @@ describe("the free version", () => {
   });
   it("always carries the sender, the address, the offer and a way out", () => {
     const o = openingFromFacts(north, { facts: [] }, 1);
-    const e = assembleEmail(north, o, { owner: "Johnny Hale", answered: true }, me, "rules", "south.test");
+    const e = assembleEmail(north, o, { owner: "Johnny Hale", answered: true }, me, "rules");
     expect(e.body).toMatch(/^Hi Johnny,\n\n/);
     for (const s of ["$299 a month with no setup fee", "from a mobile", "Sam Sender\nENQOR\n1 Main St", 'reply "no thanks"', "This is a sales email"]) expect(e.body).toContain(s);
-    expect(e.notes.join(" ")).toMatch(/south\.test.*already answer.*Johnny Hale/);
+    expect(e.notes.join(" ")).toMatch(/already answer.*Johnny Hale/);
+    const moved = assembleEmail(north, o, { owner: "Johnny Hale" }, me, "rules", "south.test");
+    expect(moved.body).toMatch(/^Hi there,/);
+    expect(moved.notes.join(" ")).toMatch(/south\.test/);
+    expect(moved.notes.join(" ")).not.toMatch(/Johnny/);
+    expect(assembleEmail(north, o, { owner: "Dan and Sue Hale" }, me, "rules").body).toMatch(/^Hi Dan and Sue,/);
     expect(assembleEmail({ ...north, owner_name: "Pat Lee" }, o, { owner: "Johnny Hale" }, me, "rules").body).toMatch(/^Hi Pat,/);
     expect(assembleEmail(north, o, {}, { your_name: null, address: null }, "rules").body).toContain("{Your mailing address}");
   });
