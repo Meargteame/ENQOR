@@ -1,0 +1,61 @@
+# Builds one company list from Overture's free monthly release, when someone presses "Find them" under
+# "Add a list" in the CRM (src/lib/sales/lists.ts). It has no keys and can't write anywhere: the app
+# picks the finished list up from the run and keeps it in its own private storage.
+name: Company list
+run-name: Company list ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: The app's id for this list
+        required: true
+      kind:
+        description: A key from src/lib/sales/kinds.json, or word
+        required: true
+      word:
+        description: The type of business, with kind "word"
+        default: ""
+      place:
+        description: US, or a state like TX
+        default: US
+  push:
+    branches: [feat/add-company-lists]
+    paths: [.github/workflows/company-list.yml]
+
+permissions:
+  contents: read
+
+# One at a time, however often it's pressed.
+concurrency:
+  group: company-list
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q duckdb==2.0.1
+      - run: python3 scripts/build-company-list.py --kind "$KIND" --word "$WORD" --place "$PLACE" --file list.json.gz
+        env:
+          KIND: ${{ inputs.kind || 'plumbers' }}
+          WORD: ${{ inputs.word }}
+          PLACE: ${{ inputs.place || 'TX' }}
+      - name: every kind, once
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p all
+          for k in $(python3 -c "import json;print(' '.join(k['key'] for k in json.load(open('src/lib/sales/kinds.json'))))"); do echo "== $k"; python3 scripts/build-company-list.py --kind $k --file all/$k.gz; done
+          for w in "dog groomer" "hair salon" "restaurant"; do echo "== $w"; python3 scripts/build-company-list.py --kind word --word "$w" --file all/x.gz; done
+          ls -la all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: company-list
+          path: list.json.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

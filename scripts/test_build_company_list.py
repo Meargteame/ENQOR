@@ -1,9 +1,9 @@
-"""python3 scripts/test_build_hvac_directory.py  (needs duckdb). Builds a list from made-up places and checks what is kept."""
+"""python3 scripts/test_build_company_list.py  (needs duckdb). Builds a list from made-up places and checks what is kept."""
 import gzip, importlib.util, json, os, tempfile
 import duckdb
 
 here = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("b", os.path.join(here, "build-hvac-directory.py"))
+spec = importlib.util.spec_from_file_location("b", os.path.join(here, "build-company-list.py"))
 b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
 
 P = "{'id':'%s','names':{'primary':'%s'},'addresses':[{'freeform':'1 Home Rd','locality':'%s','region':'%s','postcode':'%s','country':'%s'}],'bbox':{'xmin':%s,'xmax':%s,'ymin':%s,'ymax':%s},'phones':%s,'websites':%s,'emails':%s,'socials':%s,'operating_status':%s,'confidence':%s,'taxonomy':{'primary':%s},'basic_category':%s}"
@@ -39,4 +39,42 @@ with tempfile.TemporaryDirectory() as t:
     idx = read("index")
     assert idx["total"] == 4 and "saint hedwig|TX" in idx["cities"] and idx["cities"]["phoenix|AZ"][2] == 2, idx
     assert "Home Rd" not in json.dumps([read("AZ"), read("TX")])
+
+    # Other lists, as "Add a list" in the CRM builds them.
+    others = [
+        place("p1", "Bayou Plumbing", city="Houston", region="TX", phones="['713-555-0101']", emails="['bayouplumbing@gmail.com']", cat="'plumbing'"),
+        place("p2", "Smith Mechanical", city="Houston", region="TX", phones="['713-555-0102']", emails="['joe.smith.1971@gmail.com']", cat="'plumbing'"),
+        place("p3", "Ace Plumbers", phones="['602-555-0103']", cat="NULL"),
+        place("p4", "Plumbing Parts Depot", city="Dallas", region="TX", phones="['214-555-0104']", cat="'plumbing_supply_store'"),
+        *[place(f"rr{i}", "Big Rooter Plumbing", city=f"Town {i}", region="TX" if i < 5 else "OH", phones=f"['614-555-{3000 + i}']", cat="'plumbing'") for i in range(25)],
+        place("g1", "Paws Dog Grooming", city="Waco", region="TX", phones="['254-555-0105']", cat="'pet_groomer'"),
+        place("g2", "Hotdog Groom", city="Waco", region="TX", phones="['254-555-0106']", cat="'restaurant'"),
+        place("d1", "College Dental", city="Waco", region="TX", phones="['254-555-0107']", cat="'dental_clinic'"),
+    ]
+    os.makedirs(f"{t}/o")
+    db.execute(f"COPY (SELECT unnest(p) FROM (VALUES {','.join(f'({r})' for r in others)}) v(p)) TO '{t}/o/p.parquet' (FORMAT parquet)")
+    def made(kind, word="", where="US"):
+        b.build_list(db, f"{t}/o/*.parquet", "2026-12-16.0", kind, word, where, f"{t}/one.gz")
+        return json.load(gzip.open(f"{t}/one.gz"))
+    ids = lambda m: {d[0] for i in m["states"].values() for d in i}
+    us = made("plumbers")
+    assert ids(us) == {"p1", "p2", "p3"}, ids(us)  # the chain and the parts shop are out
+    tx = made("plumbers", where="TX")
+    assert ids(tx) == {"p1", "p2"} and tx["index"]["total"] == 2 and tx["why"] is None, tx  # still out, though Texas has only five of them
+    mail = {d[0]: d[8] for d in tx["states"]["TX"]}
+    assert mail == {"p1": "bayouplumbing@gmail.com", "p2": ""}, mail
+    assert ids(made("word", "Dog groomings", "TX")) == {"g1"}
+    assert ids(made("dentists")) == {"d1"}  # "college" only rules out trades
+    nothing = made("towing")
+    assert nothing["why"] == "none" and nothing["states"] == {}, nothing
+    b.MAX_LIST = 1
+    assert made("plumbers")["why"] == "too_many"
+    for bad in ("x'; DROP TABLE p; --", "a", "a" * 60):
+        try:
+            made("word", bad)
+        except SystemExit:
+            continue
+        raise AssertionError(bad)
+    for k in json.load(open(b.KINDS)):
+        db.execute(b.query(f"{t}/o/*.parquet", b.kind_only(k)))
 print("ok")

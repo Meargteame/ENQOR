@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """
-Builds the company list behind /crm/find from Overture Maps Places (open data, see data/hvac/README.md).
+Builds the company lists behind /crm/find from Overture Maps Places (open data, see data/hvac/README.md).
 
   pip install duckdb
-  python3 scripts/build-hvac-directory.py --release 2026-12-16.0
+  python3 scripts/build-company-list.py --release 2026-12-16.0                        heating and cooling, to data/hvac
+  python3 scripts/build-company-list.py --kind plumbers --place TX --file list.json.gz  any other list, to one file
 
-Keeps US heating and cooling companies that are open and have a phone or a website. Never keeps a street
-address (small firms are often run from home), or a personal-looking email.
+The second form is what "Add a list" in the CRM starts (.github/workflows/company-list.yml). Kinds are in
+src/lib/sales/kinds.json; --kind word --word "dog groomer" looks for any other type of business.
+
+Keeps US companies that are open and have a phone or a website. Never keeps a street address (small
+firms are often run from home), or a personal-looking email.
 """
-import argparse, gzip, json, os, re, statistics, sys
+import argparse, gzip, json, os, re, statistics, sys, urllib.request
 from collections import Counter
 from datetime import date
 
@@ -27,6 +31,11 @@ TRADE = re.compile(r"hvac|heat|cool|air|refrig|mechanic|furnace|comfort|climate|
 JUNK_MAIL = re.compile(r"^(no-?reply|donotreply|privacy|abuse|webmaster|postmaster|example|user|name|email|test)@|@(example|domain|sentry|wix)", re.I)
 
 
+KINDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "lib", "sales", "kinds.json")
+# Biggest list the app takes. More than this is a whole industry, not a list to work through.
+MAX_LIST = 100_000
+
+
 def city_key(s):
     s = re.sub(r"[^a-z0-9]+", " ", re.sub(r"[.'’]", "", s.lower())).strip()
     return re.sub(r"^mt ", "mount ", re.sub(r"^ft ", "fort ", re.sub(r"^st ", "saint ", s)))
@@ -41,7 +50,7 @@ def phone(values):
     return ""
 
 
-def email(values, name, website):
+def email(values, name, website, trade=TRADE):
     """Their own domain, or a free mailbox that names the business. joe.smith@gmail.com is left out."""
     host = re.sub(r"^https?://(www\.)?", "", website or "").split("/")[0].lower()
     words = [w for w in re.findall(r"[a-z]{4,}", name.lower())]
@@ -55,9 +64,9 @@ def email(values, name, website):
             good.append((0, e))
         elif FREEMAIL.search(e):
             # One word of the name isn't enough: it's often the owner's surname.
-            if TRADE.search(local) or sum(w in local for w in words) >= 2:
+            if trade.search(local) or sum(w in local for w in words) >= 2:
                 good.append((2, e))
-        elif TRADE.search(domain) or any(w in domain for w in words):
+        elif trade.search(domain) or any(w in domain for w in words):
             good.append((1, e))
     return min(good)[1] if good else ""
 
@@ -78,22 +87,52 @@ def social(values, host):
     return ""
 
 
-def row(r):
+def row(r, trade=TRADE, contractors=True):
     """(id, name, city, region, zip, lat, lon, phones, websites, emails, socials) -> (state, directory row) or None"""
     pid, name, city, region, zipc, lat, lon, phones, sites, emails, socials = r
     state = (region or "").upper().removeprefix("US-")
     name = re.sub(r"\s+", " ", name or "").strip()
-    if state not in STATES or not name or lat is None or NOT_A_CONTRACTOR.search(name):
+    if state not in STATES or not name or lat is None or (contractors and NOT_A_CONTRACTOR.search(name)):
         return None
     tel, site = phone(phones), website(sites)
     if not tel and not site:
         return None
     city = re.sub(r"\s+", " ", city or "").strip()
     city = city.title() if city.isupper() or city.islower() else city
-    return state, [pid, name[:120], city[:60], (zipc or "")[:5], round(lat, 3), round(lon, 3), tel, site, email(emails, name, site), social(socials, "facebook"), social(socials, "instagram")]
+    return state, [pid, name[:120], city[:60], (zipc or "")[:5], round(lat, 3), round(lon, 3), tel, site, email(emails, name, site, trade), social(socials, "facebook"), social(socials, "instagram")]
 
 
-def query(source):
+HVAC_ONLY = f"""(regexp_matches(coalesce(taxonomy.primary, ''), '{CATEGORY}') OR regexp_matches(coalesce(basic_category, ''), '{CATEGORY}')
+           OR regexp_matches(lower(names.primary), '{NAME}'))
+      AND NOT regexp_matches(coalesce(taxonomy.primary, ''), '{OTHER_TRADE}')"""
+
+
+def kind_only(k):
+    """The part of the query that picks one kind of business. Everything in it comes from kinds.json."""
+    cats = ", ".join(f"'{c}'" for c in k["categories"])
+    is_cat = f"coalesce(taxonomy.primary, '') IN ({cats})"
+    if not k["name"]:
+        return is_cat
+    # Named for the trade but filed as something vague counts; a shop or a supplier doesn't.
+    return f"({is_cat} OR (regexp_matches(lower(names.primary), '{k['name']}') AND NOT regexp_matches(coalesce(taxonomy.primary, ''), '{OTHER_TRADE}')))"
+
+
+def word_stem(word):
+    """'Dog groomers' -> 'dog groomer', so a plural finds the singular too."""
+    w = re.sub(r"\s+", " ", word.strip().lower())
+    if not re.fullmatch(r"[a-z][a-z &-]{2,39}", w):
+        sys.exit("--word takes 3 to 40 letters")
+    return w[:-1] if re.search(r"[^su]s$", w) and len(w) > 4 else w
+
+
+def word_only(word):
+    """A business type that isn't in kinds.json: the word has to be in Overture's category, or start a word in the name."""
+    w = word_stem(word)
+    cat = re.sub(r"[^a-z]+", "_", w)
+    return f"(contains(coalesce(taxonomy.primary, ''), '{cat}') OR contains(coalesce(basic_category, ''), '{cat}') OR regexp_matches(lower(names.primary), '\\b{w}'))"
+
+
+def query(source, only=HVAC_ONLY):
     return f"""
     SELECT id, names.primary, addresses[1].locality, addresses[1].region, addresses[1].postcode,
            (bbox.ymin + bbox.ymax) / 2, (bbox.xmin + bbox.xmax) / 2, phones, websites, emails, socials
@@ -101,9 +140,7 @@ def query(source):
     WHERE bbox.xmin BETWEEN -180 AND -66 AND bbox.ymin BETWEEN 18 AND 72
       AND addresses[1].country = 'US'
       AND coalesce(operating_status, 'open') = 'open' AND coalesce(confidence, 0.5) >= 0.4
-      AND (regexp_matches(coalesce(taxonomy.primary, ''), '{CATEGORY}') OR regexp_matches(coalesce(basic_category, ''), '{CATEGORY}')
-           OR regexp_matches(lower(names.primary), '{NAME}'))
-      AND NOT regexp_matches(coalesce(taxonomy.primary, ''), '{OTHER_TRADE}')
+      AND {only}
     ORDER BY confidence DESC NULLS LAST, id"""
 
 
@@ -124,10 +161,11 @@ def write(path, data):
         z.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode())
 
 
-def build(rows, out, release):
+def pick(rows, trade=TRADE, contractors=True):
+    """Rows from the query -> {state: [directory row]}, without copies and national chains."""
     states, seen = {}, set()
     for r in rows:
-        kept = row(r)
+        kept = row(r, trade, contractors)
         if not kept:
             continue
         st, d = kept
@@ -138,38 +176,91 @@ def build(rows, out, release):
         seen |= keys
         states.setdefault(st, []).append(d)
     states = without_chains(states)
-    os.makedirs(out, exist_ok=True)
-    for f in os.listdir(out):
-        if f.endswith(".json.gz"):
-            os.remove(os.path.join(out, f))
+    for items in states.values():
+        items.sort(key=lambda d: (d[2], d[1], d[0]))
+    return states
+
+
+def make_index(states, release):
     cities = {}
     for st, items in states.items():
-        items.sort(key=lambda d: (d[2], d[1], d[0]))
-        write(os.path.join(out, f"{st}.json.gz"), items)
         for d in items:
             if d[2]:
                 cities.setdefault(f"{city_key(d[2])}|{st}", []).append((d[4], d[5]))
-    index = {
+    return {
         "release": release, "built": date.today().isoformat(), "total": sum(map(len, states.values())),
         "states": {st: {"count": len(i), "box": [min(d[4] for d in i), min(d[5] for d in i), max(d[4] for d in i), max(d[5] for d in i)]} for st, i in sorted(states.items())},
         "cities": {k: [round(statistics.median(p[0] for p in v), 3), round(statistics.median(p[1] for p in v), 3), len(v)] for k, v in sorted(cities.items())},
     }
+
+
+def build(rows, out, release):
+    states = pick(rows)
+    os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):
+        if f.endswith(".json.gz"):
+            os.remove(os.path.join(out, f))
+    for st, items in states.items():
+        write(os.path.join(out, f"{st}.json.gz"), items)
+    index = make_index(states, release)
     write(os.path.join(out, "index.json.gz"), index)
     return states, index
 
 
+def build_list(db, source, release, kind, word, place, path):
+    """One list for the CRM, in one file. A list that can't be used is still written, with the reason, so the app can say why."""
+    if kind == "word":
+        k = {"words": re.escape(word_stem(word)), "trade": False}
+        only = word_only(word)
+    else:
+        k = next((k for k in json.load(open(KINDS)) if k["key"] == kind), None)
+        if not k:
+            sys.exit(f"No kind called {kind}")
+        only = kind_only(k)
+    if place != "US" and place not in STATES:
+        sys.exit("--place is US or a state, like TX")
+    trade = re.compile(rf"{k['words']}|service|office|info", re.I)
+    raw = db.execute(query(source, only).replace("SELECT id,", "SELECT taxonomy.primary, id,", 1)).fetchall()
+    category = {r[1]: r[0] or "" for r in raw}
+    # Chains are counted across the whole country, so a state's list leaves the same ones out.
+    states = pick((r[1:] for r in raw), trade, k["trade"])
+    if place != "US":
+        states = {st: i for st, i in states.items() if st == place}
+    total = sum(map(len, states.values()))
+    why = "none" if not total else "too_many" if total > MAX_LIST else None
+    made_of = Counter(category[d[0]] for i in states.values() for d in i).most_common(6)
+    write(path, {"why": why, "total": total, "made_of": made_of, "index": None if why else make_index(states, release), "states": {} if why else states})
+    print(f"{total} companies{f' ({why})' if why else ''}. Mostly: {made_of}")
+    return states
+
+
+def latest_release():
+    with urllib.request.urlopen("https://overturemaps-us-west-2.s3.amazonaws.com/?list-type=2&prefix=release/&delimiter=/", timeout=30) as r:
+        found = re.findall(r"<Prefix>release/(\d{4}-\d{2}-\d{2}\.\d+)/</Prefix>", r.read().decode())
+    return max(found) if found else sys.exit("Couldn't see Overture's releases")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--release", required=True, help="see https://docs.overturemaps.org/release-calendar/")
+    ap.add_argument("--release", default="latest", help="see https://docs.overturemaps.org/release-calendar/")
+    ap.add_argument("--kind", default="hvac", help="a key from kinds.json, or word")
+    ap.add_argument("--word", default="", help="with --kind word")
+    ap.add_argument("--place", default="US", help="US, or a state like TX")
+    ap.add_argument("--file", help="where to put a list other than heating and cooling")
     ap.add_argument("--source", help="read other parquet files instead (tests)")
     ap.add_argument("--out", default="data/hvac")
     a = ap.parse_args()
+    if a.release == "latest":
+        a.release = latest_release()
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", a.release):
         sys.exit("--release looks like 2026-12-16.0")
     import duckdb
     db = duckdb.connect()
     if not a.source:
         db.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
+    if a.kind != "hvac":
+        build_list(db, a.source or SOURCE.format(release=a.release), a.release, a.kind, a.word, a.place, a.file or "list.json.gz")
+        return
     states, index = build(db.execute(query(a.source or SOURCE.format(release=a.release))).fetchall(), a.out, a.release)
     n = index["total"] or 1
     every = [d for i in states.values() for d in i]

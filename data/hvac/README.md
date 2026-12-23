@@ -1,6 +1,6 @@
 # HVAC company list
 
-What `/crm/find` searches: one small file per US state, plus `index.json.gz`. Built by `scripts/build-hvac-directory.py`.
+What `/crm/find` searches: one small file per US state, plus `index.json.gz`. Built by `scripts/build-company-list.py`.
 
 **Source:** [Overture Maps Foundation](https://overturemaps.org), Places. Free to store and use commercially. Licences: CDLA Permissive 2.0 (Meta, Microsoft and others), Apache 2.0 (Foursquare, copyright 2024 Foursquare Labs, Inc., changed to this format), CC0 1.0 (AllThePlaces). Details: https://docs.overturemaps.org/attribution/
 

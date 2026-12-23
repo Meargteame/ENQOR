@@ -2,7 +2,7 @@
  * The company list behind "Find companies": US heating and cooling companies taken from Overture Maps
  * Places (open data, free to store and use; see data/hvac/README.md), one small file per state.
  * No key, no daily limit and no outside request when searching. Rebuilt by
- * scripts/build-hvac-directory.py. If the files aren't there, search falls back to TomTom.
+ * scripts/build-company-list.py. If the files aren't there, search falls back to TomTom.
  */
 import "server-only";
 import { existsSync, readFileSync } from "node:fs";

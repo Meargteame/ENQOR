@@ -23,8 +23,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install duckdb==2.0.1
-      - run: python3 scripts/test_build_hvac_directory.py
-      - run: python3 scripts/build-hvac-directory.py --release "$RELEASE"
+      - run: python3 scripts/test_build_company_list.py
+      - run: python3 scripts/build-company-list.py --release "$RELEASE"
         env:
           RELEASE: ${{ inputs.release }}
       - run: |
