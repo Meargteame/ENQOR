@@ -71,7 +71,7 @@ export const OFFER_TEXT = [
 ];
 export const OPT_OUT = 'This is a sales email. If you\'d rather not hear from me, reply "no thanks" and I won\'t email again.';
 
-export function assembleEmail(c: Who, o: Opening, found: Pick<Found, "owner" | "answered" | "texting">, s: Pick<SalesSettings, "your_name" | "address">, by: WrittenEmail["by"], movedTo: string | null = null): WrittenEmail {
+export function assembleEmail(c: Who, o: Opening, found: Pick<Found, "owner" | "answered" | "texting"> & { facts?: Fact[] }, s: Pick<SalesSettings, "your_name" | "address">, by: WrittenEmail["by"], movedTo: string | null = null): WrittenEmail {
   // A web address that now belongs to someone else names someone else's owner.
   const fromSite = movedTo ? undefined : found.owner;
   const owner = c.owner_name || fromSite || null;
@@ -84,7 +84,9 @@ export function assembleEmail(c: Who, o: Opening, found: Pick<Found, "owner" | "
   if (!o.used.length) notes.push("Nothing on their website was specific enough to use, so this is the general version.");
   if (!c.owner_name && fromSite) notes.push(`The name ${fromSite} is from their website.`);
   const body = [`Hi ${owner ? greetingName(owner) : firstName(null)},`, o.opening, ...OFFER_TEXT, [s.your_name || "{Your name}", "ENQOR", s.address || "{Your mailing address}", OPT_OUT].join("\n")].join("\n\n");
-  return { subject: o.subject, body, used: o.used, by, notes };
+  // The words behind the name go first, so a wrong one is caught at a glance.
+  const named = !c.owner_name && fromSite ? (found.facts ?? []).filter((f) => f.kind === "owner" && !o.used.some((u) => u.quote.includes(f.quote))) : [];
+  return { subject: o.subject, body, used: [...named, ...o.used], by, notes };
 }
 
 // ---------------------------------------------------------------------------

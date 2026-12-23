@@ -147,6 +147,13 @@ describe("facts", () => {
     expect(f.owner).toBe("Dan Hale");
     expect(f.facts.find((x) => x.kind === "owner")).toMatchObject({ quote: "Dan Hale, Owner", url: "https://h.test/team" });
   });
+  it("shows the words behind the name with the draft, and only when that name is used", () => {
+    const f = findFacts([page("Dan Hale\nOwner")], "North Air", 2026);
+    const o = openingFromFacts(north, f, 1);
+    expect(assembleEmail(north, o, f, me, "rules").used.map((x) => x.quote)).toEqual(["Dan Hale, Owner"]);
+    expect(assembleEmail({ ...north, owner_name: "Pat Lee" }, o, f, me, "rules").used).toEqual([]);
+    expect(assembleEmail(north, o, f, me, "rules", "south.test").used).toEqual([]);
+  });
   it("greets one person or a couple", () => {
     expect(["Dan Hale", "Dan and Sue Hale", "David Hale, Jr.", "Dan"].map(greetingName)).toEqual(["Dan", "Dan and Sue", "David", "Dan"]);
   });
