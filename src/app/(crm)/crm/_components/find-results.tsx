@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import type { PlaceResult } from "@/lib/sales/places";
-import type { SiteInfo } from "@/lib/sales/website";
+import type { SiteInfo, Unread } from "@/lib/sales/website";
 import { addAllPlacesAction, addPlaceAction } from "../actions";
 import { CompanyPhoto, ContactLinkList, PhoneLink } from "./bits";
 
@@ -12,6 +12,7 @@ export type FindRow = PlaceResult & { have: string | null };
 type Seen = SiteInfo | "reading" | undefined;
 const AT_ONCE = 4;
 const PER_SCREEN = 24;
+const WHY: Record<Unread, string> = { robots: "Their website asks tools not to read it, so open it yourself.", refused: "Their website blocks automatic reading, so open it yourself.", down: "Their website didn’t answer." };
 const FIELDS = ["place_id", "name", "phone", "website", "email", "city", "state", "reviews", "facebook", "instagram"] as const;
 
 /** Listed details plus what the company's own website says; the website wins for email. */
@@ -95,6 +96,7 @@ export function FindResults({ rows: found, more, summary }: { rows: FindRow[]; m
                   {email ? <a className="link break-all" href={`mailto:${email}`}>{email}</a> : null}
                   {p.website ? <a href={p.website} target="_blank" rel="noopener noreferrer" className="link whitespace-nowrap">Website ↗</a> : null}
                   <ContactLinkList links={links} />
+                  {site && site !== "reading" && !site.ok && site.why ? <span className="text-[13px] text-faint">{WHY[site.why]}</span> : null}
                   {site === "reading" ? <span className="text-[13px] text-faint">Reading their website…</span> : null}
                   <a className="text-[13px] whitespace-nowrap text-faint hover:text-ink" href={`https://www.google.com/maps/search/${encodeURIComponent(`${p.name} ${p.address}`)}`} target="_blank" rel="noopener noreferrer">Google reviews ↗</a>
                 </div>

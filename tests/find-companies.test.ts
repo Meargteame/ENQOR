@@ -177,10 +177,18 @@ describe("reading a company's website", () => {
   it("leaves a site alone when robots.txt says so, or can't be read", async () => {
     const { readWebsite } = await import("@/lib/sales/website");
     const f = web({ "https://two.test": "info@two.test", "https://two.test/robots.txt": "User-agent: *\nDisallow: /" });
-    expect((await readWebsite("https://two.test")).ok).toBe(false);
+    expect(await readWebsite("https://two.test")).toMatchObject({ ok: false, why: "robots" });
     expect(f.mock.calls.map(([u]) => String(u))).toEqual(["https://two.test/robots.txt"]);
     web({ "https://three.test": "info@three.test", "https://three.test/robots.txt": new Response("", { status: 503 }) });
-    expect((await readWebsite("https://three.test")).ok).toBe(false);
+    expect(await readWebsite("https://three.test")).toMatchObject({ ok: false, why: "down" });
+  });
+  it("tries the other form of an address that no longer answers, but not one that refuses", async () => {
+    const { readWebsite } = await import("@/lib/sales/website");
+    web({ "https://www.five.test": "info@five.test" });
+    expect((await readWebsite("http://five.test")).email).toBe("info@five.test");
+    const f = web({ "https://six.test": new Response("", { status: 403 }), "http://www.six.test": "info@six.test" });
+    expect(await readWebsite("https://six.test")).toMatchObject({ ok: false, why: "refused" });
+    expect(f.mock.calls.some(([u]) => String(u).includes("www.six"))).toBe(false);
   });
   it("never opens a private address, directly or after a redirect", async () => {
     const { readWebsite, fetchPhoto } = await import("@/lib/sales/website");
@@ -211,7 +219,7 @@ describe("results on the page", () => {
     const many = renderToStaticMarkup(createElement(FindResults, { rows: Array.from({ length: 100 }, (_, i) => ({ ...p, place_id: `x${i}` })), more: "/crm/find?page=50", summary: "100 results." }));
     expect(many.match(/tel:/g)).toHaveLength(24);
     expect(many).toContain("Show more");
-    const site = { ok: true, email: "office@coolair.com", phone: "(512) 555-0199", form: "https://coolair.com/contact", facebook: null, instagram: null, whatsapp: null, photo: "https://coolair.com/v.jpg", open24: true };
+    const site = { ok: true, why: null, email: "office@coolair.com", phone: "(512) 555-0199", form: "https://coolair.com/contact", facebook: null, instagram: null, whatsapp: null, photo: "https://coolair.com/v.jpg", open24: true };
     expect(combine(p, site)).toMatchObject({ email: "office@coolair.com", phone: "(512) 555-0100", links: { form: site.form, facebook: p.facebook, photo: site.photo, open24: true } });
   });
 });

@@ -19,6 +19,8 @@ rows = [
     place("nocontact", "Ghost HVAC", phones="NULL", websites="NULL"),
     place("supply", "HVAC Supply Warehouse", phones="['602-555-0104']"),
     place("pizza", "Pizza Oven", phones="['602-555-0105']", cat="'pizza_restaurant'"),
+    place("parts", "City HVAC", phones="['602-555-0108']", cat="'hvac_supplier'"),
+    *[place(f"chain{i}", "Big Chain HVAC", city=f"Town {i}", phones=f"['602-555-{2000 + i}']") for i in range(25)],
     place("mx", "Clima HVAC", country="MX", phones="['602-555-0106']"),
     place("tx", "Lone Star Air Conditioning", city="St. Hedwig", region="US-TX", lat=29.4, lon=-98.2, phones="['210-555-0107']", cat="NULL"),
 ]

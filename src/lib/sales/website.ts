@@ -11,8 +11,10 @@ import { isPrivateAddress } from "@/lib/integrations/webhooks";
 import { phoneKey, safeUrl, siteHost, type ContactLinks } from "./contact";
 import { extractEmails, pickEmail } from "./emails";
 
-export type SiteInfo = Required<ContactLinks> & { ok: boolean; email: string | null; phone: string | null };
-const EMPTY: SiteInfo = { ok: false, email: null, phone: null, form: null, facebook: null, instagram: null, whatsapp: null, photo: null, open24: false };
+/** Why a website gave nothing: it asks bots to stay out, turned us away, or is down. */
+export type Unread = "robots" | "refused" | "down";
+export type SiteInfo = Required<ContactLinks> & { ok: boolean; why: Unread | null; email: string | null; phone: string | null };
+const EMPTY: SiteInfo = { ok: false, why: null, email: null, phone: null, form: null, facebook: null, instagram: null, whatsapp: null, photo: null, open24: false };
 
 const BOT = "enqorbot";
 const USER_AGENT = "EnqorBot/1.0 (+https://www.enqor.site)";
@@ -36,7 +38,7 @@ async function get(start: string, deadline: number, accept: string, maxBytes: nu
     const left = deadline - Date.now();
     if (left < 300) return null;
     await assertPublic(url);
-    if (allowed && !(await allowed(url))) return null;
+    if (allowed && !(await allowed(url))) throw new Error("robots");
     const res = await fetch(url, {
       redirect: "manual",
       signal: AbortSignal.timeout(Math.min(left, 6000)),
@@ -103,7 +105,8 @@ function robotsCheck(deadline: number) {
       seen.set(u.origin, txt);
     }
     const rules = await txt;
-    return rules !== null && robotsAllows(rules, u.pathname + u.search);
+    if (rules === null) throw new Error("no answer");
+    return robotsAllows(rules, u.pathname + u.search);
   };
 }
 
@@ -193,12 +196,21 @@ export async function readWebsite(website: string | null | undefined): Promise<S
   if (hit && Date.now() - hit.at < KEEP) return hit.info;
   const deadline = Date.now() + 12_000;
   const allowed = robotsCheck(deadline);
+  let why: Unread = "down";
   const page = async (u: string) => {
-    const r = await get(u, deadline, "text/html,application/xhtml+xml", MAX_PAGE, allowed).catch(() => null);
+    const r = await get(u, deadline, "text/html,application/xhtml+xml", MAX_PAGE, allowed).catch((e) => { why = e instanceof Error && e.message === "robots" ? "robots" : "down"; return null; });
+    if (r) why = [401, 403, 406, 429].includes(r.status) ? "refused" : "down";
     return r && r.status === 200 && (!r.type || r.type.includes("html")) ? { html: r.body.toString("utf8"), url: r.url } : null;
   };
-  const home = await page(start);
-  const info: SiteInfo = { ...EMPTY };
+  let home = await page(start);
+  // Old listings often have a form of the address that no longer answers: try the other of http/https, with www.
+  if (!home && why === "down" && !new URL(start).port) {
+    const other = new URL(start);
+    other.protocol = other.protocol === "http:" ? "https:" : "http:";
+    if (other.hostname.split(".").length === 2) other.hostname = `www.${other.hostname}`;
+    home = await page(other.toString());
+  }
+  const info: SiteInfo = { ...EMPTY, why: home ? null : why };
   if (home) {
     info.ok = true;
     const emails: string[] = [];

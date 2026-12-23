@@ -9,11 +9,16 @@ Keeps US heating and cooling companies that are open and have a phone or a websi
 address (small firms are often run from home), or a personal-looking email.
 """
 import argparse, gzip, json, os, re, statistics, sys
+from collections import Counter
 from datetime import date
 
 SOURCE = "s3://overturemaps-us-west-2/release/{release}/theme=places/type=place/*"
 STATES = set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
 CATEGORY = r"hvac|air_condition|(^|_)heating|furnace"
+# A maker's shop, a car garage or a parts counter can have "HVAC" in its name too.
+OTHER_TRADE = r"supplier|supply|store|shopping|automotive|rental|wholesal|manufactur"
+# Sears, Trane, United Rentals…: the same name or website this many times is a national chain, not a local owner.
+CHAIN = 20
 NAME = r"\bhvac\b|heating.*(cooling|\bair\b|\ba/?c\b)|(cooling|\bair\b|\ba/?c\b).*heating|air condition|\ba/?c repair\b|heating (and|&|\+) (ventilat|refrig)|furnace (repair|service)"
 # Shops and schools for the trade, not companies that answer homeowners' calls.
 NOT_A_CONTRACTOR = re.compile(r"\b(supply|supplies|wholesale|distribut\w*|parts|school|institute|academy|college|union|manufactur\w*|association)\b", re.I)
@@ -98,7 +103,20 @@ def query(source):
       AND coalesce(operating_status, 'open') = 'open' AND coalesce(confidence, 0.5) >= 0.4
       AND (regexp_matches(coalesce(taxonomy.primary, ''), '{CATEGORY}') OR regexp_matches(coalesce(basic_category, ''), '{CATEGORY}')
            OR regexp_matches(lower(names.primary), '{NAME}'))
+      AND NOT regexp_matches(coalesce(taxonomy.primary, ''), '{OTHER_TRADE}')
     ORDER BY confidence DESC NULLS LAST, id"""
+
+
+def host(url):
+    return re.sub(r"^https?://(www\.)?", "", url).split("/")[0].lower()
+
+
+def without_chains(states):
+    every = [d for i in states.values() for d in i]
+    names = Counter(city_key(d[1]) for d in every)
+    hosts = Counter(host(d[7]) for d in every if d[7])
+    keep = lambda d: names[city_key(d[1])] < CHAIN and hosts[host(d[7])] < CHAIN
+    return {st: kept for st, i in states.items() if (kept := [d for d in i if keep(d)])}
 
 
 def write(path, data):
@@ -119,6 +137,7 @@ def build(rows, out, release):
             continue
         seen |= keys
         states.setdefault(st, []).append(d)
+    states = without_chains(states)
     os.makedirs(out, exist_ok=True)
     for f in os.listdir(out):
         if f.endswith(".json.gz"):

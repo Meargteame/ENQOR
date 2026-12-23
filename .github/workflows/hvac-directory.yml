@@ -11,7 +11,7 @@ on:
         required: true
   push: # temporary, for the first build only
     branches: [feat/find-companies-directory]
-    paths: [.github/workflows/hvac-directory.yml]
+    paths: [scripts/build-hvac-directory.py]
 
 permissions:
   contents: write
