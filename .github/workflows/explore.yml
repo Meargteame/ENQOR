@@ -1,0 +1,17 @@
+name: Explore Overture categories
+on:
+  push:
+    branches: [explore/overture-kinds]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q duckdb==2.0.1
+      - run: python3 tmp/look.py
