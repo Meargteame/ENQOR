@@ -57,3 +57,22 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+
+  read-back:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run tests/live-lists.test.ts
+        env:
+          LIVE_LIST_RUN: ${{ github.run_id }}
+          GITHUB_LISTS_TOKEN: ${{ github.token }}

@@ -97,7 +97,8 @@ export function readMade(file: Buffer): Made {
   return { why: raw.why ?? null, total: Number(raw.total) || 0, made_of: (raw.made_of ?? []).slice(0, 6).map(([k, n]) => [String(k).slice(0, 60), Number(n) || 0]), index: raw.index, states };
 }
 
-async function fetchMade(run: Run): Promise<Made> {
+/** The finished list of one run. */
+export async function fetchMade(run: Pick<Run, "id">): Promise<Made> {
   const { artifacts = [] } = (await (await github(`runs/${run.id}/artifacts`)).json()) as { artifacts?: Array<{ id: number; name: string; expired: boolean; size_in_bytes: number }> };
   const a = artifacts.find((x) => x.name === "company-list");
   if (!a || a.expired) throw new ListError("The finished list is no longer on GitHub. Start it again.");
