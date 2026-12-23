@@ -24,6 +24,7 @@ import {
   fromHtmlBackup,
 } from "./model";
 import { DEFAULT_TASKS } from "./tasks";
+import { sameLead } from "./contact";
 
 const db = () => adminDb();
 const must = <T>(r: { data: T | null; error: { message: string } | null }): T => {
@@ -180,13 +181,13 @@ export async function deleteTask(id: string) {
 // Import
 // ---------------------------------------------------------------------------
 export async function importCompanies(inputs: CompanyInput[], by: string): Promise<{ added: number; skipped: number }> {
-  const existing = must(await db().from("sales_companies").select("id, name, email, place_id")) as Array<Pick<Company, "id" | "name" | "email" | "place_id">>;
-  const seen: Array<Pick<Company, "name" | "email">> = [...existing];
+  const existing = must(await db().from("sales_companies").select("id, name, email, phone, state, place_id")) as Array<Pick<Company, "id" | "name" | "email" | "phone" | "state" | "place_id">>;
+  const seen: Array<Parameters<typeof sameLead>[0]> = [...existing];
   const fresh: CompanyInput[] = [];
   let skipped = 0;
   for (const i of inputs) {
-    if (!i.name || seen.some((c) => sameCompany(c, i)) || (i.place_id && existing.some((c) => c.place_id === i.place_id))) { skipped++; continue; }
-    seen.push({ name: i.name, email: i.email ?? null });
+    if (!i.name || seen.some((c) => sameLead(c, i))) { skipped++; continue; }
+    seen.push(i);
     fresh.push(i);
   }
   const now = new Date().toISOString();

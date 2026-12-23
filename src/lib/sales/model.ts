@@ -37,7 +37,7 @@ export const ACTIVITY_LABEL: Record<ActivityType, string> = {
 export const QUICK_LOGS = ["email", "followup", "reply", "call", "meeting"] as const;
 export type QuickLog = (typeof QUICK_LOGS)[number];
 
-export const SOURCES = ["Google Maps", "Facebook group", "LinkedIn", "TikTok", "Referral", "Website", "Other"];
+export const SOURCES = ["Find companies", "Google Maps", "Facebook group", "LinkedIn", "TikTok", "Referral", "Website", "Other"];
 export const CRMS = ["Housecall Pro", "Jobber", "ServiceTitan", "None / paper", "Other"];
 export const LOST_REASONS = ["No reply", "Not interested", "Price", "Already has a tool", "Bad timing", "Not a fit", "Other"];
 

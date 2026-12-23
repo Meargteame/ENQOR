@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Badge } from "@/components/ui";
-import { ACTIVITY_LABEL, STAGE_LABEL, dueState, type Activity, type Company, type Stage, whatsappUrl } from "@/lib/sales/model";
+import type { ContactLinks } from "@/lib/sales/contact";
+import { ACTIVITY_LABEL, STAGE_LABEL, dueState, type Activity, type Company, type Stage } from "@/lib/sales/model";
 
 const STAGE_TONE: Record<Stage, Parameters<typeof Badge>[0]["tone"]> = {
   prospect: "neutral",
@@ -107,13 +108,25 @@ export function FormNote({ state }: { state: { ok?: boolean; text?: string } }) 
   );
 }
 
-/** Phone shown as a WhatsApp link, with a small call link beside it. */
-export function PhoneLinks({ phone }: { phone: string }) {
-  const wa = whatsappUrl(phone);
+export function PhoneLink({ phone }: { phone: string }) {
+  return <a className="link whitespace-nowrap" href={`tel:${phone.replace(/[^\d+]/g, "")}`}>{phone}</a>;
+}
+
+/** The other ways to reach a company. WhatsApp appears only when they list it on their own website. */
+export function ContactLinkList({ links }: { links: ContactLinks }) {
+  const items: Array<[string | null | undefined, string]> = [[links.form, "Contact form"], [links.whatsapp, "WhatsApp"], [links.facebook, "Facebook"], [links.instagram, "Instagram"]];
+  return <>{items.map(([href, label]) => (href ? <a key={label} className="link whitespace-nowrap" href={href} target="_blank" rel="noopener noreferrer">{label} ↗</a> : null))}</>;
+}
+
+/** Their own picture when there is one, initials otherwise (or when it won't load). */
+export function CompanyPhoto({ name, photo, size = 56 }: { name: string; photo?: string | null; size?: number }) {
   return (
-    <span className="inline-flex items-center gap-2">
-      {wa ? <a className="link" href={wa} target="_blank" rel="noopener noreferrer" title="Open in WhatsApp">{phone} · WhatsApp ↗</a> : <span>{phone}</span>}
-      <a className="text-[12px] text-faint hover:text-ink" href={`tel:${phone.replace(/[^\d+]/g, "")}`}>Call</a>
+    <span className="relative grid flex-none place-items-center overflow-hidden rounded-[12px] bg-mint text-data" style={{ width: size, height: size, fontSize: size * 0.32, fontWeight: 600 }}>
+      <span aria-hidden>{initials(name)}</span>
+      {photo ? (
+        // Shown over the initials as a background, so a picture that fails to load leaves the initials.
+        <span role="img" aria-label={`Picture from ${name}'s website`} className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url("/crm/find/photo?u=${encodeURIComponent(photo).replace(/['()]/g, escape)}")` }} />
+      ) : null}
     </span>
   );
 }
