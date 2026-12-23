@@ -30,28 +30,28 @@ const season = (month: number) => (month >= 4 && month <= 9 ? "someone's AC quit
 /** The free way: the strongest thing the rules found decides the question. */
 export function openingFromFacts(c: Pick<Company, "name" | "city">, f: Found, month: number): Opening {
   const co = shortName(c.name, c.city);
-  const use = (...kinds: Fact["kind"][]) => f.facts.filter((x) => kinds.includes(x.kind));
+  const pick = (...kinds: Fact["kind"][]) => f.facts.filter((x) => kinds.includes(x.kind));
   const intro: string[] = [];
   const used: Fact[] = [];
-  if (f.since) { intro.push(`${co} has been at it since ${f.since}`); used.push(...use("since")); }
-  if (f.towns) { intro.push(`${intro.length ? "your website lists" : `${co}'s website lists`} ${f.towns.count} towns you cover, from ${f.towns.first} to ${f.towns.last}`); used.push(...use("towns")); }
+  if (f.since) { intro.push(`${co} has been at it since ${f.since}`); used.push(...pick("since")); }
+  if (f.towns) { intro.push(`${intro.length ? "your website lists" : `${co}'s website lists`} ${f.towns.count} towns you cover, from ${f.towns.first} to ${f.towns.last}`); used.push(...pick("towns")); }
   const lead = intro.length ? `${intro.join(", and ")}. ` : "";
   const site = lead.includes("website") ? "It also says" : "Your website says";
   const emergency = f.emergency && `${f.emergency} emergency service`;
 
   if (f.closes) {
-    used.push(...use("hours"));
+    used.push(...pick("hours"));
     const open = `you're open Monday to Friday, ${bare(f.opens!)} to ${bare(f.closes)}`;
     if (emergency) {
-      used.push(...use("emergency"));
+      used.push(...pick("emergency"));
       const when = f.closedDays === "weekends" ? "on a Saturday" : f.closedDays === "Sundays" ? "on a Sunday" : `after ${bare(f.closes)}`;
-      if (f.closedDays) used.push(...use("weekend"));
+      if (f.closedDays) used.push(...pick("weekend"));
       return { subject: f.closedDays ? `${f.closedDays === "weekends" ? "Saturday" : "Sunday"} calls at ${co}` : `Calls after ${bare(f.closes)} at ${co}`, opening: `${lead}${site} ${open}, with ${emergency}. When ${season(month)} ${when}, who picks up?`, used };
     }
     return { subject: `Calls after ${bare(f.closes)} at ${co}`, opening: `${lead}${site} ${open}. When someone calls after ${bare(f.closes)} and nobody can pick up, what happens to that call?`, used };
   }
   if (emergency) {
-    used.push(...use("emergency"));
+    used.push(...pick("emergency"));
     return { subject: `Emergency calls at ${co}`, opening: `${lead}${site} you offer ${emergency}. When two of those calls come in at once, who gets the second one?`, used };
   }
   if (lead) return { subject: `Daytime calls at ${co}`, opening: `${lead}When your team is out on jobs during the day, who answers the phone?`, used };

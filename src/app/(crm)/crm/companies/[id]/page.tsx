@@ -8,10 +8,10 @@ import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, localDate } from "@/lib/sales/
 import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
+import { EmailWriter } from "../../_components/email-writer";
 import { deleteCompanyAction, findEmailAction, linkOrgAction, nextDateAction, noteAction, quickLogAction, updateCompanyAction } from "../../actions";
 import { ActivityItem, CompanyPhoto, ContactLinkList, PhoneLink, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
 import { CompanyForm } from "../../_components/company-form";
-import { EmailWriter } from "../../_components/email-writer";
 import { EmailBox, PilotForm, SetupList, StageForm } from "../../_components/company-client";
 
 export const dynamic = "force-dynamic";
