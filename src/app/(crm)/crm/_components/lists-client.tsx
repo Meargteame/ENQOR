@@ -8,28 +8,31 @@ import { checkListsAction, refreshListAction, startListAction } from "../find/li
 type Option = { value: string; label: string };
 const Note = ({ state }: { state: FormResult }) => (state.text ? <span role="status" className={`text-[13px] ${state.ok ? "text-positive" : "text-negative"}`}>{state.text}</span> : null);
 
-export function AddList({ kinds, places, disabled }: { kinds: Option[]; places: Option[]; disabled: boolean }) {
+export function AddList({ kinds, places, disabled, running }: { kinds: Option[]; places: Option[]; disabled: boolean; running: boolean }) {
   const [state, action] = useActionState<FormResult, FormData>(startListAction, {});
   const [kind, setKind] = useState(kinds[0].value);
   return (
     <form action={action} className="grid gap-4 px-5 py-4">
-      <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[240px_minmax(0,1fr)_220px]">
-        <div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-full sm:w-[250px]">
           <span className="label">Type of business</span>
           <Select name="kind" options={[...kinds, { value: "word", label: "Something else…" }]} defaultValue={kind} onChange={setKind} disabled={disabled} aria-label="Type of business" />
         </div>
-        <div className={kind === "word" ? "" : "hidden lg:invisible lg:block"}>
-          <label className="label" htmlFor="list-word">What do they do?</label>
-          <input id="list-word" name="word" className="input" placeholder="chimney sweep" maxLength={40} autoComplete="off" disabled={disabled || kind !== "word"} required={kind === "word"} />
-        </div>
-        <div>
+        {kind === "word" ? (
+          <div className="w-full sm:w-[250px]">
+            <label className="label" htmlFor="list-word">What do they do?</label>
+            <input id="list-word" name="word" className="input" placeholder="chimney sweep" maxLength={40} autoComplete="off" disabled={disabled} required />
+          </div>
+        ) : null}
+        <div className="w-full sm:w-[220px]">
           <span className="label">Place</span>
           <Select name="place" options={places} defaultValue="US" disabled={disabled} aria-label="Place" />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         {disabled ? <button type="button" className="btn-primary" disabled>Find them</button> : <SubmitButton pending="Starting…">Find them</SubmitButton>}
-        <Note state={state} />
+        {/* "Started" is old news once the list is there. */}
+        {state.ok && !running ? null : <Note state={state} />}
       </div>
     </form>
   );

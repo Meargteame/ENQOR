@@ -19,9 +19,6 @@ on:
       place:
         description: US, or a state like TX
         default: US
-  push:
-    branches: [feat/add-company-lists]
-    paths: [.github/workflows/company-list.yml]
 
 permissions:
   contents: read
@@ -42,14 +39,9 @@ jobs:
       - run: pip install -q duckdb==2.0.1
       - run: python3 scripts/build-company-list.py --kind "$KIND" --word "$WORD" --place "$PLACE" --file list.json.gz
         env:
-          KIND: ${{ inputs.kind || 'plumbers' }}
+          KIND: ${{ inputs.kind }}
           WORD: ${{ inputs.word }}
-          PLACE: ${{ inputs.place || 'TX' }}
-      - name: own words, once
-        if: github.event_name == 'push'
-        run: |
-          for w in "dog groomers" "wedding photographer" "junk removal" "chimney"; do echo "== $w"; python3 scripts/build-company-list.py --kind word --word "$w" --file x.gz; done
-          python3 scripts/build-company-list.py --kind groomers --file x.gz
+          PLACE: ${{ inputs.place }}
       - uses: actions/upload-artifact@v4
         with:
           name: company-list
@@ -57,22 +49,3 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-
-  read-back:
-    if: github.event_name == 'push'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx vitest run tests/live-lists.test.ts
-        env:
-          LIVE_LIST_RUN: ${{ github.run_id }}
-          GITHUB_LISTS_TOKEN: ${{ github.token }}

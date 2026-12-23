@@ -13,6 +13,7 @@ export const maxDuration = 60;
 
 const n = (x: number) => x.toLocaleString("en-US");
 const pct = (x: number, of: number) => `${of ? Math.round((100 * x) / of) : 0}%`;
+const day = (release = "") => new Date(`${release.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const nice = (category: string) => (category ? category.replace(/_/g, " ") : "no category given");
 
 function Drop({ id, children, confirm }: { id: string; children: React.ReactNode; confirm?: string }) {
@@ -59,13 +60,13 @@ function Found({ l, old }: { l: CompanyList; old?: CompanyList }) {
           <ul className="grid gap-1">{(l.sample ?? []).map((s, i) => <li key={i} className="truncate"><span className="text-ink">{s.name}</span> <span className="text-faint">{s.city}</span></li>)}</ul>
         </div>
       </div>
-      <div className="panel-footer flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3 border-t border-line bg-paper/60 px-5 py-3">
         <form action={keepListAction}>
           <input type="hidden" name="id" value={l.id} />
           <SubmitButton pending="Saving…" className="btn-primary btn-sm">{old ? "Use the newer copy" : "Keep this list"}</SubmitButton>
         </form>
         <Drop id={l.id}>Throw it away</Drop>
-        <span className="flex-1 text-[13px] text-muted">Keeping it adds nobody to your CRM. You still pick who to add.</span>
+        <span className="w-full text-[13px] text-muted sm:w-auto sm:flex-1">Keeping it adds nobody to your CRM. You still pick who to add.</span>
       </div>
     </section>
   );
@@ -88,9 +89,9 @@ export default async function CrmLists() {
         {!ready ? (
           <section className="card max-w-[760px]">
             <h2 className="h2">One thing to set up first</h2>
-            <p className="mt-2 text-[14px] text-muted">Lists are made by a free job on your GitHub. The app needs a key that can start that job and nothing else.</p>
+            <p className="mt-2 text-[14px] text-muted">Lists are made by a free job on your GitHub. The app needs a key that can only start and read jobs in that repository.</p>
             <ol className="mt-3 grid list-decimal gap-1.5 pl-5 text-[14px] text-ink">
-              <li>On GitHub, open <b>Settings → Developer settings → Fine-grained tokens</b> and press <b>Generate new token</b>.</li>
+              <li>On GitHub, open <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens</b> and press <b>Generate new token</b>.</li>
               <li>Under <b>Repository access</b>, pick <b>Only select repositories</b> and choose ENQOR.</li>
               <li>Under <b>Permissions</b>, set <b>Actions</b> to <b>Read and write</b>. Leave the rest alone.</li>
               <li>In Vercel, add it to ENQOR&rsquo;s environment variables as <code className="rounded bg-paper px-1">GITHUB_LISTS_TOKEN</code>, for Production, then redeploy.</li>
@@ -103,7 +104,7 @@ export default async function CrmLists() {
             <h2 className="h2">Add a list</h2>
             <span className="text-[13px] text-faint">Free. About a minute each, up to {RUNS_A_DAY} a day</span>
           </div>
-          <AddList kinds={KIND_OPTIONS} places={[{ value: "US", label: "All of the US" }, ...Object.entries(STATES).map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label))]} disabled={!ready || running.length > 0} />
+          <AddList kinds={KIND_OPTIONS} places={[{ value: "US", label: "All of the US" }, ...Object.entries(STATES).map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label))]} disabled={!ready || running.length > 0} running={running.length > 0} />
         </section>
 
         {running.map((l) => (
@@ -129,14 +130,14 @@ export default async function CrmLists() {
           <ul>
             {own ? (
               <li className="flex flex-wrap items-center gap-3 px-5 py-4 text-[14px]">
-                <span className="min-w-[220px] flex-1"><Link href="/crm/find" className="link text-ink">Heating and cooling, US</Link><span className="block text-[13px] text-faint">{n(own.total)} companies · {own.release.slice(0, 10)} · comes with the app</span></span>
+                <span className="min-w-[220px] flex-1"><Link href="/crm/find" className="link text-ink">Heating and cooling, US</Link><span className="block text-[13px] text-faint">{n(own.total)} companies · from {day(own.release)} · comes with the app</span></span>
               </li>
             ) : null}
             {kept.map((l) => (
               <li key={l.id} className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-4 text-[14px]">
                 <span className="min-w-[220px] flex-1">
                   <Link href={`/crm/find?list=${l.id}`} className="link text-ink">{listTitle(l)}</Link>
-                  <span className="block text-[13px] text-faint">{n(l.total ?? 0)} companies · {pct(l.counts?.phone ?? 0, l.total ?? 0)} with a phone · {(l.release ?? "").slice(0, 10)}</span>
+                  <span className="block text-[13px] text-faint">{n(l.total ?? 0)} companies · {pct(l.counts?.phone ?? 0, l.total ?? 0)} with a phone · from {day(l.release)}</span>
                 </span>
                 {ready && !running.length ? <RefreshList id={l.id} /> : null}
                 <Drop id={l.id} confirm={`Remove ${listTitle(l)}? Companies you already added to your CRM stay there.`}>Remove</Drop>
