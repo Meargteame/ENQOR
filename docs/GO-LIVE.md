@@ -62,7 +62,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 
 Optional spam check on the public form: set both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a free Cloudflare Turnstile widget for `www.enqor.site`). Leave them unset to keep it off. When it's on, website forms that post straight to `/api/enquiries` are refused, so those businesses embed the hosted form instead (Settings shows the snippet).
 
-Optional company finder for your sales CRM (`/crm/find`): sign up free at developer.tomtom.com (no card; 2,500 searches a day), copy the API key and set `TOMTOM_API_KEY`. (`GOOGLE_PLACES_API_KEY` also works and takes priority if set.) Leave both unset and the page explains how; the rest of `/crm` works without it.
+Company finder for your sales CRM (`/crm/find`): it searches the free company list in `data/hvac` (see the README there), so it needs no key. If `TOMTOM_API_KEY` is set (free sign-up at developer.tomtom.com, no card), companies only TomTom knows are added on top; without the list, the page uses TomTom alone. Emails, contact forms and pictures are read from each company's own website when you search.
 
 Optional Jobber connection: in the free Jobber Developer Center (developer.getjobber.com) create an app with callback URL `https://www.enqor.site/integrations/jobber/callback` and the scopes to read and write clients and requests, then set `JOBBER_CLIENT_ID` and `JOBBER_CLIENT_SECRET` (and optionally `JOBBER_API_VERSION`). Leave them unset to hide the Connect with Jobber button (businesses get the Zapier route instead). Housecall Pro needs nothing here: each business pastes its own API key.
 

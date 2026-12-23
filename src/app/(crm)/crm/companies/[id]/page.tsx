@@ -2,12 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { businessDetail, requireOperator } from "@/lib/ops";
 import { activitiesFor, getCompany, getSettings, listTemplates, orgOptions } from "@/lib/sales/data";
+import { linksFromNotes } from "@/lib/sales/contact";
 import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, localDate } from "@/lib/sales/model";
 import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
 import { deleteCompanyAction, findEmailAction, linkOrgAction, nextDateAction, noteAction, quickLogAction, updateCompanyAction } from "../../actions";
-import { ActivityItem, Avatar, PhoneLinks, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
+import { ActivityItem, CompanyPhoto, ContactLinkList, PhoneLink, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
 import { CompanyForm } from "../../_components/company-form";
 import { EmailBox, PilotForm, SetupList, StageForm } from "../../_components/company-client";
 
@@ -24,6 +25,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
   const [s, acts, templates, orgs] = await Promise.all([getSettings(), activitiesFor(id), listTemplates(), orgOptions()]);
   const biz = c.org_id ? await businessDetail(c.org_id).catch(() => null) : null;
   const today = localDate(new Date(), s.timezone);
+  const links = linksFromNotes(c.notes);
   const pilotDay = c.pilot_start ? Math.max(0, daysBetween(c.pilot_start, today)) + 1 : null;
   const showPilot = c.stage === "pilot" || c.stage === "paying" || !!c.pilot_start;
   const site = c.website ? (c.website.startsWith("http") ? c.website : `https://${c.website}`) : null;
@@ -34,7 +36,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
         crumb={<Link href="/crm/companies" className="link">Companies</Link>}
         title={
           <span className="flex items-center gap-3">
-            <Avatar name={c.name} size={40} />
+            <CompanyPhoto name={c.name} photo={links.photo} />
             <span className="min-w-0">{c.name}</span>
           </span>
         }
@@ -44,8 +46,10 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
             {c.owner_name ? <span>{c.owner_name}</span> : null}
             {c.city || c.state ? <span>{[c.city, c.state].filter(Boolean).join(", ")}</span> : null}
             {c.email ? <a className="link" href={`mailto:${c.email}`}>{c.email}</a> : null}
-            {c.phone ? <PhoneLinks phone={c.phone} /> : null}
+            {c.phone ? <PhoneLink phone={c.phone} /> : null}
             {site ? <a className="link" href={site} target="_blank" rel="noopener noreferrer">Website ↗</a> : null}
+            <ContactLinkList links={links} />
+            {links.open24 ? <Badge tone="info">Says 24/7</Badge> : null}
           </span>
         }
       />
@@ -73,11 +77,11 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
           </Panel>
 
           <Panel title="Email" aside={c.stage === "prospect" ? "First email" : "Follow-up"}>
-            {!c.email && c.website ? (
+            {c.website && (!c.email || !links.photo) ? (
               <form action={findEmailAction} className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
                 <input type="hidden" name="id" value={c.id} />
-                <span className="flex-1 text-[14px] text-muted">No email yet. ENQOR can look on their website.</span>
-                <SubmitButton pending="Searching their website…" className="btn-primary btn-sm">Find email</SubmitButton>
+                <span className="flex-1 text-[14px] text-muted">{c.email ? "ENQOR can look on their website for a picture and other ways to reach them." : links.form ? "No email yet, but they have a contact form (link at the top). ENQOR can look on their website again." : "No email yet. ENQOR can look on their website."}</span>
+                <SubmitButton pending="Searching their website…" className="btn-secondary btn-sm">Check their website</SubmitButton>
               </form>
             ) : null}
             <EmailBox c={c} templates={templates} settings={s} />

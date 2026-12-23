@@ -1,9 +1,12 @@
 /**
- * "Find companies": text search like "HVAC in Austin, TX". Uses Google Places API (New) when
- * GOOGLE_PLACES_API_KEY is set, otherwise TomTom Search (free plan, no card) when TOMTOM_API_KEY
- * is set. Neither returns email addresses: those come from the company's website.
+ * "Find companies": text search like "HVAC in Austin, TX". HVAC searches use the built-in company
+ * list (directory.ts, no key) and add whatever TomTom has on top when TOMTOM_API_KEY is set. Other
+ * trades, or a copy without the list, use Google Places (GOOGLE_PLACES_API_KEY) or TomTom alone.
+ * Pictures, contact forms and most emails come from each company's own website (website.ts).
  */
 import "server-only";
+import { phoneKey, siteHost } from "./contact";
+import { RADIUS_MILES, STATES, directoryInfo, resolvePlace, searchDirectory, type DirectoryHit } from "./directory";
 
 export type PlaceResult = {
   place_id: string;
@@ -15,11 +18,15 @@ export type PlaceResult = {
   rating: number | null;
   city: string | null;
   state: string | null;
+  email?: string | null;
+  facebook?: string | null;
+  instagram?: string | null;
+  miles?: number | null;
 };
 
 export const placesProvider = (): "google" | "tomtom" | null =>
   process.env.GOOGLE_PLACES_API_KEY ? "google" : process.env.TOMTOM_API_KEY ? "tomtom" : null;
-export const placesConfigured = () => placesProvider() !== null;
+export const placesConfigured = () => directoryInfo() !== null || placesProvider() !== null;
 
 type Raw = {
   id?: string;
@@ -51,9 +58,19 @@ export function mapPlace(p: Raw): PlaceResult | null {
   };
 }
 
-type Found = { results: PlaceResult[]; next: string | null; error?: string };
+export type SiteFilter = "any" | "with" | "without";
+type Found = { results: PlaceResult[]; next: string | null; error?: string; /** Known only with the built-in list. */ total?: number; place?: string; radius?: number | null };
 
-export async function searchPlaces(query: string, pageToken?: string): Promise<Found> {
+export async function searchPlaces(query: string, pageToken?: string, site: SiteFilter = "any", dir?: string): Promise<Found> {
+  const parsed = splitQuery(query.slice(0, 200));
+  if (directoryInfo(dir)) {
+    // "Phoenix, AZ" on its own means HVAC companies there.
+    const where = parsed.where ?? (resolvePlace(parsed.what, dir) ? parsed.what : null);
+    const what = parsed.where ? parsed.what : "";
+    if (!where) return { results: [], next: null, error: "Add a city, like “HVAC in Austin, TX”." };
+    if (isHvac(what) || !placesProvider()) return searchList(what, where, pageToken, site, dir);
+  }
+  if (!parsed.where && looksLikePlace(parsed.what)) query = `HVAC in ${parsed.what}`;
   const provider = placesProvider();
   if (provider === "tomtom") return searchTomTom(query, pageToken);
   if (!provider) return { results: [], next: null, error: "not-configured" };
@@ -118,12 +135,20 @@ export function splitQuery(q: string): { what: string; where: string | null } {
   return m ? { what: m[1].trim(), where: m[2].trim() } : { what: q.trim(), where: null };
 }
 
+/** "Austin, TX", "Austin TX" or a ZIP, for when there's no list to check it against. */
+export function looksLikePlace(q: string): boolean {
+  const t = q.trim();
+  const last = t.split(/[\s,]+/).slice(-1)[0]?.toUpperCase() ?? "";
+  return /^\d{5}$/.test(t) || (/[\s,]/.test(t) && !!STATES[last]) || Object.values(STATES).some((s) => t.toLowerCase().endsWith(s.toLowerCase()));
+}
+
 const PAGE = 50;
+const isHvac = (w: string) => !w.trim() || /^(hvac|a\/?c|ac|air ?conditioning|heating( and| &)? (cooling|air)|heating|cooling)( (company|companies|contractors?|services?|repair))?$/i.test(w.trim());
 const HVAC_TERMS = ["HVAC", "air conditioning", "heating and cooling", "heating and air", "AC repair", "furnace repair"];
 /** One search for most words; HVAC-type searches fan out to the names HVAC companies actually use. */
 export function searchTerms(what: string): string[] {
   const w = what.trim();
-  if (!w || /^(hvac|a\/?c|ac|air ?conditioning|heating( and| &)? (cooling|air)|heating|cooling)( (company|companies|contractors?|services?|repair))?$/i.test(w)) return HVAC_TERMS;
+  if (isHvac(w)) return HVAC_TERMS;
   return [w];
 }
 async function searchTomTom(query: string, pageToken?: string): Promise<Found> {
@@ -165,4 +190,62 @@ async function searchTomTom(query: string, pageToken?: string): Promise<Found> {
   } catch (e) {
     return { results: [], next: null, error: e instanceof Error ? e.message : "TomTom search failed." };
   }
+}
+
+// ---------------------------------------------------------------------------
+// The built-in list, with TomTom on top
+// ---------------------------------------------------------------------------
+export const LIST_PAGE = 24;
+const orNull = (s: string) => s || null;
+export function mapListed({ row: r, state, miles }: DirectoryHit): PlaceResult {
+  return {
+    place_id: `ov:${r[0]}`, name: r[1], address: [r[2], [state, r[3]].filter(Boolean).join(" ")].filter(Boolean).join(", "),
+    phone: phoneKey(r[6]) ? r[6].replace(/^\+?1?\D*(\d{3})\D*(\d{3})\D*(\d{4})$/, "($1) $2-$3") : orNull(r[6]),
+    website: orNull(r[7]), reviews: null, rating: null, city: orNull(r[2]), state, email: orNull(r[8]), facebook: orNull(r[9]), instagram: orNull(r[10]), miles,
+  };
+}
+
+/** One entry per company: the same phone, or the same name in the same city. Gaps are filled from the copy that's dropped. */
+export function mergePlaces(lists: PlaceResult[][]): PlaceResult[] {
+  const out: PlaceResult[] = [];
+  const seen = new Map<string, PlaceResult>();
+  for (const p of lists.flat()) {
+    const city = (p.city ?? "").toLowerCase();
+    const host = siteHost(p.website);
+    const keys = [p.place_id, phoneKey(p.phone), `${p.name.toLowerCase().replace(/[^a-z0-9]/g, "")}|${city}`, host && !/(facebook|yelp|google|angi|homeadvisor|business\.site)\b/.test(host) ? `${host}|${city}` : null].filter((k): k is string => !!k);
+    const same = keys.map((k) => seen.get(k)).find(Boolean);
+    if (same) {
+      for (const f of ["phone", "website", "email", "facebook", "instagram"] as const) same[f] ??= p[f] ?? null;
+      for (const k of keys) if (!seen.has(k)) seen.set(k, same);
+      continue;
+    }
+    const copy = { ...p };
+    out.push(copy);
+    for (const k of keys) seen.set(k, copy);
+  }
+  return out;
+}
+
+const extras = new Map<string, { at: number; results: PlaceResult[] }>();
+async function tomTomExtras(where: string): Promise<PlaceResult[]> {
+  if (!process.env.TOMTOM_API_KEY) return [];
+  const key = where.toLowerCase();
+  const hit = extras.get(key);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.results;
+  const { results, error } = await searchTomTom(`HVAC in ${where}`).catch((): Found => ({ results: [], next: null, error: "failed" }));
+  if (extras.size > 100) extras.clear();
+  if (!error) extras.set(key, { at: Date.now(), results });
+  return results;
+}
+
+async function searchList(what: string, where: string, pageToken: string | undefined, site: SiteFilter, dir?: string): Promise<Found> {
+  const place = resolvePlace(where, dir);
+  if (!place) return { results: [], next: null, error: `Couldn't find “${where}”. Check the spelling, add the state (“Austin, TX”), or try the nearest larger city.` };
+  const hvac = isHvac(what);
+  const listed = searchDirectory(place, hvac ? "" : what, dir).map(mapListed);
+  const more = hvac && place.at ? await tomTomExtras(where) : [];
+  const all = mergePlaces([listed, more]).filter((p) => site === "any" || (site === "with") === !!p.website);
+  const from = Math.max(0, Number(pageToken) || 0);
+  const next = from + LIST_PAGE < all.length ? String(from + LIST_PAGE) : null;
+  return { results: all.slice(from, from + LIST_PAGE), next, total: all.length, place: place.label, radius: place.at ? RADIUS_MILES : null };
 }

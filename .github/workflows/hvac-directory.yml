@@ -1,0 +1,44 @@
+# Rebuilds the list behind /crm/find from Overture's free monthly release. Only runs when started by hand.
+# The result goes to the branch data/hvac-refresh, never straight to main.
+name: HVAC company list
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Overture release
+        default: 2026-12-16.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install duckdb==2.0.1
+      - run: python3 scripts/test_build_hvac_directory.py
+      - run: python3 scripts/build-hvac-directory.py --release "$RELEASE"
+        env:
+          RELEASE: ${{ inputs.release }}
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B data/hvac-refresh
+          git add data/hvac
+          git diff --cached --quiet && exit 0
+          git commit -m "Refresh the HVAC company list"
+          git push --force origin data/hvac-refresh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # How many companies five cities give, and what share can be reached. Shown on the run's page.
+      - run: LIVE_FIND=1 npx vitest run tests/live-find.test.ts

@@ -44,3 +44,6 @@ next-env.d.ts
 
 # design tool scratch output
 /.taste-skill/
+
+# python
+__pycache__/
