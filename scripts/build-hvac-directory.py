@@ -156,6 +156,9 @@ def main():
     every = [d for i in states.values() for d in i]
     share = lambda k: f"{sum(1 for d in every if d[k]) * 100 // n}%"
     print(f"{index['total']} companies in {len(states)} states. Phone {share(6)}, website {share(7)}, email {share(8)}, Facebook {share(9)}.")
+    source = a.source or SOURCE.format(release=a.release)
+    for cat, k in db.execute(f"SELECT taxonomy.primary, count(*) FROM ({query(source).replace('SELECT id,', 'SELECT taxonomy, id,', 1)}) GROUP BY 1 ORDER BY 2 DESC LIMIT 15").fetchall():
+        print(f"  {k:>7} {cat}")
     if index["total"] < 1000 and not a.source:
         sys.exit("Far fewer than expected: check the release and the category names before using this.")
 
