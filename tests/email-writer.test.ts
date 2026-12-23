@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findFacts, ownerName, sameBusiness, townList } from "@/lib/sales/email-facts";
-import { aiPrompt, assembleEmail, checkOpening, openingFromFacts, shortName } from "@/lib/sales/email-writer";
+import { aiPrompt, aiSystemFor, assembleEmail, checkOpening, openingFromFacts, shortName } from "@/lib/sales/email-writer";
 import { pageText, readSiteText, storyLinks } from "@/lib/sales/website";
 
 vi.mock("node:dns/promises", () => ({ lookup: vi.fn(async () => [{ address: "93.184.216.34" }]) }));
@@ -168,5 +168,20 @@ describe("switches", () => {
     const body = JSON.parse(String(f.mock.calls[0][1].body));
     expect(body).toMatchObject({ model: "claude-haiku-5-5", output_config: { effort: "medium" } });
     expect(body).not.toHaveProperty("fallbacks");
+  });
+});
+
+describe("companies from another kind of list", () => {
+  const dentist = { ...north, name: "Lakeview Dental", source: "Find companies: Dentists" };
+  it("doesn't ask a dentist about furnaces, and tells the operator to check the page the link opens", () => {
+    for (const month of [1, 7]) {
+      const all = [findFacts([page("Welcome")]), findFacts([page("Open Monday to Friday 8:00 AM to 5:00 PM. 24/7 emergency service.")])].map((f) => openingFromFacts(dentist, f, month).opening).join(" ");
+      expect(all).not.toMatch(/heat|AC|out on jobs/);
+    }
+    const e = assembleEmail(dentist, openingFromFacts(dentist, { facts: [] }, 1), {}, me, "rules");
+    expect(e.notes[0]).toContain("Dentists list");
+    expect(aiSystemFor(dentist)).toContain('a list called "Dentists"');
+    expect(aiSystemFor(dentist)).not.toContain("heating and cooling company");
+    expect(aiSystemFor({ source: null })).toContain("heating and cooling company");
   });
 });

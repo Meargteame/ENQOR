@@ -5,7 +5,7 @@
  */
 import "server-only";
 import { phoneKey } from "./contact";
-import { STATES, cityKey, directoryInfo, readyOrder, resolvePlace } from "./directory";
+import { STATES, cityKey, directoryInfo, isAdded, memo, readyOrder, resolvePlace } from "./directory";
 import { isHvac, mapListed, placesNear, placesProvider, searchPlaces, splitQuery, type PlaceResult } from "./places";
 
 export const HAS = ["email", "phone", "website", "nosite", "facebook"] as const;
@@ -33,13 +33,7 @@ export function knownCheck(companies: Known[]): (p: Known) => boolean {
   };
 }
 
-const everyone = new Map<string, PlaceResult[]>();
-function everyCompany(dir?: string): PlaceResult[] {
-  const key = dir ?? "";
-  let all = everyone.get(key);
-  if (!all) everyone.set(key, (all = readyOrder(dir).map(mapListed)));
-  return all;
-}
+const everyCompany = (dir?: string): PlaceResult[] => memo(dir ?? "", "everyone", () => readyOrder(dir).map(mapListed));
 
 const TESTS: Record<Has, (p: PlaceResult) => boolean> = {
   email: (p) => !!p.email, phone: (p) => !!p.phone, website: (p) => !!p.website, nosite: (p) => !p.website, facebook: (p) => !!p.facebook,
@@ -77,7 +71,7 @@ export async function browse(f: Filters, dir?: string): Promise<Browse> {
     const parsed = splitQuery(q);
     const place = parsed.where ?? (resolvePlace(parsed.what, dir) ? parsed.what : null);
     const what = parsed.where ? parsed.what : "";
-    if (!isHvac(what) && placesProvider()) {
+    if (!isAdded(dir) && !isHvac(what) && placesProvider()) {
       // Another trade: the list doesn't have those, TomTom might. No counts for the whole of it.
       const r = await searchPlaces(q, String(from), "any", dir);
       return r.error ? none(r.error) : { results: r.results, next: r.next, total: r.results.length, counts: null, hidden: 0, where: "found" };
@@ -91,7 +85,7 @@ export async function browse(f: Filters, dir?: string): Promise<Browse> {
     const [city, cityState] = (f.city ?? "").split("|");
     const state = cityState || f.state;
     pool = state ? everyCompany(dir).filter((p) => p.state === state && (!city || cityKey(p.city ?? "") === city)) : everyCompany(dir);
-    where = city ? `in ${pool[0]?.city ?? city}, ${state}` : state ? `in ${STATES[state] ?? state}` : "in the US";
+    where = city ? `in ${pool[0]?.city ?? city}, ${state}` : state ? `in ${STATES[state] ?? state}` : `in ${directoryInfo(dir)?.where ?? "the US"}`;
   }
 
   const known = knownCheck(f.showKnown ? [] : (f.inCrm ?? []));

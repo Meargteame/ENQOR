@@ -19,6 +19,7 @@
   { "key": "towing", "label": "Towing", "trade": true, "categories": ["towing_service"], "name": "\\btowing\\b", "words": "tow|recovery|roadside" },
   { "key": "auto-repair", "label": "Auto repair", "trade": false, "categories": ["automotive_repair", "auto_body_shop"], "name": "\\bauto (repair|body)\\b", "words": "auto|car|repair|motor|garage|tire|brake" },
   { "key": "dentists", "label": "Dentists", "trade": false, "categories": ["dental_clinic", "general_dentistry", "cosmetic_dentistry", "pediatric_dentistry"], "name": null, "words": "dent|smile|ortho|tooth" },
+  { "key": "groomers", "label": "Pet groomers", "trade": false, "categories": ["pet_groomer"], "name": "\\b(pet|dog|cat) groom", "words": "groom|pet|dog|paw" },
   { "key": "vets", "label": "Vets", "trade": false, "categories": ["veterinarian"], "name": "\\bveterinar(y|ian)", "words": "vet|animal|pet" },
   { "key": "law-firms", "label": "Law firms", "trade": false, "categories": ["attorney_or_law_firm", "personal_injury_law", "divorce_and_family_law", "criminal_defense_law", "estate_planning_law", "immigration_law"], "name": null, "words": "law|legal|attorney|lawyer|counsel" }
 ]

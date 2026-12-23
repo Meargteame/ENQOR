@@ -6,7 +6,7 @@
  */
 import "server-only";
 import { phoneKey, siteHost } from "./contact";
-import { RADIUS_MILES, STATES, directoryInfo, resolvePlace, searchDirectory, type DirectoryHit } from "./directory";
+import { RADIUS_MILES, STATES, directoryInfo, isAdded, resolvePlace, searchDirectory, type DirectoryHit } from "./directory";
 
 export type PlaceResult = {
   place_id: string;
@@ -242,9 +242,11 @@ async function tomTomExtras(where: string): Promise<PlaceResult[]> {
 export async function placesNear(what: string, where: string, dir?: string): Promise<{ items: PlaceResult[]; place: string; radius: number | null } | { error: string }> {
   const place = resolvePlace(where, dir);
   if (!place) return { error: `Couldn't find “${where}”. Check the spelling, add the state (“Austin, TX”), or try the nearest larger city.` };
-  const hvac = isHvac(what);
-  const listed = searchDirectory(place, hvac ? "" : what, dir).map(mapListed);
-  const more = hvac && place.at ? await tomTomExtras(where) : [];
+  // "Plumbers in Austin" on the plumbers list means all of them, not only the ones called Plumbers.
+  const named = directoryInfo(dir)?.named;
+  const all = named ? !what || new RegExp(named, "i").test(what) : isHvac(what);
+  const listed = searchDirectory(place, all ? "" : what, dir).map(mapListed);
+  const more = all && !isAdded(dir) && place.at ? await tomTomExtras(where) : [];
   return { items: mergePlaces([listed, more]), place: place.label, radius: place.at ? RADIUS_MILES : null };
 }
 

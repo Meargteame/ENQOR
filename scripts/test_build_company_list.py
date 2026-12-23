@@ -63,7 +63,8 @@ with tempfile.TemporaryDirectory() as t:
     assert ids(tx) == {"p1", "p2"} and tx["index"]["total"] == 2 and tx["why"] is None, tx  # still out, though Texas has only five of them
     mail = {d[0]: d[8] for d in tx["states"]["TX"]}
     assert mail == {"p1": "bayouplumbing@gmail.com", "p2": ""}, mail
-    assert ids(made("word", "Dog groomings", "TX")) == {"g1"}
+    assert ids(made("word", "Dog groomers", "TX")) == {"g1"}
+    assert b.word_stems("Wedding photographers") == ["wedd", "photograph"] and b.word_stems("glass") == ["glass"]
     assert ids(made("dentists")) == {"d1"}  # "college" only rules out trades
     nothing = made("towing")
     assert nothing["why"] == "none" and nothing["states"] == {}, nothing

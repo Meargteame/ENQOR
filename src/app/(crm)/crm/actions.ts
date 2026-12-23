@@ -5,7 +5,7 @@ import { operatorEmails, requireOperator } from "@/lib/ops";
 import { sendEmail } from "@/lib/integrations/email";
 import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
-import { FOUND_SOURCE, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
+import { listSource, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
 import { readWebsite } from "@/lib/sales/website";
 import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
 
@@ -148,7 +148,7 @@ export async function logSentAction(id: string, kind: "email" | "followup", temp
 const PLACE_KEYS = ["place_id", "name", "phone", "website", "email", "city", "state", "reviews"] as const;
 function placeInput(v: Record<string, unknown>) {
   const link = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : null);
-  return cleanInput({ ...Object.fromEntries(PLACE_KEYS.map((k) => [k, v[k]])), source: FOUND_SOURCE, notes: notesFromLinks({ form: link("form"), whatsapp: link("whatsapp"), facebook: link("facebook"), instagram: link("instagram"), photo: link("photo"), open24: v.open24 === true }) });
+  return cleanInput({ ...Object.fromEntries(PLACE_KEYS.map((k) => [k, v[k]])), source: listSource(link("list")), tags: link("list"), notes: notesFromLinks({ form: link("form"), whatsapp: link("whatsapp"), facebook: link("facebook"), instagram: link("instagram"), photo: link("photo"), open24: v.open24 === true }) });
 }
 /**
  * Fills in email, phone, contact form, socials and picture from each company's own website, 6 at a

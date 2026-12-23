@@ -117,19 +117,20 @@ def kind_only(k):
     return f"({is_cat} OR (regexp_matches(lower(names.primary), '{k['name']}') AND NOT regexp_matches(coalesce(taxonomy.primary, ''), '{OTHER_TRADE}')))"
 
 
-def word_stem(word):
-    """'Dog groomers' -> 'dog groomer', so a plural finds the singular too."""
+def word_stems(word):
+    """'Dog groomers' -> ['dog', 'groom'], so "Paws Dog Grooming" counts too."""
     w = re.sub(r"\s+", " ", word.strip().lower())
     if not re.fullmatch(r"[a-z][a-z &-]{2,39}", w):
         sys.exit("--word takes 3 to 40 letters")
-    return w[:-1] if re.search(r"[^su]s$", w) and len(w) > 4 else w
+    stems = [p for p in re.split(r"[^a-z]+", w) if p and p not in ("and", "the", "of")]
+    stems = [re.sub(r"(?<=[a-z]{4})(ers?|ings?)$", "", re.sub(r"(?<=[^su])s$", "", p) if len(p) > 4 else p) for p in stems]
+    return stems or sys.exit("--word needs a word")
 
 
 def word_only(word):
-    """A business type that isn't in kinds.json: the word has to be in Overture's category, or start a word in the name."""
-    w = word_stem(word)
-    cat = re.sub(r"[^a-z]+", "_", w)
-    return f"(contains(coalesce(taxonomy.primary, ''), '{cat}') OR contains(coalesce(basic_category, ''), '{cat}') OR regexp_matches(lower(names.primary), '\\b{w}'))"
+    """A business type that isn't in kinds.json: every word has to start a word in the name, or in Overture's category."""
+    in_all = lambda text: " AND ".join(f"regexp_matches({text}, '(^|[^a-z]){w}')" for w in word_stems(word))
+    return f"""(({in_all("lower(names.primary)")}) OR ({in_all("coalesce(taxonomy.primary, '') || '_' || coalesce(basic_category, '')")}))"""
 
 
 def query(source, only=HVAC_ONLY):
@@ -210,7 +211,7 @@ def build(rows, out, release):
 def build_list(db, source, release, kind, word, place, path):
     """One list for the CRM, in one file. A list that can't be used is still written, with the reason, so the app can say why."""
     if kind == "word":
-        k = {"words": re.escape(word_stem(word)), "trade": False}
+        k = {"words": "|".join(word_stems(word)), "trade": False}
         only = word_only(word)
     else:
         k = next((k for k in json.load(open(KINDS)) if k["key"] == kind), None)
