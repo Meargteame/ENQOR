@@ -6,9 +6,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { linksFromNotes, mergeNotes, notesFromLinks, safeUrl, sameLead } from "@/lib/sales/contact";
-import { cityKey, miles, resolvePlace, searchDirectory, type DirectoryRow } from "@/lib/sales/directory";
+import { cityKey, looksRight, miles, resolvePlace, searchDirectory, type DirectoryRow } from "@/lib/sales/directory";
 import { pickEmail } from "@/lib/sales/emails";
-import { LIST_PAGE, mergePlaces, searchPlaces, type PlaceResult } from "@/lib/sales/places";
+import { LIST_PAGE, mergePlaces, readyCompanies, searchPlaces, type PlaceResult } from "@/lib/sales/places";
 
 vi.mock("node:dns/promises", () => ({ lookup: vi.fn(async (h: string) => [{ address: h === "inside.test" ? "10.0.0.5" : "93.184.216.34" }]) }));
 vi.mock("@/app/(crm)/crm/actions", () => ({ addAllPlacesAction: vi.fn(), addPlaceAction: vi.fn() }));
@@ -88,6 +88,38 @@ describe("search", () => {
     const p = (o: Partial<PlaceResult>): PlaceResult => ({ place_id: "x", name: "Cool Air", address: "", phone: null, website: null, reviews: null, rating: null, city: "Austin", state: "TX", ...o });
     expect(mergePlaces([[p({ place_id: "1", phone: "(512) 555-0100" })], [p({ place_id: "2", website: "https://coolair.com" })]])).toMatchObject([{ place_id: "1", phone: "(512) 555-0100", website: "https://coolair.com" }]);
     expect(mergePlaces([[p({ place_id: "1" }), p({ place_id: "2", city: "Dallas" })]])).toHaveLength(2);
+  });
+});
+
+describe("the ready list", () => {
+  it("opens on companies easiest to reach, with no search", () => {
+    const r = readyCompanies({}, dir);
+    expect(r.total).toBe(34);
+    expect(r.results).toHaveLength(LIST_PAGE);
+    expect(r.results[0].name).toBe("Prairie Air"); // the only one with an email
+    expect(readyCompanies({}, dir).results.map((p) => p.place_id)).toEqual(r.results.map((p) => p.place_id));
+  });
+  it("walks the whole list once, even while companies are being added", () => {
+    const first = readyCompanies({ state: "TX" }, dir);
+    const added = first.results.slice(0, 5).map((p) => ({ name: p.name, state: p.state, place_id: p.place_id, phone: p.phone }));
+    const second = readyCompanies({ state: "TX", from: Number(first.next), inCrm: added }, dir);
+    const seen = [...first.results, ...second.results].map((p) => p.place_id);
+    expect(new Set(seen).size).toBe(30);
+    expect(second.next).toBeNull();
+    expect(readyCompanies({ state: "TX", inCrm: added }, dir).total).toBe(25);
+  });
+  it("leaves out what's in the CRM by phone, email or name, and filters by website", () => {
+    const names = (inCrm: Parameters<typeof readyCompanies>[0]["inCrm"]) => readyCompanies({ state: "KS", inCrm }, dir).results.map((p) => p.name).sort();
+    expect(names([])).toEqual(["Far West HVAC", "Prairie Air"]);
+    expect(names([{ name: "x", phone: "+1 620-555-0103" }])).toEqual(["Prairie Air"]);
+    expect(names([{ name: "x", email: "INFO@prairieair.com" }])).toEqual(["Far West HVAC"]);
+    expect(names([{ name: "prairie air", state: "OH" }])).toEqual(["Far West HVAC", "Prairie Air"]);
+    expect(names([{ name: "prairie air", state: "KS" }])).toEqual(["Far West HVAC"]);
+    expect(readyCompanies({ state: "TX", site: "without" }, dir).total).toBe(10);
+  });
+  it("puts home heating and cooling ahead of other trades", () => {
+    for (const n of ["Cool Air HVAC", "Smith Heating & Cooling", "Bob's A/C", "Climate Wizards"]) expect(looksRight(n)).toBe(true);
+    for (const n of ["Air Duct Cleaning Mckinney", "Day & Nite Heating Oil", "Pride Services", "Commercial Air Systems"]) expect(looksRight(n)).toBe(false);
   });
 });
 

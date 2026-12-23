@@ -8,6 +8,7 @@ import "server-only";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { phoneKey, siteHost } from "./contact";
 
 /** id, name, city, zip, lat, lon, phone, website, email, facebook, instagram */
 export type DirectoryRow = [string, string, string, string, number, number, string, string, string, string, string];
@@ -79,6 +80,61 @@ export function miles(aLat: number, aLon: number, bLat: number, bLon: number): n
   return 7917.6 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+const reach = (r: DirectoryRow) => (r[8] ? 4 : 0) + (r[7] ? 3 : 0) + (r[6] ? 2 : 0) + (r[9] ? 1 : 0);
+/** Named for heating and cooling homes, not for duct cleaning, appliances, heating oil or big commercial jobs. */
+export const looksRight = (name: string) =>
+  /\b(hvac|heating|heat|cooling|cool|air|a\/?c|furnace|comfort|climate)\b/i.test(name) &&
+  !/\b(ducts?|vents?|chimney|appliances?|commercial|industrial|engineer\w*|controls?|insulation|auto\w*|fireplaces?|oil|fuels?|propane|marine|equipment|consult\w*|test(ing)?|balanc\w*|rentals?)\b/i.test(name);
+
+/** Same mix every time, so "More" never repeats or skips a company, but not all of Alaska first. */
+function shuffleKey(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+const ready = new Map<string, DirectoryHit[]>();
+/**
+ * The whole list, companies worth contacting first: local ones (one name, one website), named for
+ * heating and cooling, with an email, website and phone. The list doesn't say how many people a
+ * company has, so one location is the nearest sign of a small one.
+ */
+export function readyOrder(dir = defaultDir()): DirectoryHit[] {
+  const hit = ready.get(dir);
+  if (hit) return hit;
+  const all = Object.keys(directoryInfo(dir)?.states ?? {}).flatMap((state) => rowsFor(state, dir).map((row) => ({ row, state, miles: null })));
+  const names = new Map<string, number>(), hosts = new Map<string, number>();
+  const count = (m: Map<string, number>, k: string | null) => { if (k) m.set(k, (m.get(k) ?? 0) + 1); };
+  for (const { row } of all) { count(names, cityKey(row[1])); count(hosts, siteHost(row[7])); }
+  const scored = all.map((h) => {
+    const host = siteHost(h.row[7]);
+    const local = names.get(cityKey(h.row[1]))! < 3 && (!host || hosts.get(host) === 1);
+    return { h, score: (looksRight(h.row[1]) ? 20 : 0) + (local ? 10 : 0) + reach(h.row), mix: shuffleKey(h.row[0]) };
+  });
+  const out = scored.sort((a, b) => b.score - a.score || a.mix - b.mix).map((s) => s.h);
+  ready.set(dir, out);
+  return out;
+}
+
+export type Known = { place_id?: string | null; email?: string | null; phone?: string | null; name: string; state?: string | null };
+/** A quick "is it in the CRM?" for tens of thousands of rows; same rule as sameLead. */
+export function knownCheck(companies: Known[]): (h: DirectoryHit) => boolean {
+  const set = new Set<string>();
+  for (const c of companies) {
+    const name = c.name.trim().toLowerCase();
+    if (c.place_id) set.add(c.place_id);
+    if (c.email) set.add(c.email.toLowerCase());
+    const p = phoneKey(c.phone);
+    if (p) set.add(p);
+    set.add(`${name}|${c.state?.toUpperCase() ?? "*"}`);
+  }
+  return ({ row, state }) => {
+    const p = phoneKey(row[6]);
+    const name = row[1].trim().toLowerCase();
+    return set.has(`ov:${row[0]}`) || (!!row[8] && set.has(row[8].toLowerCase())) || (!!p && set.has(p)) || set.has(`${name}|${state}`) || set.has(`${name}|*`);
+  };
+}
+
 export const RADIUS_MILES = 25;
 export type DirectoryHit = { row: DirectoryRow; state: string; miles: number | null };
 /** Every listed company around a place, easiest to contact first. `what` narrows by name; empty means all. */
@@ -103,6 +159,5 @@ export function searchDirectory(place: Place, what = "", dir = defaultDir()): Di
       out.push({ row, state, miles: d });
     }
   }
-  const reach = (r: DirectoryRow) => (r[8] ? 4 : 0) + (r[7] ? 3 : 0) + (r[6] ? 2 : 0) + (r[9] ? 1 : 0);
-  return out.sort((a, b) => reach(b.row) - reach(a.row) || (a.miles ?? 0) - (b.miles ?? 0) || a.row[1].localeCompare(b.row[1]));
+  return out.sort((a, b) => Number(looksRight(b.row[1])) - Number(looksRight(a.row[1])) || reach(b.row) - reach(a.row) || (a.miles ?? 0) - (b.miles ?? 0) || a.row[1].localeCompare(b.row[1]));
 }

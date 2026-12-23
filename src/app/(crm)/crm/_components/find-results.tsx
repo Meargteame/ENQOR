@@ -63,7 +63,7 @@ export function FindResults({ rows: found, more, summary }: { rows: FindRow[]; m
     <div className="panel overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper/60 px-5 py-3 text-[13px] text-muted">
         <span aria-live="polite">
-          {summary} {withEmail} of these {rows.length} {withEmail === 1 ? "has" : "have"} an email{reading ? ", still reading their websites…" : "."}
+          {summary} {withEmail === rows.length && withEmail > 1 ? `All ${withEmail} shown have` : `${withEmail} of the ${rows.length} shown ${withEmail === 1 ? "has" : "have"}`} an email{reading ? ", still reading their websites…" : "."}
         </span>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <label className="flex items-center gap-1.5 text-ink"><input type="checkbox" checked={emailOnly} onChange={(e) => setEmailOnly(e.target.checked)} className="h-4 w-4 accent-[var(--color-ink)]" /> Has an email</label>
