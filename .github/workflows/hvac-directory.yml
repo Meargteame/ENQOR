@@ -9,9 +9,6 @@ on:
         description: Overture release
         default: 2026-12-16.0
         required: true
-  push: # temporary, for the first build only
-    branches: [feat/find-companies-directory]
-    paths: [scripts/build-hvac-directory.py]
 
 permissions:
   contents: write
@@ -29,7 +26,7 @@ jobs:
       - run: python3 scripts/test_build_hvac_directory.py
       - run: python3 scripts/build-hvac-directory.py --release "$RELEASE"
         env:
-          RELEASE: ${{ inputs.release || '2026-12-16.0' }}
+          RELEASE: ${{ inputs.release }}
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
