@@ -6,7 +6,7 @@
  */
 import "server-only";
 import { phoneKey, siteHost } from "./contact";
-import { RADIUS_MILES, STATES, directoryInfo, knownCheck, readyOrder, resolvePlace, searchDirectory, type DirectoryHit, type Known } from "./directory";
+import { RADIUS_MILES, STATES, directoryInfo, resolvePlace, searchDirectory, type DirectoryHit } from "./directory";
 
 export type PlaceResult = {
   place_id: string;
@@ -143,7 +143,7 @@ export function looksLikePlace(q: string): boolean {
 }
 
 const PAGE = 50;
-const isHvac = (w: string) => !w.trim() || /^(hvac|a\/?c|ac|air ?conditioning|heating( and| &)? (cooling|air)|heating|cooling)( (company|companies|contractors?|services?|repair))?$/i.test(w.trim());
+export const isHvac = (w: string) => !w.trim() || /^(hvac|a\/?c|ac|air ?conditioning|heating( and| &)? (cooling|air)|heating|cooling)( (company|companies|contractors?|services?|repair))?$/i.test(w.trim());
 const HVAC_TERMS = ["HVAC", "air conditioning", "heating and cooling", "heating and air", "AC repair", "furnace repair"];
 /** One search for most words; HVAC-type searches fan out to the names HVAC companies actually use. */
 export function searchTerms(what: string): string[] {
@@ -226,28 +226,6 @@ export function mergePlaces(lists: PlaceResult[][]): PlaceResult[] {
   return out;
 }
 
-/**
- * What the page opens on: companies not in the CRM yet, worth contacting first. `from` is a place in
- * the full order, so adding some to the CRM never makes "More" skip others.
- */
-export function readyCompanies(o: { state?: string | null; site?: SiteFilter; from?: number; inCrm?: Known[] }, dir?: string): Found {
-  const known = knownCheck(o.inCrm ?? []);
-  const from = Math.max(0, Math.floor(o.from ?? 0) || 0);
-  const results: PlaceResult[] = [];
-  let next: string | null = null;
-  let total = 0;
-  readyOrder(dir).forEach((h, i) => {
-    if (o.state && h.state !== o.state) return;
-    if (o.site && o.site !== "any" && (o.site === "with") !== !!h.row[7]) return;
-    if (known(h)) return;
-    total++;
-    if (i < from) return;
-    if (results.length < LIST_PAGE) results.push(mapListed(h));
-    else next ??= String(i);
-  });
-  return { results, next, total };
-}
-
 const extras = new Map<string, { at: number; results: PlaceResult[] }>();
 async function tomTomExtras(where: string): Promise<PlaceResult[]> {
   if (!process.env.TOMTOM_API_KEY) return [];
@@ -260,14 +238,21 @@ async function tomTomExtras(where: string): Promise<PlaceResult[]> {
   return results;
 }
 
-async function searchList(what: string, where: string, pageToken: string | undefined, site: SiteFilter, dir?: string): Promise<Found> {
+/** Every company around a place, or the reason there are none. */
+export async function placesNear(what: string, where: string, dir?: string): Promise<{ items: PlaceResult[]; place: string; radius: number | null } | { error: string }> {
   const place = resolvePlace(where, dir);
-  if (!place) return { results: [], next: null, error: `Couldn't find “${where}”. Check the spelling, add the state (“Austin, TX”), or try the nearest larger city.` };
+  if (!place) return { error: `Couldn't find “${where}”. Check the spelling, add the state (“Austin, TX”), or try the nearest larger city.` };
   const hvac = isHvac(what);
   const listed = searchDirectory(place, hvac ? "" : what, dir).map(mapListed);
   const more = hvac && place.at ? await tomTomExtras(where) : [];
-  const all = mergePlaces([listed, more]).filter((p) => site === "any" || (site === "with") === !!p.website);
+  return { items: mergePlaces([listed, more]), place: place.label, radius: place.at ? RADIUS_MILES : null };
+}
+
+async function searchList(what: string, where: string, pageToken: string | undefined, site: SiteFilter, dir?: string): Promise<Found> {
+  const near = await placesNear(what, where, dir);
+  if ("error" in near) return { results: [], next: null, error: near.error };
+  const all = near.items.filter((p) => site === "any" || (site === "with") === !!p.website);
   const from = Math.max(0, Number(pageToken) || 0);
   const next = from + LIST_PAGE < all.length ? String(from + LIST_PAGE) : null;
-  return { results: all.slice(from, from + LIST_PAGE), next, total: all.length, place: place.label, radius: place.at ? RADIUS_MILES : null };
+  return { results: all.slice(from, from + LIST_PAGE), next, total: all.length, place: near.place, radius: near.radius };
 }

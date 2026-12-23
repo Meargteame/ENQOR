@@ -8,7 +8,7 @@ import "server-only";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { phoneKey, siteHost } from "./contact";
+import { siteHost } from "./contact";
 
 /** id, name, city, zip, lat, lon, phone, website, email, facebook, instagram */
 export type DirectoryRow = [string, string, string, string, number, number, string, string, string, string, string];
@@ -114,25 +114,6 @@ export function readyOrder(dir = defaultDir()): DirectoryHit[] {
   const out = scored.sort((a, b) => b.score - a.score || a.mix - b.mix).map((s) => s.h);
   ready.set(dir, out);
   return out;
-}
-
-export type Known = { place_id?: string | null; email?: string | null; phone?: string | null; name: string; state?: string | null };
-/** A quick "is it in the CRM?" for tens of thousands of rows; same rule as sameLead. */
-export function knownCheck(companies: Known[]): (h: DirectoryHit) => boolean {
-  const set = new Set<string>();
-  for (const c of companies) {
-    const name = c.name.trim().toLowerCase();
-    if (c.place_id) set.add(c.place_id);
-    if (c.email) set.add(c.email.toLowerCase());
-    const p = phoneKey(c.phone);
-    if (p) set.add(p);
-    set.add(`${name}|${c.state?.toUpperCase() ?? "*"}`);
-  }
-  return ({ row, state }) => {
-    const p = phoneKey(row[6]);
-    const name = row[1].trim().toLowerCase();
-    return set.has(`ov:${row[0]}`) || (!!row[8] && set.has(row[8].toLowerCase())) || (!!p && set.has(p)) || set.has(`${name}|${state}`) || set.has(`${name}|*`);
-  };
 }
 
 export const RADIUS_MILES = 25;
