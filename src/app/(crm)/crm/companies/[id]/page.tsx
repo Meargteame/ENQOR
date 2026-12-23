@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { emailAiReady } from "@/lib/ai/claude";
 import { businessDetail, requireOperator } from "@/lib/ops";
 import { activitiesFor, getCompany, getSettings, listTemplates, orgOptions } from "@/lib/sales/data";
 import { linksFromNotes } from "@/lib/sales/contact";
@@ -10,10 +11,11 @@ import { SubmitButton } from "@/components/submit-button";
 import { deleteCompanyAction, findEmailAction, linkOrgAction, nextDateAction, noteAction, quickLogAction, updateCompanyAction } from "../../actions";
 import { ActivityItem, CompanyPhoto, ContactLinkList, PhoneLink, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
 import { CompanyForm } from "../../_components/company-form";
+import { EmailWriter } from "../../_components/email-writer";
 import { EmailBox, PilotForm, SetupList, StageForm } from "../../_components/company-client";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 export default async function CrmCompany({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ lose?: string }> }) {
   await requireOperator();
@@ -84,6 +86,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
                 <SubmitButton pending="Searching their website…" className="btn-secondary btn-sm">Check their website</SubmitButton>
               </form>
             ) : null}
+            {c.stage === "prospect" ? <EmailWriter c={{ id: c.id, email: c.email, website: c.website, stage: c.stage }} ai={emailAiReady()} missing={[!s.your_name && "your name", !s.address && "your mailing address"].filter((x): x is string => !!x)} /> : null}
             <EmailBox c={c} templates={templates} settings={s} />
           </Panel>
 

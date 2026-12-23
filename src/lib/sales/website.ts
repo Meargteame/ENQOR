@@ -186,15 +186,9 @@ export function readPage(html: string, url: string) {
   return { emails: extractEmails(html), phone: sitePhone(html), form: hasContactForm(html) ? url : null, ...socialLinks(html), photo: sitePhoto(html, url), open24: saysOpen24(html) };
 }
 
-const recent = new Map<string, { at: number; info: SiteInfo }>();
-const KEEP = 6 * 3600_000;
-/** Never throws. About 12 seconds at most; answers are kept for a few hours so adding a company is instant. */
-export async function readWebsite(website: string | null | undefined): Promise<SiteInfo> {
-  const start = safeUrl(website && !/^https?:\/\//i.test(website) ? `https://${website}` : website);
-  if (!start) return EMPTY;
-  const hit = recent.get(start);
-  if (hit && Date.now() - hit.at < KEEP) return hit.info;
-  const deadline = Date.now() + 12_000;
+type Page = { html: string; url: string };
+/** Opens a company's home page, and gives back a reader for the site's other pages under the same rules and time limit. */
+async function openSite(start: string, deadline: number): Promise<{ home: Page | null; page: (u: string) => Promise<Page | null>; why: Unread }> {
   const allowed = robotsCheck(deadline);
   let why: Unread = "down";
   const page = async (u: string) => {
@@ -210,6 +204,18 @@ export async function readWebsite(website: string | null | undefined): Promise<S
     if (other.hostname.split(".").length === 2) other.hostname = `www.${other.hostname}`;
     home = await page(other.toString());
   }
+  return { home, page, why };
+}
+
+const recent = new Map<string, { at: number; info: SiteInfo }>();
+const KEEP = 6 * 3600_000;
+/** Never throws. About 12 seconds at most; answers are kept for a few hours so adding a company is instant. */
+export async function readWebsite(website: string | null | undefined): Promise<SiteInfo> {
+  const start = safeUrl(website && !/^https?:\/\//i.test(website) ? `https://${website}` : website);
+  if (!start) return EMPTY;
+  const hit = recent.get(start);
+  if (hit && Date.now() - hit.at < KEEP) return hit.info;
+  const { home, page, why } = await openSite(start, Date.now() + 12_000);
   const info: SiteInfo = { ...EMPTY, why: home ? null : why };
   if (home) {
     info.ok = true;
@@ -233,6 +239,55 @@ export async function readWebsite(website: string | null | undefined): Promise<S
   if (recent.size > 500) recent.delete(recent.keys().next().value!);
   recent.set(start, { at: Date.now(), info });
   return info;
+}
+const ENTITY: Record<string, string> = { amp: "&", nbsp: " ", quot: '"', apos: "'", lt: "<", gt: ">", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™", hellip: "…" };
+/** What a visitor reads, one line per block. No scripts, styles, comments or form values. */
+export function pageText(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|template|svg|head|select|textarea)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<\/?(?:p|div|li|ul|ol|h[1-6]|br|tr|td|th|dt|dd|table|section|article|header|footer|nav|main|aside|address|button|form|hr|figure|figcaption|blockquote)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&(?:#(\d{1,6})|#x([0-9a-f]{1,5})|([a-z]+));/gi, (m, d, h, n) => {
+      const code = d ? Number(d) : h ? parseInt(h, 16) : 0;
+      return n ? ENTITY[n.toLowerCase()] ?? " " : code > 31 && code < 0x110000 ? String.fromCodePoint(code) : " ";
+    })
+    .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+}
+
+/** Pages where a company says who it is and when it's open, the most useful first. Same site only. */
+export function storyLinks(html: string, base: string): string[] {
+  const out = new Map<string, number>();
+  for (const h of hrefs(html)) {
+    if (/^(mailto|tel|javascript):/i.test(h)) continue;
+    try {
+      const u = new URL(h, base);
+      u.hash = "";
+      const p = u.pathname;
+      const rank = /contact|hours/i.test(p) ? 0 : /about|who-we-are/i.test(p) ? 1 : /team|staff|history|our-story/i.test(p) ? 2 : /service-?area|areas|locations?\b/i.test(p) ? 3 : -1;
+      if (rank < 0 || siteHost(u.toString()) !== siteHost(base) || u.toString() === base || /\.(pdf|jpe?g|png|webp|docx?)$/i.test(p)) continue;
+      if (!out.has(u.toString())) out.set(u.toString(), rank);
+    } catch { /* not a link */ }
+  }
+  // One of each kind before a second of any: a site can have ten "about" pages.
+  const byRank = [0, 1, 2, 3].map((r) => [...out].filter(([, x]) => x === r).map(([u]) => u));
+  return [...byRank.map((l) => l[0]), ...byRank.map((l) => l[1])].filter((u): u is string => !!u).slice(0, 4);
+}
+
+export type SitePage = { url: string; text: string };
+export type SiteText = { ok: boolean; why: Unread | null; pages: SitePage[]; movedTo: string | null };
+const MAX_TEXT = 12_000;
+/** The words on a company's home page and up to four pages about them. Never throws; about 14 seconds at most. */
+export async function readSiteText(website: string | null | undefined): Promise<SiteText> {
+  const start = safeUrl(website && !/^https?:\/\//i.test(website) ? `https://${website}` : website);
+  if (!start) return { ok: false, why: null, pages: [], movedTo: null };
+  const { home, page, why } = await openSite(start, Date.now() + 14_000);
+  if (!home) return { ok: false, why, pages: [], movedTo: null };
+  const more = await Promise.all(storyLinks(home.html, home.url).map(page));
+  const pages = [home, ...more.filter((p): p is Page => !!p)].map((p) => ({ url: p.url, text: pageText(p.html).slice(0, MAX_TEXT) }));
+  // A listing can lead to another company's site after a sale or a closure.
+  const host = siteHost(home.url);
+  return { ok: true, why: null, pages, movedTo: host !== siteHost(start) ? host : null };
 }
 export async function findEmailOnWebsite(website: string | null): Promise<string | null> {
   return (await readWebsite(website)).email;
