@@ -26,12 +26,12 @@ export function combine(p: PlaceResult, s: Seen) {
 }
 
 /** What gets saved. `read` says the website was already read here, so adding doesn't have to do it again. */
-export function toAdd({ p, site, email, phone, links }: { p: PlaceResult; site: Seen } & ReturnType<typeof combine>) {
-  return { place_id: p.place_id, name: p.name, phone, website: p.website, email, city: p.city, state: p.state, reviews: p.reviews, ...links, read: !!site && site !== "reading" && site.ok };
+export function toAdd({ p, site, email, phone, links }: { p: PlaceResult; site: Seen } & ReturnType<typeof combine>, list?: string) {
+  return { ...(list ? { list } : {}), place_id: p.place_id, name: p.name, phone, website: p.website, email, city: p.city, state: p.state, reviews: p.reviews, ...links, read: !!site && site !== "reading" && site.ok };
 }
 
 /** Results that fill themselves in: each website is read in the background, a few at a time. */
-export function FindResults({ rows: found, more, summary, size = 24 }: { rows: FindRow[]; more: string | null; summary: string; size?: number }) {
+export function FindResults({ rows: found, more, summary, size = 24, list }: { rows: FindRow[]; more: string | null; summary: string; size?: number; /** What these companies are, when they come from a list added in the app. */ list?: string }) {
   const [sites, setSites] = useState<Record<string, Seen>>({});
   const [must, setMust] = useState<Check[]>([]);
   // TomTom alone can return hundreds at once: show, and read the websites of, one screenful at a time.
@@ -78,7 +78,7 @@ export function FindResults({ rows: found, more, summary, size = 24 }: { rows: F
           ))}
           {fresh.length > 1 ? (
             <form action={addAllPlacesAction}>
-              <input type="hidden" name="places" value={JSON.stringify(fresh.map((r) => toAdd(r)))} />
+              <input type="hidden" name="places" value={JSON.stringify(fresh.map((r) => toAdd(r, list)))} />
               <SubmitButton pending="Adding…" className="btn-primary btn-sm">Add these {fresh.length}</SubmitButton>
             </form>
           ) : null}
@@ -113,7 +113,7 @@ export function FindResults({ rows: found, more, summary, size = 24 }: { rows: F
                 <Link href={`/crm/companies/${p.have}`} className="btn-secondary btn-sm">In CRM ✓</Link>
               ) : (
                 <form action={addAllPlacesAction}>
-                  <input type="hidden" name="places" value={JSON.stringify([toAdd({ p, site, email, phone, links })])} />
+                  <input type="hidden" name="places" value={JSON.stringify([toAdd({ p, site, email, phone, links }, list)])} />
                   <SubmitButton pending="Adding…" className="btn-primary btn-sm">Add</SubmitButton>
                 </form>
               )}

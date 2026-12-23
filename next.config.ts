@@ -49,7 +49,7 @@ const nextConfig: NextConfig = {
   // (e.g. NEXT_DIST_DIR=.next-b npx next build && NEXT_DIST_DIR=.next-b npx next start -p 4001).
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // The company list for /crm/find is read from disk, so it has to be sent along with that page.
-  outputFileTracingIncludes: { "/crm/find": ["./data/hvac/**/*"] },
+  outputFileTracingIncludes: { "/crm/find": ["./data/hvac/**/*"], "/crm/find/lists": ["./data/hvac/index.json.gz"] },
   async headers() {
     return [
       {

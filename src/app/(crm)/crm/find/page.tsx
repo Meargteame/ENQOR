@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireOperator } from "@/lib/ops";
 import { listCompanies } from "@/lib/sales/data";
 import { sameLead } from "@/lib/sales/contact";
+import { allLists, listPlace, listTitle } from "@/lib/sales/lists";
 import { HAS, SIZES, SORTS, browse, cityOptions, stateOptions, type Browse, type Has, type PlaceOption } from "@/lib/sales/browse";
 import { directoryInfo } from "@/lib/sales/directory";
 import { placesConfigured, searchPlaces } from "@/lib/sales/places";
@@ -22,7 +23,12 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
   await requireOperator();
   const raw = await searchParams;
   const get = (k: string) => (typeof raw[k] === "string" ? (raw[k] as string).trim() : "");
-  const list = directoryInfo();
+  // Lists added in the app sit next to the heating and cooling one. If they can't be read just now, that one still works.
+  const lists = (await allLists().catch(() => [])).filter((l) => l.status === "kept");
+  const added = lists.find((l) => l.id === get("list")) ?? null;
+  const dir = added ? await listPlace(added).catch(() => null) : null;
+  const gone = !!get("list") && !dir;
+  const list = directoryInfo(dir ?? undefined);
   const q = get("q").slice(0, 120);
   const city = !q && list?.cities[get("city")] ? get("city") : "";
   const state = q ? "" : city ? city.split("|")[1] : list?.states[get("state")] ? get("state") : "";
@@ -36,14 +42,14 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
   // Ones added in the last half hour stay in view as "In CRM", so the list doesn't shift under you.
   const settled = existing.filter((c) => Date.now() - Date.parse(c.created_at) > 30 * 60_000);
   let res: Browse | null = null;
-  if (list) res = await browse({ q, state, city, has, sort, size, from: Number(page) || 0, inCrm: settled, showKnown });
+  if (list) res = await browse({ q, state, city, has, sort, size, from: Number(page) || 0, inCrm: settled, showKnown }, dir ?? undefined);
   else if (placesConfigured() && q) {
     const r = await searchPlaces(q, page);
     res = { results: r.results, next: r.next, total: r.results.length, counts: null, hidden: 0, where: "found", error: r.error };
   }
   const rows = (res?.results ?? []).map((p) => ({ ...p, have: existing.find((c) => sameLead(c, p))?.id ?? null }));
 
-  const now: Params = { q, state: city ? "" : state, city, has: has.join(","), sort: sort === "reach" ? "" : sort, show: size === SIZES[0] ? "" : String(size), crm: showKnown ? "1" : "" };
+  const now: Params = { list: dir && added ? added.id : "", q, state: city ? "" : state, city, has: has.join(","), sort: sort === "reach" ? "" : sort, show: size === SIZES[0] ? "" : String(size), crm: showKnown ? "1" : "" };
   const href = (change: Params) => {
     const u = new URLSearchParams(Object.entries({ ...now, ...change }).filter((e): e is [string, string] => !!e[1]));
     return `${PATH}${u.size ? `?${u}` : ""}`;
@@ -53,7 +59,27 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
 
   return (
     <>
-      <PageHeader title="Find companies" finding="US heating and cooling companies ready to contact, with how to reach each one. Add the ones you like in one click." />
+      <PageHeader
+        title="Find companies"
+        finding={`${dir && added ? listTitle(added).replace(/, US$/, " in the US").replace(/, /, " in ") : "US heating and cooling companies"} ready to contact, with how to reach each one. Add the ones you like in one click.`}
+        actions={
+          <>
+            {lists.length ? (
+              <FilterMenu
+                name="list"
+                label=""
+                aria="List"
+                className="w-[260px]"
+                value={dir && added ? added.id : ""}
+                keep={{ has: has.join(","), show: now.show, crm: now.crm }}
+                options={[{ value: "", label: `Heating and cooling, US (${num(directoryInfo()?.total ?? 0)})` }, ...lists.map((l) => ({ value: l.id, label: `${listTitle(l)} (${num(l.total ?? 0)})` }))]}
+              />
+            ) : null}
+            <Link href="/crm/find/lists" className="btn-secondary">{lists.length ? "Your lists" : "Add a list"}</Link>
+          </>
+        }
+      />
+      {gone ? <p className="mb-5 rounded-lg bg-warning-bg px-4 py-3 text-[14px] text-warning" role="status">That list couldn&rsquo;t be opened, so this is the heating and cooling one. It may have been removed. <Link href="/crm/find/lists" className="underline">See your lists</Link></p> : null}
       {!placesConfigured() ? (
         <div className="card max-w-[680px]">
           <h2 className="h2">The company list isn&rsquo;t on this copy yet</h2>
@@ -64,8 +90,8 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
           <div className="mb-5 grid grid-cols-2 items-end gap-3 lg:grid-cols-[180px_220px_minmax(0,1fr)_170px_110px]">
             {list ? (
               <>
-                <FilterMenu name="state" label="State" value={state} keep={keep("q", "state", "city")} options={withCounts("All states", stateOptions())} />
-                <FilterMenu name="city" label="City" value={city} keep={{ ...keep("q", "city"), state }} options={withCounts(state ? "All cities" : "Biggest cities", cityOptions(state || undefined, city || undefined))} />
+                <FilterMenu name="state" label="State" value={state} keep={keep("q", "state", "city")} options={withCounts("All states", stateOptions(dir ?? undefined))} />
+                <FilterMenu name="city" label="City" value={city} keep={{ ...keep("q", "city"), state }} options={withCounts(state ? "All cities" : "Biggest cities", cityOptions(state || undefined, city || undefined, dir ?? undefined))} />
               </>
             ) : null}
             <form className="col-span-2 lg:col-span-1" role="search">
@@ -93,6 +119,7 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
               key={href({ page })}
               rows={rows}
               size={size}
+              list={dir && added ? added.label : undefined}
               more={res.next ? href({ page: res.next }) : null}
               summary={`${num(res.total)} ${res.total === 1 ? "company" : "companies"} ${res.where}${has.length ? " with what you picked" : ""}.`}
             />
@@ -101,7 +128,7 @@ export default async function CrmFind({ searchParams }: { searchParams: Promise<
           )}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
             {page ? <Link href={href({})} className="link">Back to the start</Link> : null}
-            {filtered ? <Link href={PATH} className="link">Clear all filters</Link> : null}
+            {filtered ? <Link href={now.list ? `${PATH}?list=${now.list}` : PATH} className="link">Clear all filters</Link> : null}
             {res && (res.hidden || showKnown) ? <Link href={href({ crm: showKnown ? "" : "1" })} className="link">{showKnown ? "Leave out ones in my CRM" : `Show the ${num(res.hidden)} already in my CRM too`}</Link> : null}
           </div>
           <p className="mt-3 text-[13px] text-faint">

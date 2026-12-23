@@ -3,7 +3,7 @@ import { AiError, askForEmail, emailAiReady } from "@/lib/ai/claude";
 import { requireOperator } from "@/lib/ops";
 import { getCompany, getSettings } from "@/lib/sales/data";
 import { findFacts, sameBusiness } from "@/lib/sales/email-facts";
-import { AI_SCHEMA, AI_SYSTEM, aiPrompt, assembleEmail, checkOpening, openingFromFacts, type WrittenEmail } from "@/lib/sales/email-writer";
+import { AI_SCHEMA, aiPrompt, aiSystemFor, assembleEmail, checkOpening, openingFromFacts, type WrittenEmail } from "@/lib/sales/email-writer";
 import { localDate } from "@/lib/sales/model";
 import { readSiteText, type SiteText } from "@/lib/sales/website";
 
@@ -32,7 +32,7 @@ export async function writeEmailAction(id: string, withAi: boolean): Promise<Wri
   let opening: ReturnType<typeof checkOpening> = null;
   let problem = "The AI's version said something that isn't on their website, so this one was built from the facts instead.";
   try {
-    opening = checkOpening(await askForEmail({ system: AI_SYSTEM, user: aiPrompt(c, site.pages), schema: AI_SCHEMA }), c, site.pages);
+    opening = checkOpening(await askForEmail({ system: aiSystemFor(c), user: aiPrompt(c, site.pages), schema: AI_SCHEMA }), c, site.pages);
   } catch (e) {
     if (!(e instanceof AiError)) throw e;
     problem = "The AI didn't answer, so this one was built from the facts on their website.";

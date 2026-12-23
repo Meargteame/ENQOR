@@ -6,12 +6,12 @@ const n = (x: number) => x.toLocaleString("en-US");
 export type Params = Record<string, string | undefined>;
 
 /** One menu that applies as soon as something is picked, keeping the other filters. */
-export function FilterMenu({ name, label, value, options, keep, className = "" }: { name: string; label: string; value: string; options: Array<{ value: string; label: string }>; keep: Params; className?: string }) {
+export function FilterMenu({ name, label, value, options, keep, className = "", aria = label }: { name: string; label: string; /** Its name for screen readers when there's no visible label. */ aria?: string; value: string; options: Array<{ value: string; label: string }>; keep: Params; className?: string }) {
   return (
     <form className={className}>
-      <span className="label">{label}</span>
+      {label ? <span className="label">{label}</span> : null}
       {Object.entries(keep).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null))}
-      <Select key={value} name={name} defaultValue={value} options={options} submitOnChange aria-label={label} />
+      <Select key={value} name={name} defaultValue={value} options={options} submitOnChange aria-label={aria} />
     </form>
   );
 }
