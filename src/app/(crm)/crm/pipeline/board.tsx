@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useOptimistic, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { STAGES, STAGE_LABEL, dueState, type Stage } from "@/lib/sales/model";
+import { PIPELINE_STAGES, STAGE_LABEL, dueState, type Stage } from "@/lib/sales/model";
 import { money } from "@/components/ui";
 import { moveStageAction } from "../actions";
 import { StageBadge, fmtDay } from "../_components/bits";
@@ -28,8 +28,8 @@ export function Board({ companies, today }: { companies: Card[]; today: string }
 
   return (
     <div className={`-mx-4 overflow-x-auto px-4 pb-3 sm:mx-0 sm:px-0 ${pending ? "cursor-progress" : ""}`}>
-      <div className="grid min-w-max auto-cols-[248px] grid-flow-col gap-3">
-        {STAGES.map((st) => {
+      <div className="grid min-w-max auto-cols-[248px] grid-flow-col gap-3 lg:min-w-0 lg:auto-cols-[minmax(152px,1fr)] lg:gap-2">
+        {PIPELINE_STAGES.map((st) => {
           const list = cards.filter((c) => c.stage === st).sort((a, b) => (a.next_date ?? "9").localeCompare(b.next_date ?? "9"));
           return (
             <section
@@ -52,9 +52,9 @@ export function Board({ companies, today }: { companies: Card[]; today: string }
                     href={`/crm/companies/${c.id}`}
                     draggable
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", c.id)}
-                    className="wait-card block cursor-grab px-3.5 py-3 transition-shadow hover:shadow-[0_0_0_1px_var(--color-control)] active:cursor-grabbing"
+                    className="wait-card block cursor-grab px-3 py-3 transition-shadow hover:shadow-[0_0_0_1px_var(--color-control)] active:cursor-grabbing"
                   >
-                    <span className="block truncate text-[14px] text-ink" style={{ fontWeight: 500 }}>{c.name}</span>
+                    <span className="line-clamp-2 text-[14px] leading-5 text-ink" style={{ fontWeight: 500 }}>{c.name}</span>
                     <span className="block truncate text-[12px] text-faint">{[c.owner_name, c.city].filter(Boolean).join(" · ") || "—"}</span>
                     {d ? (
                       <span className={`mt-1.5 block text-[12px] ${d === "late" ? "text-negative" : d === "today" ? "text-warning" : "text-muted"}`} style={{ fontWeight: 500 }}>

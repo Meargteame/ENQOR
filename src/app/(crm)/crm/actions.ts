@@ -200,9 +200,11 @@ export async function reopenFormAction(fd: FormData) {
 export async function deleteCompanyAction(fd: FormData) {
   await requireOperator();
   const id = str(fd, "id");
-  if (isId(id)) await data.deleteCompany(id);
+  const c = await data.getCompany(id);
+  if (c) await data.deleteCompany(id);
   done();
-  redirect("/crm/companies");
+  // Back to the list it was on.
+  redirect(c && c.stage !== "prospect" ? "/crm/pipeline" : "/crm/companies");
 }
 
 /** "I sent it" from the email box: logs the right kind of email with the template's name. */

@@ -1,7 +1,7 @@
 import { requireUser } from "@/lib/auth";
 import { isOperator } from "@/lib/ops";
 import { listCompanies } from "@/lib/sales/data";
-import { STAGE_LABEL } from "@/lib/sales/model";
+import { STAGE_LABEL, isStage } from "@/lib/sales/model";
 
 export const dynamic = "force-dynamic";
 
@@ -14,16 +14,18 @@ function cell(v: unknown): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-export async function GET() {
+/** Every company, or only one stage with ?stage= (Companies exports just the list it shows). */
+export async function GET(req: Request) {
   const user = await requireUser();
   if (!isOperator(user.email)) return new Response("Not found", { status: 404 });
-  const rows = await listCompanies();
+  const stage = new URL(req.url).searchParams.get("stage");
+  const rows = (await listCompanies()).filter((c) => !isStage(stage) || c.stage === stage);
   const lines = [COLS.join(","), ...rows.map((c) => COLS.map((k) => cell(k === "stage" ? STAGE_LABEL[c.stage] : c[k])).join(","))];
   const day = new Date().toISOString().slice(0, 10);
   return new Response("\uFEFF" + lines.join("\r\n"), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="enqor-crm-${day}.csv"`,
+      "Content-Disposition": `attachment; filename="enqor-${stage === "prospect" ? "to-contact" : "crm"}-${day}.csv"`,
       "Cache-Control": "no-store",
     },
   });
