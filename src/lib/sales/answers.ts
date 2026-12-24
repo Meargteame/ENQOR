@@ -54,7 +54,7 @@ export function ownWords(text: string): string {
 }
 
 const STOP = /\b(unsubscribe|(remove|take) (me|us|my|our)\b[^.\n]{0,40}\b(off|from|list)|remove (me|us)( please)?[.!]*$|stop (emailing|e-mailing|contacting|messaging)|stop sending (me |us )?(these |this |any )?(e-?mails?|messages?|spam)|(don'?t|do not|never) (e-?mail|contact|message|write( to)?) (me|us|again|this)|no more e-?mails?)\b/im;
-const PLAIN_NO = /^((hi|hello|hey)\b[^\n]{0,30}\n+)?(nope?[.!]*(\n|$)|no,? thank(s| you)|not interested|(we|i)('re| are|'m| am) (not interested|all set)|(we|i)('ll| will) pass)\b?/i;
+const PLAIN_NO = /^((hi|hello|hey)\b[^\n]{0,30}\n+)?(no(pe)?[.!]*(\n|$)|no,? thank(s| you)|not interested|(we|i)('re| are|'m| am) (not interested|all set)|(we|i)('ll| will) pass)/i;
 const HEDGE = /\?|\b(but|maybe|later|right now|at (this|the) (time|moment)|yet|however|unless|until|next (week|month|year)|call me)\b/i;
 export type Reading = "no" | "maybe" | "answer";
 /** `no` only when it can't be read another way. `maybe` is put to the operator. */
