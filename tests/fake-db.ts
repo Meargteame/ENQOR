@@ -44,6 +44,7 @@ const UNIQUE: Record<string, string[][]> = {
   opt_outs: [["org_id", "phone", "channel"]],
   organizations: [["sms_number"], ["public_key"]],
   memberships: [["org_id", "user_id"]],
+  sales_settings: [["id"]],
 };
 
 export class FakeDb {
@@ -127,7 +128,8 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
   private payload: Row | Row[] | null = null;
   private opts: Row = {};
   private returning = false;
-  private orderBy: { col: string; asc: boolean } | null = null;
+  private orderBy: Array<{ col: string; asc: boolean }> = [];
+  private span: [number, number] | null = null;
   private max: number | null = null;
   private mode: "many" | "single" | "maybe" = "many";
   private countHead = false;
@@ -174,7 +176,8 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
     this.filters.push((r) => parts.some((p) => r[p.col] === p.val));
     return this;
   }
-  order(col: string, o?: { ascending?: boolean }) { this.orderBy = { col, asc: o?.ascending ?? true }; return this; }
+  order(col: string, o?: { ascending?: boolean }) { this.orderBy.push({ col, asc: o?.ascending ?? true }); return this; }
+  range(from: number, to: number) { this.span = [from, to]; return this; }
   limit(n: number) { this.max = n; return this; }
   single() { this.mode = "single"; return this; }
   maybeSingle() { this.mode = "maybe"; return this; }
@@ -223,10 +226,10 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
     }
 
     if (this.op !== "select" && !this.returning) return { data: null, error: null };
-    if (this.orderBy) {
-      const { col, asc } = this.orderBy;
-      out = [...out].sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * (asc ? 1 : -1));
-    }
+    for (const { col, asc } of [...this.orderBy].reverse()) out = [...out].sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * (asc ? 1 : -1));
+    if (this.span) out = out.slice(this.span[0], this.span[1] + 1);
+    // Supabase never returns more than this, whatever the limit says.
+    if (this.table.startsWith("sales_")) out = out.slice(0, 1000);
     if (this.max !== null) out = out.slice(0, this.max);
     if (this.countHead) return { data: null, error: null, count: out.length };
     const copy = out.map((r) => ({ ...r }));

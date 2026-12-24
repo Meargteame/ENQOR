@@ -275,19 +275,20 @@ export function storyLinks(html: string, base: string): string[] {
 }
 
 export type SitePage = { url: string; text: string };
-export type SiteText = { ok: boolean; why: Unread | null; pages: SitePage[]; movedTo: string | null };
+export type SiteText = { ok: boolean; why: Unread | null; pages: SitePage[]; movedTo: string | null; /** The address they publish, from the same pages. */ email: string | null };
 const MAX_TEXT = 12_000;
 /** The words on a company's home page and up to four pages about them. Never throws; about 14 seconds at most. */
 export async function readSiteText(website: string | null | undefined): Promise<SiteText> {
   const start = safeUrl(website && !/^https?:\/\//i.test(website) ? `https://${website}` : website);
-  if (!start) return { ok: false, why: null, pages: [], movedTo: null };
+  if (!start) return { ok: false, why: null, pages: [], movedTo: null, email: null };
   const { home, page, why } = await openSite(start, Date.now() + 14_000);
-  if (!home) return { ok: false, why, pages: [], movedTo: null };
+  if (!home) return { ok: false, why, pages: [], movedTo: null, email: null };
   const more = await Promise.all(storyLinks(home.html, home.url).map(page));
-  const pages = [home, ...more.filter((p): p is Page => !!p)].map((p) => ({ url: p.url, text: pageText(p.html).slice(0, MAX_TEXT) }));
+  const read = [home, ...more.filter((p): p is Page => !!p)];
+  const pages = read.map((p) => ({ url: p.url, text: pageText(p.html).slice(0, MAX_TEXT) }));
   // A listing can lead to another company's site after a sale or a closure.
   const host = siteHost(home.url);
-  return { ok: true, why: null, pages, movedTo: host !== siteHost(start) ? host : null };
+  return { ok: true, why: null, pages, movedTo: host !== siteHost(start) ? host : null, email: pickEmail(read.flatMap((p) => extractEmails(p.html)), home.url) };
 }
 export async function findEmailOnWebsite(website: string | null): Promise<string | null> {
   return (await readWebsite(website)).email;

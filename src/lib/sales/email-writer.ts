@@ -9,6 +9,7 @@ import { firstName, type Company, type SalesSettings } from "./model";
 import type { Fact, Found } from "./email-facts";
 import type { SitePage } from "./website";
 import { OFFER_TEXT, OPT_OUT } from "./first-email";
+export { OFFER_TEXT, OPT_OUT };
 
 type Who = Pick<Company, "name" | "owner_name"> & { source?: string | null };
 export type Opening = { subject: string; opening: string; used: Fact[] };

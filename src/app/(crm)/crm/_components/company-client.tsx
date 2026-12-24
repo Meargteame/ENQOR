@@ -1,5 +1,6 @@
 "use client";
 import { useActionState, useMemo, useState, useTransition } from "react";
+import { isOptedOut } from "@/lib/sales/model";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
 import { LOST_REASONS, SETUP_STEPS, STAGES, STAGE_LABEL, fillTemplate, gmailUrl, type Company, type SalesSettings, type Stage, type Template } from "@/lib/sales/model";
@@ -10,6 +11,7 @@ import { FormNote } from "./bits";
 export function StageForm({ c, lose }: { c: Pick<Company, "id" | "stage" | "lost_reason">; lose?: boolean }) {
   const [stage, setStage] = useState<Stage>(lose ? "lost" : c.stage);
   const changed = stage !== c.stage;
+  if (isOptedOut(c)) return <p className="text-[14px] text-muted">Lost. They asked for no more emails, so this can&apos;t be changed.</p>;
   return (
     <form action={stageAction} className="grid gap-3">
       <input type="hidden" name="id" value={c.id} />

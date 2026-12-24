@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { requireOperator } from "@/lib/ops";
 import { ensureSeeded, getSettings, listCompanies, listTasks } from "@/lib/sales/data";
+import { inEmailFlow } from "@/lib/sales/daily";
 import { dueState, localDate } from "@/lib/sales/model";
 import { CrmShell } from "./_components/crm-shell";
 
@@ -13,7 +14,8 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
   await ensureSeeded();
   const [companies, tasks, s] = await Promise.all([listCompanies(), listTasks(), getSettings()]);
   const today = localDate(new Date(), s.timezone);
-  const due = companies.filter((c) => dueState(c, today) === "late" || dueState(c, today) === "today").length;
+  // Follow-up emails have their own place on Today. This counts the people waiting for more than an email.
+  const due = companies.filter((c) => !inEmailFlow(c) && ["late", "today"].includes(dueState(c, today) ?? "")).length;
   return (
     <CrmShell
       email={op.email}
