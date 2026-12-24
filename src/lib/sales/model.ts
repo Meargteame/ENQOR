@@ -16,6 +16,14 @@ export const STAGE_LABEL: Record<Stage, string> = {
   lost: "Lost",
 };
 export const isStage = (s: unknown): s is Stage => typeof s === "string" && (STAGES as readonly string[]).includes(s);
+/** Companies (/crm/companies) lists only who is still to contact. Every later stage, Lost included, is on Pipeline. */
+export const PIPELINE_STAGES: readonly Stage[] = STAGES.filter((s) => s !== "prospect");
+export const isToContact = (c: { stage: Stage }) => c.stage === "prospect";
+/** The CRM's one search: name, owner, email, city, state, phone and tags. An empty search matches everything. */
+export function matchesSearch(c: Pick<Company, "name" | "owner_name" | "email" | "city" | "state" | "phone" | "tags">, q: string): boolean {
+  const needle = q.trim().toLowerCase();
+  return !needle || [c.name, c.owner_name, c.email, c.city, c.state, c.phone, c.tags].join(" ").toLowerCase().includes(needle);
+}
 const ORDER = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>;
 
 export const ACTIVITY_TYPES = ["email", "followup", "reply", "call", "meeting", "note", "stage", "setup", "result"] as const;
