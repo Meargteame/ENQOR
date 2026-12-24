@@ -5,15 +5,15 @@ import { Badge } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import type { PlaceResult } from "@/lib/sales/places";
 import type { SiteInfo, Unread } from "@/lib/sales/website";
-import { addAllPlacesAction, addPlaceAction } from "../actions";
+import { addAllPlacesAction } from "../actions";
 import { CompanyPhoto, ContactLinkList, PhoneLink } from "./bits";
 
 export type FindRow = PlaceResult & { have: string | null };
 type Seen = SiteInfo | "reading" | undefined;
 const AT_ONCE = 4;
-const PER_SCREEN = 24;
+const CHECKS = [["email", "Email"], ["form", "Contact form"], ["photo", "Photo"], ["open24", "Says 24/7"]] as const;
+type Check = (typeof CHECKS)[number][0];
 const WHY: Record<Unread, string> = { robots: "Their website asks tools not to read it, so open it yourself.", refused: "Their website blocks automatic reading, so open it yourself.", down: "Their website didn’t answer." };
-const FIELDS = ["place_id", "name", "phone", "website", "email", "city", "state", "reviews", "facebook", "instagram"] as const;
 
 /** Listed details plus what the company's own website says; the website wins for email. */
 export function combine(p: PlaceResult, s: Seen) {
@@ -25,13 +25,17 @@ export function combine(p: PlaceResult, s: Seen) {
   };
 }
 
+/** What gets saved. `read` says the website was already read here, so adding doesn't have to do it again. */
+export function toAdd({ p, site, email, phone, links }: { p: PlaceResult; site: Seen } & ReturnType<typeof combine>, list?: string) {
+  return { ...(list ? { list } : {}), place_id: p.place_id, name: p.name, phone, website: p.website, email, city: p.city, state: p.state, reviews: p.reviews, ...links, read: !!site && site !== "reading" && site.ok };
+}
+
 /** Results that fill themselves in: each website is read in the background, a few at a time. */
-export function FindResults({ rows: found, more, summary }: { rows: FindRow[]; more: string | null; summary: string }) {
+export function FindResults({ rows: found, more, summary, size = 24, list }: { rows: FindRow[]; more: string | null; summary: string; size?: number; /** What these companies are, when they come from a list added in the app. */ list?: string }) {
   const [sites, setSites] = useState<Record<string, Seen>>({});
-  const [emailOnly, setEmailOnly] = useState(false);
-  const [open24, setOpen24] = useState(false);
+  const [must, setMust] = useState<Check[]>([]);
   // TomTom alone can return hundreds at once: show, and read the websites of, one screenful at a time.
-  const [count, setCount] = useState(PER_SCREEN);
+  const [count, setCount] = useState(size);
   const rows = useMemo(() => found.slice(0, count), [found, count]);
   const started = useRef<string | null>(null);
   const done = useRef(new Set<string>());
@@ -55,22 +59,26 @@ export function FindResults({ rows: found, more, summary }: { rows: FindRow[]; m
 
   const all = rows.map((p) => ({ p, site: sites[p.place_id], ...combine(p, sites[p.place_id]) }));
   const reading = all.filter((r) => r.site === "reading").length > 0;
-  const shown = all.filter((r) => (!emailOnly || r.email) && (!open24 || r.links.open24));
+  const shown = all.filter((r) => must.every((k) => (k === "email" ? r.email : r.links[k])));
   const fresh = shown.filter((r) => !r.p.have && (r.email || r.links.form || r.phone));
   const withEmail = all.filter((r) => r.email).length;
+  const withForm = all.filter((r) => r.links.form).length;
+  const withPhoto = all.filter((r) => r.links.photo).length;
 
   return (
     <div className="panel overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper/60 px-5 py-3 text-[13px] text-muted">
         <span aria-live="polite">
-          {summary} {withEmail} of these {rows.length} {withEmail === 1 ? "has" : "have"} an email{reading ? ", still reading their websites…" : "."}
+          {summary} Of the {rows.length} shown: {withEmail} with an email, {withForm} with a contact form, {withPhoto} with a photo{reading ? ". Still reading their websites…" : "."}
         </span>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <label className="flex items-center gap-1.5 text-ink"><input type="checkbox" checked={emailOnly} onChange={(e) => setEmailOnly(e.target.checked)} className="h-4 w-4 accent-[var(--color-ink)]" /> Has an email</label>
-          <label className="flex items-center gap-1.5 text-ink"><input type="checkbox" checked={open24} onChange={(e) => setOpen24(e.target.checked)} className="h-4 w-4 accent-[var(--color-ink)]" /> Says 24/7</label>
+          <span>Found on their websites:</span>
+          {CHECKS.map(([k, label]) => (
+            <label key={k} className="flex items-center gap-1.5 text-ink"><input type="checkbox" checked={must.includes(k)} onChange={(e) => setMust((m) => (e.target.checked ? [...m, k] : m.filter((x) => x !== k)))} className="h-4 w-4 accent-[var(--color-ink)]" /> {label}</label>
+          ))}
           {fresh.length > 1 ? (
             <form action={addAllPlacesAction}>
-              <input type="hidden" name="places" value={JSON.stringify(fresh.map(({ p, email, phone, links }) => ({ ...p, email, phone, facebook: links.facebook, instagram: links.instagram })))} />
+              <input type="hidden" name="places" value={JSON.stringify(fresh.map((r) => toAdd(r, list)))} />
               <SubmitButton pending="Adding…" className="btn-primary btn-sm">Add these {fresh.length}</SubmitButton>
             </form>
           ) : null}
@@ -104,11 +112,8 @@ export function FindResults({ rows: found, more, summary }: { rows: FindRow[]; m
               {p.have ? (
                 <Link href={`/crm/companies/${p.have}`} className="btn-secondary btn-sm">In CRM ✓</Link>
               ) : (
-                <form action={addPlaceAction}>
-                  {FIELDS.map((k) => {
-                    const v = k === "email" ? email : k === "phone" ? phone : k === "facebook" ? links.facebook : k === "instagram" ? links.instagram : p[k];
-                    return <input key={k} type="hidden" name={k} value={v === null || v === undefined ? "" : String(v)} />;
-                  })}
+                <form action={addAllPlacesAction}>
+                  <input type="hidden" name="places" value={JSON.stringify([toAdd({ p, site, email, phone, links }, list)])} />
                   <SubmitButton pending="Adding…" className="btn-primary btn-sm">Add</SubmitButton>
                 </form>
               )}
@@ -120,7 +125,7 @@ export function FindResults({ rows: found, more, summary }: { rows: FindRow[]; m
       )}
       {found.length > rows.length ? (
         <div className="border-t border-line px-5 py-3 text-right">
-          <button type="button" className="btn-secondary btn-sm" onClick={() => setCount((n) => n + PER_SCREEN)}>Show more</button>
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setCount((n) => n + size)}>Show more</button>
         </div>
       ) : more ? (
         <div className="border-t border-line px-5 py-3 text-right">

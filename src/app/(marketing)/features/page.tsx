@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PRICE_LINE } from "@/lib/offer";
+import { PRICE_LINE, YOUR_PART } from "@/lib/offer";
 import "./features.css";
 import { AckSwitch, PillarNav, ReportFrag } from "./live";
 
@@ -656,8 +656,7 @@ export default function FeaturesPage() {
               Answer tonight&apos;s calls
             </h2>
             <p className="lead faint">
-              You fill in one form, about 5 minutes, and turn on forwarding on your phone, about 1 minute. We do the
-              rest. {PRICE_LINE}, with no setup fee.
+              {YOUR_PART} We do the rest. {PRICE_LINE}, with no setup fee.
             </p>
           </div>
           <div className="ft-close-act" data-reveal style={d(80)}>

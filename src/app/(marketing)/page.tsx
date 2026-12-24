@@ -374,8 +374,8 @@ export default function Home() {
           </div>
           <div className="hm-meet-bar">
             <div>
-              <p className="hm-h3">We set it up. You do two short things</p>
-              <p className="muted">Fill in one form, about 5 minutes, and turn on forwarding on your phone, about 1 minute. We register you for business texting, which carriers usually take one to three weeks to approve. Your calls keep ringing you first.</p>
+              <p className="hm-h3">We set it up. Your part is short</p>
+              <p className="muted">{YOUR_PART} We register you for business texting, which carriers usually take one to three weeks to approve. Your calls keep ringing you first.</p>
             </div>
             <a href="#start" className="sq-btn sq-btn-dark sq-btn-lg">
               Get started

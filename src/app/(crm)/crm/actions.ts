@@ -5,7 +5,7 @@ import { operatorEmails, requireOperator } from "@/lib/ops";
 import { sendEmail } from "@/lib/integrations/email";
 import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
-import { FOUND_SOURCE, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
+import { listSource, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
 import { readWebsite } from "@/lib/sales/website";
 import { OFFER } from "@/lib/offer";
 import { env } from "@/lib/env";
@@ -219,14 +219,18 @@ export async function logSentAction(id: string, kind: "email" | "followup", temp
 const PLACE_KEYS = ["place_id", "name", "phone", "website", "email", "city", "state", "reviews"] as const;
 function placeInput(v: Record<string, unknown>) {
   const link = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : null);
-  return cleanInput({ ...Object.fromEntries(PLACE_KEYS.map((k) => [k, v[k]])), source: FOUND_SOURCE, notes: notesFromLinks({ facebook: link("facebook"), instagram: link("instagram") }) });
+  return cleanInput({ ...Object.fromEntries(PLACE_KEYS.map((k) => [k, v[k]])), source: listSource(link("list")), tags: link("list"), notes: notesFromLinks({ form: link("form"), whatsapp: link("whatsapp"), facebook: link("facebook"), instagram: link("instagram"), photo: link("photo"), open24: v.open24 === true }) });
 }
-/** Fills in email, phone, contact form, socials and picture from each company's own website, 6 at a time. */
-async function withWebsite(rows: CompanyInput[]): Promise<CompanyInput[]> {
+/**
+ * Fills in email, phone, contact form, socials and picture from each company's own website, 6 at a
+ * time. Stops in good time for the page: the rest are still added, and can be read from their page.
+ */
+async function withWebsite(rows: CompanyInput[], skip: (i: number) => boolean = () => false): Promise<CompanyInput[]> {
   const out = [...rows];
+  const stop = Date.now() + 35_000;
   for (let i = 0; i < out.length; i += 6) {
     await Promise.all(out.slice(i, i + 6).map(async (r, j) => {
-      if (!r.website) return;
+      if (!r.website || skip(i + j) || Date.now() > stop) return;
       const s = await readWebsite(r.website);
       if (s.ok) out[i + j] = { ...r, email: s.email ?? r.email, phone: r.phone ?? s.phone, notes: mergeNotes(r.notes, s) };
     }));
@@ -234,22 +238,14 @@ async function withWebsite(rows: CompanyInput[]): Promise<CompanyInput[]> {
   return out;
 }
 
-export async function addPlaceAction(fd: FormData) {
-  const op = await requireOperator();
-  const input = placeInput(Object.fromEntries([...PLACE_KEYS, "facebook", "instagram"].map((k) => [k, fd.get(k)])));
-  if (!input.name) return;
-  await data.importCompanies(await withWebsite([input]), op.email);
-  done();
-}
-
-/** "Add all" on a page of search results (skips ones already in the CRM). */
+/** Adds one company or a page of them (skips ones already in the CRM). */
 export async function addAllPlacesAction(fd: FormData) {
   const op = await requireOperator();
   let list: unknown;
   try { list = JSON.parse(String(fd.get("places") ?? "[]")); } catch { return; }
   if (!Array.isArray(list)) return;
-  const inputs = list.slice(0, 50).map((p) => placeInput(p as Record<string, unknown>)).filter((i) => i.name);
-  await data.importCompanies(await withWebsite(inputs), op.email);
+  const found = list.slice(0, 100).map((p) => ({ input: placeInput(p as Record<string, unknown>), read: (p as Record<string, unknown>)?.read === true })).filter((f) => f.input.name);
+  await data.importCompanies(await withWebsite(found.map((f) => f.input), (i) => found[i].read), op.email);
   done();
 }
 

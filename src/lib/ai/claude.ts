@@ -5,8 +5,10 @@
  * it's normally switched off. Moving to @anthropic-ai/sdk later only touches this file, and so would
  * moving to another provider.
  *
- * Nothing here runs, and nothing is billed, unless the server has both AI_CALLS_LIVE=true and
- * ANTHROPIC_API_KEY. The key is sent only to Anthropic and never logged.
+ * Two separate switches, so turning one on never turns on the other: AI_CALLS_LIVE=true for answering
+ * calls, AI_EMAILS_LIVE=true for drafting sales emails in the operator's CRM. Nothing here runs, and
+ * nothing is billed, without its own switch and ANTHROPIC_API_KEY. The key is sent only to Anthropic
+ * and never logged.
  */
 import "server-only";
 import { isProduction } from "@/lib/env";
@@ -15,19 +17,33 @@ const API_VERSION = "2026-10-21";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 /** Twilio gives up on a webhook after 15 seconds, and a caller long before that. */
 const TIMEOUT_MS = 9_000;
+/** Nobody is on the phone while an email is drafted, but the operator is watching the page. */
+const EMAIL_TIMEOUT_MS = 25_000;
 /** A quick failure (busy, a dropped connection) is worth one more try while the caller waits. */
 const RETRY_WITHIN_MS = 2_500;
 
 export const aiReady = () => process.env.AI_CALLS_LIVE === "true" && Boolean(process.env.ANTHROPIC_API_KEY);
 export const aiModel = () => process.env.AI_CALLS_MODEL || "claude-opus-5-6";
+export const emailAiReady = () => process.env.AI_EMAILS_LIVE === "true" && Boolean(process.env.ANTHROPIC_API_KEY);
+export const emailAiModel = () => process.env.AI_EMAILS_MODEL || "claude-opus-5-6";
 /** Tests on a private copy can point at a stand-in. Never honoured on the live site. */
 const apiBase = () => ((!isProduction() && process.env.ANTHROPIC_BASE_URL) || "https://api.anthropic.com").replace(/\/$/, "");
 
 export class AiError extends Error {}
 
-export async function askForJson(q: { system: string; user: string; schema: Record<string, unknown> }): Promise<unknown> {
+type Question = { system: string; user: string; schema: Record<string, unknown> };
+export async function askForJson(q: Question): Promise<unknown> {
   if (!aiReady()) throw new AiError("AI answering is switched off on this server");
-  const model = aiModel();
+  // Short answers on a live call: the least thinking the model offers.
+  return ask(q, aiModel(), "low", TIMEOUT_MS);
+}
+/** For the CRM's email writer only. */
+export async function askForEmail(q: Question): Promise<unknown> {
+  if (!emailAiReady()) throw new AiError("AI email drafting is switched off on this server");
+  return ask(q, emailAiModel(), "medium", EMAIL_TIMEOUT_MS);
+}
+
+async function ask(q: Question, model: string, effort: "low" | "medium", timeoutMs: number): Promise<unknown> {
   // If a safety filter wrongly stops an ordinary question, Anthropic answers it with another model in the
   // same request. Haiku models don't take the setting.
   const fallback = !/haiku/.test(model);
@@ -41,17 +57,16 @@ export async function askForJson(q: { system: string; user: string; schema: Reco
     },
     body: JSON.stringify({
       model,
-      max_tokens: 2000,
+      max_tokens: effort === "low" ? 2000 : 8000,
       ...(fallback ? { fallbacks: "default" } : {}),
-      // Short answers on a live call: the least thinking the model offers.
-      output_config: { effort: "low", format: { type: "json_schema", schema: q.schema } },
+      output_config: { effort, format: { type: "json_schema", schema: q.schema } },
       system: q.system,
       messages: [{ role: "user", content: q.user }],
     }),
   };
 
   const started = Date.now();
-  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  const deadline = AbortSignal.timeout(timeoutMs);
   for (let attempt = 1; ; attempt++) {
     let problem: string;
     let canRetry = true;

@@ -6,6 +6,9 @@
 import type { Company, CompanyInput } from "./model";
 
 export const FOUND_SOURCE = "Find companies";
+/** Companies from a list the operator added say which one, so emails don't talk about furnaces to a dentist. */
+export const listSource = (label?: string | null) => (label ? `${FOUND_SOURCE}: ${label}`.slice(0, 60) : FOUND_SOURCE);
+export const otherTrade = (source?: string | null) => (source?.startsWith(`${FOUND_SOURCE}: `) ? source.slice(FOUND_SOURCE.length + 2) : null);
 export type ContactLinks = { form?: string | null; facebook?: string | null; instagram?: string | null; whatsapp?: string | null; photo?: string | null; open24?: boolean };
 
 const LABELS: Array<[Exclude<keyof ContactLinks, "open24">, string]> = [

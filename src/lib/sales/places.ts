@@ -6,7 +6,7 @@
  */
 import "server-only";
 import { phoneKey, siteHost } from "./contact";
-import { RADIUS_MILES, STATES, directoryInfo, resolvePlace, searchDirectory, type DirectoryHit } from "./directory";
+import { RADIUS_MILES, STATES, directoryInfo, isAdded, resolvePlace, searchDirectory, type DirectoryHit } from "./directory";
 
 export type PlaceResult = {
   place_id: string;
@@ -143,7 +143,7 @@ export function looksLikePlace(q: string): boolean {
 }
 
 const PAGE = 50;
-const isHvac = (w: string) => !w.trim() || /^(hvac|a\/?c|ac|air ?conditioning|heating( and| &)? (cooling|air)|heating|cooling)( (company|companies|contractors?|services?|repair))?$/i.test(w.trim());
+export const isHvac = (w: string) => !w.trim() || /^(hvac|a\/?c|ac|air ?conditioning|heating( and| &)? (cooling|air)|heating|cooling)( (company|companies|contractors?|services?|repair))?$/i.test(w.trim());
 const HVAC_TERMS = ["HVAC", "air conditioning", "heating and cooling", "heating and air", "AC repair", "furnace repair"];
 /** One search for most words; HVAC-type searches fan out to the names HVAC companies actually use. */
 export function searchTerms(what: string): string[] {
@@ -238,14 +238,23 @@ async function tomTomExtras(where: string): Promise<PlaceResult[]> {
   return results;
 }
 
-async function searchList(what: string, where: string, pageToken: string | undefined, site: SiteFilter, dir?: string): Promise<Found> {
+/** Every company around a place, or the reason there are none. */
+export async function placesNear(what: string, where: string, dir?: string): Promise<{ items: PlaceResult[]; place: string; radius: number | null } | { error: string }> {
   const place = resolvePlace(where, dir);
-  if (!place) return { results: [], next: null, error: `Couldn't find “${where}”. Check the spelling, add the state (“Austin, TX”), or try the nearest larger city.` };
-  const hvac = isHvac(what);
-  const listed = searchDirectory(place, hvac ? "" : what, dir).map(mapListed);
-  const more = hvac && place.at ? await tomTomExtras(where) : [];
-  const all = mergePlaces([listed, more]).filter((p) => site === "any" || (site === "with") === !!p.website);
+  if (!place) return { error: `Couldn't find “${where}”. Check the spelling, add the state (“Austin, TX”), or try the nearest larger city.` };
+  // "Plumbers in Austin" on the plumbers list means all of them, not only the ones called Plumbers.
+  const named = directoryInfo(dir)?.named;
+  const all = named ? !what || new RegExp(named, "i").test(what) : isHvac(what);
+  const listed = searchDirectory(place, all ? "" : what, dir).map(mapListed);
+  const more = all && !isAdded(dir) && place.at ? await tomTomExtras(where) : [];
+  return { items: mergePlaces([listed, more]), place: place.label, radius: place.at ? RADIUS_MILES : null };
+}
+
+async function searchList(what: string, where: string, pageToken: string | undefined, site: SiteFilter, dir?: string): Promise<Found> {
+  const near = await placesNear(what, where, dir);
+  if ("error" in near) return { results: [], next: null, error: near.error };
+  const all = near.items.filter((p) => site === "any" || (site === "with") === !!p.website);
   const from = Math.max(0, Number(pageToken) || 0);
   const next = from + LIST_PAGE < all.length ? String(from + LIST_PAGE) : null;
-  return { results: all.slice(from, from + LIST_PAGE), next, total: all.length, place: place.label, radius: place.at ? RADIUS_MILES : null };
+  return { results: all.slice(from, from + LIST_PAGE), next, total: all.length, place: near.place, radius: near.radius };
 }

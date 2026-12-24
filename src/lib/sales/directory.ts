@@ -2,16 +2,21 @@
  * The company list behind "Find companies": US heating and cooling companies taken from Overture Maps
  * Places (open data, free to store and use; see data/hvac/README.md), one small file per state.
  * No key, no daily limit and no outside request when searching. Rebuilt by
- * scripts/build-hvac-directory.py. If the files aren't there, search falls back to TomTom.
+ * scripts/build-company-list.py. If the files aren't there, search falls back to TomTom.
  */
 import "server-only";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { siteHost } from "./contact";
 
 /** id, name, city, zip, lat, lon, phone, website, email, facebook, instagram */
 export type DirectoryRow = [string, string, string, string, number, number, string, string, string, string, string];
-type Index = { release: string; built: string; total: number; states: Record<string, { count: number; box: [number, number, number, number] }>; cities: Record<string, [number, number, number]> };
+export type ListIndex = {
+  release: string; built: string; total: number;
+  /** Set on lists added in the app (lists.ts): words that mark a company as one of these, and what to say after "in". */
+  named?: string; where?: string;
+  states: Record<string, { count: number; box: [number, number, number, number] }>; cities: Record<string, [number, number, number]> };
 
 export const STATES: Record<string, string> = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
@@ -19,15 +24,37 @@ export const STATES: Record<string, string> = {
 const BY_NAME = new Map(Object.entries(STATES).map(([k, v]) => [v.toLowerCase(), k]));
 
 const defaultDir = () => path.join(process.cwd(), "data", "hvac");
-const cache = new Map<string, unknown>();
-function load<T>(file: string): T | null {
-  if (cache.has(file)) return cache.get(file) as T;
-  if (!existsSync(file)) return null;
-  const data = JSON.parse(gunzipSync(readFileSync(file)).toString("utf8")) as T;
-  cache.set(file, data);
-  return data;
+/** Everything kept in memory about one list, by list, so a whole list can be let go at once. */
+const cache = new Map<string, Map<string, unknown>>();
+export function memo<T>(dir: string, key: string, make: () => T): T {
+  let of = cache.get(dir);
+  if (!of) cache.set(dir, (of = new Map()));
+  if (!of.has(key)) of.set(key, make());
+  return of.get(key) as T;
 }
-export const directoryInfo = (dir = defaultDir()) => load<Index>(path.join(dir, "index.json.gz"));
+function load<T>(dir: string, name: string): T | null {
+  const had = cache.get(dir)?.get(name) as T | undefined;
+  if (had) return had;
+  const file = path.join(dir, `${name}.json.gz`);
+  if (!existsSync(file)) return null;
+  return memo(dir, name, () => JSON.parse(gunzipSync(readFileSync(file)).toString("utf8")) as T);
+}
+export const directoryInfo = (dir = defaultDir()) => load<ListIndex>(dir, "index");
+
+const ADDED = "list:";
+const KEEP_IN_MEMORY = 2;
+/** Where a list added in the app sits: not a folder, only a name for what openList put in memory. */
+export const listDir = (id: string) => `${ADDED}${id}`;
+export const isAdded = (dir?: string) => !!dir?.startsWith(ADDED);
+/** Puts a list added in the app where the search looks, next to the one that ships with it. The oldest goes when there are too many. */
+export function openList(id: string, index: ListIndex, states: Record<string, DirectoryRow[]>) {
+  const dir = listDir(id);
+  cache.delete(dir);
+  memo(dir, "index", () => index);
+  for (const [st, rows] of Object.entries(states)) memo(dir, st, () => rows);
+  const added = [...cache.keys()].filter(isAdded);
+  for (const old of added.slice(0, Math.max(0, added.length - KEEP_IN_MEMORY))) cache.delete(old);
+}
 
 /** "St. Louis" and "Saint Louis", "Ft Worth" and "Fort Worth" are the same city. Same rule as the build script. */
 export const cityKey = (s: string) =>
@@ -71,12 +98,55 @@ export function resolvePlace(where: string, dir = defaultDir()): Place | null {
   return best ? city(text, best.st) : null;
 }
 
-const rowsFor = (state: string, dir: string) => load<DirectoryRow[]>(path.join(dir, `${state}.json.gz`)) ?? [];
+const rowsFor = (state: string, dir: string) => load<DirectoryRow[]>(dir, state) ?? [];
 
 export function miles(aLat: number, aLon: number, bLat: number, bLon: number): number {
   const rad = Math.PI / 180;
   const h = Math.sin(((bLat - aLat) * rad) / 2) ** 2 + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(((bLon - aLon) * rad) / 2) ** 2;
   return 7917.6 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const reach = (r: DirectoryRow) => (r[8] ? 4 : 0) + (r[7] ? 3 : 0) + (r[6] ? 2 : 0) + (r[9] ? 1 : 0);
+/** Named for heating and cooling homes, not for duct cleaning, appliances, heating oil or big commercial jobs. */
+export const looksRight = (name: string) =>
+  /\b(hvac|heating|heat|cooling|cool|air|a\/?c|furnace|comfort|climate)\b/i.test(name) &&
+  !/\b(ducts?|vents?|chimney|appliances?|commercial|industrial|engineer\w*|controls?|insulation|auto\w*|fireplaces?|oil|fuels?|propane|marine|equipment|consult\w*|test(ing)?|balanc\w*|rentals?)\b/i.test(name);
+
+/** The same question for any list: an added one brings its own words. */
+const fits = (dir: string): ((name: string) => boolean) => {
+  const named = directoryInfo(dir)?.named;
+  if (!named) return looksRight;
+  const re = new RegExp(named, "i");
+  return (name) => re.test(name);
+};
+
+/** Same mix every time, so "More" never repeats or skips a company, but not all of Alaska first. */
+function shuffleKey(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/**
+ * The whole list, companies worth contacting first: local ones (one name, one website), named for
+ * heating and cooling, with an email, website and phone. The list doesn't say how many people a
+ * company has, so one location is the nearest sign of a small one.
+ */
+export function readyOrder(dir = defaultDir()): DirectoryHit[] {
+  return memo(dir, "ready", () => rank(dir));
+}
+function rank(dir: string): DirectoryHit[] {
+  const right = fits(dir);
+  const all = Object.keys(directoryInfo(dir)?.states ?? {}).flatMap((state) => rowsFor(state, dir).map((row) => ({ row, state, miles: null })));
+  const names = new Map<string, number>(), hosts = new Map<string, number>();
+  const count = (m: Map<string, number>, k: string | null) => { if (k) m.set(k, (m.get(k) ?? 0) + 1); };
+  for (const { row } of all) { count(names, cityKey(row[1])); count(hosts, siteHost(row[7])); }
+  const scored = all.map((h) => {
+    const host = siteHost(h.row[7]);
+    const local = names.get(cityKey(h.row[1]))! < 3 && (!host || hosts.get(host) === 1);
+    return { h, score: (right(h.row[1]) ? 20 : 0) + (local ? 10 : 0) + reach(h.row), mix: shuffleKey(h.row[0]) };
+  });
+  return scored.sort((a, b) => b.score - a.score || a.mix - b.mix).map((s) => s.h);
 }
 
 export const RADIUS_MILES = 25;
@@ -103,6 +173,6 @@ export function searchDirectory(place: Place, what = "", dir = defaultDir()): Di
       out.push({ row, state, miles: d });
     }
   }
-  const reach = (r: DirectoryRow) => (r[8] ? 4 : 0) + (r[7] ? 3 : 0) + (r[6] ? 2 : 0) + (r[9] ? 1 : 0);
-  return out.sort((a, b) => reach(b.row) - reach(a.row) || (a.miles ?? 0) - (b.miles ?? 0) || a.row[1].localeCompare(b.row[1]));
+  const right = fits(dir);
+  return out.sort((a, b) => Number(right(b.row[1])) - Number(right(a.row[1])) || reach(b.row) - reach(a.row) || (a.miles ?? 0) - (b.miles ?? 0) || a.row[1].localeCompare(b.row[1]));
 }
