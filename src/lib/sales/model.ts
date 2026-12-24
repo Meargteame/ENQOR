@@ -3,7 +3,8 @@
  * CSV and HTML-backup import mapping, the morning digest text. No database access here.
  */
 
-import { CLIENT_HOLDS_PHONE_ACCOUNT, FIRST_PAYMENT_LINE, GUARANTEE_LINE, OFFER, PRICE_LINE, usd } from "@/lib/offer";
+import { OFFER_TEXT, OPT_OUT } from "./first-email";
+import { CLIENT_HOLDS_PHONE_ACCOUNT, FIRST_PAYMENT_LINE, GUARANTEE_LINE, OFFER, usd } from "@/lib/offer";
 
 export const STAGES = ["prospect", "emailed", "followed_up", "replied", "call_booked", "pilot", "paying", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -236,26 +237,18 @@ Not interested? Just reply "no" and I won't email again.`,
   },
   {
     name: "First email",
-    subject: "missed calls at {Company}",
+    subject: "Daytime calls at {Company}",
     position: 0,
     body: `Hi {First name},
 
-When you're on a job and miss a call, the caller often tries the next company.
+When your team is out on jobs during the day, who answers the phone at {Company}? If nobody can, the caller may try the next company.
 
-ENQOR texts them back within seconds, in your company's name, so they wait for you. No heat and no cooling go to the top, and your team is reminded until someone calls back.
-
-You keep your number, and we set everything up with you. Your part is ${CLIENT_HOLDS_PHONE_ACCOUNT ? "about half an hour, once" : "one form, about 5 minutes"}. It's ${PRICE_LINE} with no setup fee and no contract.
-
-${GUARANTEE_LINE}
-
-You can follow a missed call from the first ring to the booked job here: https://www.enqor.site/#how
-
-Would a 15-minute call this week work?
+${OFFER_TEXT.join("\n\n")}
 
 {Your name}
 ENQOR
 {Your mailing address}
-Not interested? Just reply "no" and I won't email again.`,
+${OPT_OUT}`,
   },
   {
     name: "Follow-up",

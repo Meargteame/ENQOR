@@ -46,4 +46,4 @@ Estimate: 6,000 tokens of website and instructions in, 1,200 out. Not measured y
 - The AI version has never run with a real key.
 - Facebook pages and Google reviews aren't read.
 
-The offer text is in `OFFER_TEXT`, and its price comes from `src/lib/offer.ts`.
+The offer text is in `src/lib/sales/first-email.ts`, shared with the "First email" template, and its price comes from `src/lib/offer.ts`.

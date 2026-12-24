@@ -67,6 +67,25 @@ describe("one plan, the same everywhere", () => {
   });
 });
 
+describe("the approved first email", () => {
+  it("reads exactly as approved, with the sender, the address gap and the opt-out", () => {
+    const t = DEFAULT_TEMPLATES.find((x) => x.name === "First email")!;
+    expect(t.subject).toBe("Daytime calls at {Company}");
+    expect(t.body).toBe(`Hi {First name},
+
+When your team is out on jobs during the day, who answers the phone at {Company}? If nobody can, the caller may try the next company.
+
+I run ENQOR. When you miss a call from a mobile, it texts the caller within seconds in your company's name, and reminds your team until someone calls back. I set it up with you, you keep your number, and it's $299 a month with no setup fee.
+
+Roughly how many calls do you miss in a busy week? If it's more than a few, I can show you ENQOR on a 15-minute video call. You can also see how it works here: https://www.enqor.site/#how
+
+{Your name}
+ENQOR
+{Your mailing address}
+This is a sales email. If you'd rather not hear from me, reply "no thanks" and I won't email again.`);
+  });
+});
+
 describe("Get started", () => {
   const send = (over: Record<string, string> = {}) => {
     const fd = new FormData();
