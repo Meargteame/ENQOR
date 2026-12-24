@@ -17,7 +17,7 @@ seconds.
 3. Good fits from the company list: one location, its own website, named for heating and cooling. ENQOR reads the website
    first (same rules as the email writer) and passes over a company when the site is closed, asks programs to stay out or
    belongs to someone else, when it says people already answer around the clock, when there's no email, or when the
-   address's domain can't receive mail. A company is added to the CRM only once the operator sends, opens or skips it.
+   address's domain can't receive mail. Good ones are added to Companies as they're written, never more than the day's number needs.
 
 ## Saying no
 "They said no" is final (`OPTED_OUT`). The company stays in the CRM as Lost, can't be moved, deleted, emailed or added again,
@@ -45,3 +45,14 @@ Sources, read December 24, 2026:
 
 ## Not checked
 - A real send, and Google's own pages. No email was sent while building this.
+
+## What ENQOR does with a company's record
+- **Adds** good fits from the list to Companies, never one that's there already or said no.
+- **Fills in** what's still empty from their website: the owner's name, an email and a short note. The timeline keeps the
+  words and the page each came from. It never writes over anything.
+- **Moves** it with each step: Emailed, Followed up, Lost after a no or a bounce. Call booked, Free pilot and Paying stay
+  the operator's, who can drag a card anywhere. Only a no can't be undone.
+- **Never deletes.** That stays the operator's own click, and a company that said no can't be deleted at all.
+
+Each card on Pipeline shows its last step, and opens to show the ones before. The company's own page has the whole
+timeline, with "by ENQOR" on what ENQOR did itself.

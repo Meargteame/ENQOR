@@ -7,10 +7,15 @@ import { money } from "@/components/ui";
 import { moveStageAction } from "../actions";
 import { StageBadge, fmtDay } from "../_components/bits";
 
-type Card = { id: string; name: string; owner_name: string | null; city: string | null; stage: Stage; next_date: string | null; price: number | null };
+export type Step = { line: string; day: string };
+type Card = { id: string; name: string; owner_name: string | null; city: string | null; stage: Stage; next_date: string | null; price: number | null; steps: Step[] };
 
 /** Past this many, a column says how many more there are: with 100 emails a day it would never end. */
 const SHOWN = 25;
+
+const byNext = (a: Pick<Card, "next_date">, b: Pick<Card, "next_date">) => (a.next_date ?? "9").localeCompare(b.next_date ?? "9");
+/** The cards a column really shows. */
+export const onBoard = <T extends Pick<Card, "stage" | "next_date">>(all: T[]): T[] => PIPELINE_STAGES.flatMap((st) => all.filter((c) => c.stage === st).sort(byNext).slice(0, SHOWN));
 
 export function Board({ companies, today }: { companies: Card[]; today: string }) {
   const router = useRouter();
@@ -33,7 +38,7 @@ export function Board({ companies, today }: { companies: Card[]; today: string }
     <div className={`-mx-4 overflow-x-auto px-4 pb-3 sm:mx-0 sm:px-0 ${pending ? "cursor-progress" : ""}`}>
       <div className="grid min-w-max auto-cols-[248px] grid-flow-col gap-3 lg:min-w-0 lg:auto-cols-[minmax(152px,1fr)] lg:gap-2">
         {PIPELINE_STAGES.map((st) => {
-          const list = cards.filter((c) => c.stage === st).sort((a, b) => (a.next_date ?? "9").localeCompare(b.next_date ?? "9"));
+          const list = cards.filter((c) => c.stage === st).sort(byNext);
           return (
             <section
               key={st}
@@ -50,12 +55,12 @@ export function Board({ companies, today }: { companies: Card[]; today: string }
               {list.slice(0, SHOWN).map((c) => {
                 const d = dueState(c, today);
                 return (
+                  <div key={c.id} className="wait-card transition-shadow hover:shadow-[0_0_0_1px_var(--color-control)]">
                   <Link
-                    key={c.id}
                     href={`/crm/companies/${c.id}`}
                     draggable
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", c.id)}
-                    className="wait-card block cursor-grab px-3 py-3 transition-shadow hover:shadow-[0_0_0_1px_var(--color-control)] active:cursor-grabbing"
+                    className="block cursor-grab px-3 pt-3 pb-2 active:cursor-grabbing"
                   >
                     <span className="line-clamp-2 text-[14px] leading-5 text-ink" style={{ fontWeight: 500 }}>{c.name}</span>
                     <span className="block truncate text-[12px] text-faint">{[c.owner_name, c.city].filter(Boolean).join(" · ") || "—"}</span>
@@ -66,6 +71,15 @@ export function Board({ companies, today }: { companies: Card[]; today: string }
                     ) : null}
                     {st === "paying" && c.price ? <span className="mt-1.5 block text-[12px] text-positive">{money(c.price)}/mo</span> : null}
                   </Link>
+                  {c.steps.length ? (
+                    <details className="px-3 pb-2.5 text-[12px] text-muted">
+                      <summary className="cursor-pointer text-faint">{c.steps[0].line}, {fmtDay(c.steps[0].day)}</summary>
+                      <ol className="mt-1.5 grid gap-1">
+                        {c.steps.slice(1, 7).map((x, i) => <li key={i}>{fmtDay(x.day)}: {x.line}</li>)}
+                      </ol>
+                    </details>
+                  ) : null}
+                  </div>
                 );
               })}
               {list.length > SHOWN ? <p className="px-1.5 py-1 text-[12px] text-faint">And {list.length - SHOWN} more. Search to find one.</p> : null}

@@ -61,8 +61,8 @@ export function SendEmails({ goal, sentToday, followUps, waiting, gmail, sender 
     if (!checked || loading || failed || ended || stopped || queue.length >= Math.min(AHEAD, left)) return;
     setLoading(true);
     const batch = ids.current.splice(0, 3);
-    const q = batch.length ? `ids=${batch.join(",")}` : `from=${listAt.current ?? 0}`;
-    fetch(`/crm/today/emails/next?${q}`)
+    const q = batch.length ? `ids=${batch.join(",")}` : `from=${listAt.current ?? 0}&need=${Math.min(AHEAD, left) - queue.length}`;
+    fetch(`/crm/today/emails/next?${q}`, { method: "POST" })
       .then(async (r) => {
         if (!r.ok) throw new Error();
         const d = (await r.json()) as { ready: Prepared[]; next: number | null };

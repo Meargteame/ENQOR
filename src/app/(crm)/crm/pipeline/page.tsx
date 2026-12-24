@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { requireOperator } from "@/lib/ops";
-import { getSettings, listCompanies } from "@/lib/sales/data";
-import { isToContact, localDate, matchesSearch } from "@/lib/sales/model";
+import { activitiesOf, getSettings, listCompanies } from "@/lib/sales/data";
+import { historyLine, isToContact, localDate, matchesSearch } from "@/lib/sales/model";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { Board } from "./board";
+import { Board, onBoard, type Step } from "./board";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +16,12 @@ export default async function CrmPipeline({ searchParams }: { searchParams: Prom
   const all = everyone.filter((c) => !isToContact(c));
   const waiting = everyone.length - all.length;
   const companies = all.filter((c) => matchesSearch(c, q));
+  // Only for the cards on screen: what happened with each, newest first.
+  const steps: Record<string, Step[]> = {};
+  for (const a of await activitiesOf(onBoard(companies).map((c) => c.id))) {
+    const line = historyLine(a);
+    if (line) (steps[a.company_id] ??= []).push({ line, day: localDate(new Date(a.at), s.timezone) });
+  }
   const toContact = <Link href="/crm/companies" className="btn-secondary">To contact ({waiting})</Link>;
   return (
     <>
@@ -37,7 +43,7 @@ export default async function CrmPipeline({ searchParams }: { searchParams: Prom
           </form>
           <Board
             today={localDate(new Date(), s.timezone)}
-            companies={companies.map((c) => ({ id: c.id, name: c.name, owner_name: c.owner_name, city: c.city, stage: c.stage, next_date: c.next_date, price: c.price }))}
+            companies={companies.map((c) => ({ id: c.id, name: c.name, owner_name: c.owner_name, city: c.city, stage: c.stage, next_date: c.next_date, price: c.price, steps: steps[c.id] ?? [] }))}
           />
         </>
       ) : (
