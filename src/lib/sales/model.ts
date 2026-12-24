@@ -59,7 +59,7 @@ export function historyLine(a: Pick<Activity, "type" | "body" | "created_by">): 
       const to = body.match(/→ (.+)$/)?.[1];
       return to && !["Emailed", "Followed up", "Replied"].includes(to) ? `Moved to ${to}` : null;
     }
-    case "note": return body.startsWith(FILLED_IN) ? "Details filled in from their website" : body.startsWith(LOOKED) ? "Website read, no email found" : null;
+    case "note": return body.startsWith(FILLED_IN) ? "Details filled in from their website" : body.startsWith(LOOKED) ? "Website read, no email found" : body.startsWith("You answered: ") ? "You answered" : null;
     default: return ACTIVITY_LABEL[a.type];
   }
 }

@@ -43,6 +43,7 @@ export default async function CrmEmails({ searchParams }: { searchParams: Promis
             followUps={plan.followUps.map((c) => c.id)}
             waiting={[...plan.waiting, ...plan.noEmail].map((c) => c.id)}
             gmail={gmail?.email ?? null}
+            reads={!!gmail?.reads}
             sender={{ your_name: s.your_name, address: s.address }}
           />
         </>

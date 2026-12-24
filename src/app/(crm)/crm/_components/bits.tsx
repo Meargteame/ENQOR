@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Badge } from "@/components/ui";
 import type { ContactLinks } from "@/lib/sales/contact";
+import { parseReply } from "@/lib/sales/answers";
 import { ACTIVITY_LABEL, ASSISTANT, STAGE_LABEL, dueState, type Activity, type Company, type Stage } from "@/lib/sales/model";
 
 const STAGE_TONE: Record<Stage, Parameters<typeof Badge>[0]["tone"]> = {
@@ -67,8 +68,9 @@ export function CompanyLine({ c, today, extra }: { c: Company; today: string; ex
 
 /** An email shows its subject, and the rest when it's opened, so the timeline stays short. */
 function ActivityBody({ body }: { body: string }) {
-  const m = body.match(/^Subject: (.+)\n\n([\s\S]+)$/);
-  if (!m) return <div className="text-[14px] whitespace-pre-wrap text-muted">{body}</div>;
+  const m = body.match(/^(?:Subject: )?(.+)\n\n([\s\S]+)$/);
+  if (m && !/^(Subject|You answered): /.test(body)) m.length = 0;
+  if (!m?.length) return <div className="text-[14px] whitespace-pre-wrap text-muted">{body}</div>;
   return (
     <details className="text-[14px] text-muted">
       <summary className="cursor-pointer">{m[1]}</summary>
@@ -92,7 +94,7 @@ export function ActivityItem({ a, tz, company }: { a: Activity; tz: string; comp
             </>
           ) : null}
         </div>
-        {a.body ? <ActivityBody body={a.body} /> : null}
+        {a.body ? <ActivityBody body={a.type === "reply" ? parseReply(a.body).words : a.body} /> : null}
         <div className="text-[12px] text-faint">{fmtWhen(a.at, tz)}{a.created_by === ASSISTANT ? " · by ENQOR" : ""}</div>
       </div>
     </li>
