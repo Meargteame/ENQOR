@@ -1,7 +1,8 @@
 # Email writer (sales CRM)
 
 On a company's page in `/crm`, while it's still **To contact**, "Write one for this company" reads that company's own
-website and drafts a first email. The operator edits it, opens it in Gmail and sends it. ENQOR never sends it.
+website and drafts a first email. The operator edits it, opens it in Gmail and sends it. For sending a day's worth, one
+after another, see `DAILY-EMAILS.md`.
 
 ## What it does
 1. Reads the home page and up to four pages about them (contact, about, team, service area). Same reader, robots.txt

@@ -133,7 +133,7 @@ export function SettingsForm({ s }: { s: import("@/lib/sales/model").SalesSettin
         {f("your_name", "Your name (signs your emails)", s.your_name)}
         {f("youtube", "YouTube demo link", s.youtube, { placeholder: "https://youtu.be/…" })}
         {f("address", "Mailing address", s.address, { wide: true, hint: "Required by US law (CAN-SPAM) in cold emails. A PO box or virtual address is fine." })}
-        {f("daily_goal", "Emails per day goal", s.daily_goal, { type: "number" })}
+        {f("daily_goal", "Emails a day", s.daily_goal, { type: "number", hint: "50 at most, follow-ups included. More than that can get your Gmail blocked." })}
         {f("followup_days", "Follow up after (days)", s.followup_days, { type: "number" })}
         {f("timezone", "Your timezone", s.timezone, { hint: "e.g. Africa/Addis_Ababa" })}
         {f("digest_hour", "Morning email hour (0–23)", s.digest_hour, { type: "number" })}

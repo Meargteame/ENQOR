@@ -9,6 +9,9 @@ import { StageBadge, fmtDay } from "../_components/bits";
 
 type Card = { id: string; name: string; owner_name: string | null; city: string | null; stage: Stage; next_date: string | null; price: number | null };
 
+/** Past this many, a column says how many more there are: with 100 emails a day it would never end. */
+const SHOWN = 25;
+
 export function Board({ companies, today }: { companies: Card[]; today: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -44,7 +47,7 @@ export function Board({ companies, today }: { companies: Card[]; today: string }
                 <StageBadge stage={st} />
                 <span className="num text-[13px] text-faint">{list.length}</span>
               </div>
-              {list.map((c) => {
+              {list.slice(0, SHOWN).map((c) => {
                 const d = dueState(c, today);
                 return (
                   <Link
@@ -65,6 +68,7 @@ export function Board({ companies, today }: { companies: Card[]; today: string }
                   </Link>
                 );
               })}
+              {list.length > SHOWN ? <p className="px-1.5 py-1 text-[12px] text-faint">And {list.length - SHOWN} more. Search to find one.</p> : null}
               {list.length === 0 ? <div className="rounded-xl border border-dashed border-control px-3 py-6 text-center text-[12px] text-faint">Drop here</div> : null}
             </section>
           );

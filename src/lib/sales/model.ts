@@ -45,7 +45,14 @@ export type QuickLog = (typeof QUICK_LOGS)[number];
 
 export const SOURCES = ["Find companies", "Google Maps", "Facebook group", "LinkedIn", "TikTok", "Referral", "Website", "Other"];
 export const CRMS = ["Housecall Pro", "Jobber", "ServiceTitan", "None / paper", "Other"];
-export const LOST_REASONS = ["No reply", "Not interested", "Price", "Already has a tool", "Bad timing", "Not a fit", "Other"];
+/** They asked not to be emailed again. Final: such a company keeps its place in the CRM so it can never be found, added or emailed again. */
+export const OPTED_OUT = "Asked for no more emails";
+/** Their mailbox turned the email away. */
+export const BOUNCED = "Email bounced";
+/** The most emails a day from one Gmail account. Google allows more, but mail nobody asked for gets an account blocked long before. */
+export const MAX_GOAL = 50;
+export const LOST_REASONS = ["No reply", OPTED_OUT, BOUNCED, "Not interested", "Price", "Already has a tool", "Bad timing", "Not a fit", "Other"];
+export const isOptedOut = (c: { stage: Stage; lost_reason: string | null }) => c.stage === "lost" && c.lost_reason === OPTED_OUT;
 
 export const SETUP_STEPS: Array<[string, string]> = [
   ["signup", "Signed up at enqor.site"],
@@ -200,8 +207,9 @@ export function whatsappUrl(phone: string | null | undefined): string | null {
   if (d.length === 10) d = `1${d}`;
   return d.length >= 11 && d.length <= 15 ? `https://wa.me/${d}` : null;
 }
-export function gmailUrl(to: string, subject: string, body: string): string {
-  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+/** `from` picks which of the Google accounts signed in to this browser opens it. */
+export function gmailUrl(to: string, subject: string, body: string, from?: string | null): string {
+  return `https://mail.google.com/mail/?${from ? `authuser=${encodeURIComponent(from)}&` : ""}view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 export const DEFAULT_TEMPLATES: Array<Omit<Template, "id">> = [
@@ -443,7 +451,7 @@ export function fromHtmlBackup(json: unknown): {
   if (typeof s.yourName === "string" && s.yourName) settings.your_name = s.yourName;
   if (typeof s.address === "string" && s.address) settings.address = s.address;
   if (typeof s.youtube === "string" && s.youtube) settings.youtube = s.youtube;
-  if (typeof s.dailyGoal === "number" && s.dailyGoal >= 1 && s.dailyGoal <= 200) settings.daily_goal = Math.round(s.dailyGoal);
+  if (typeof s.dailyGoal === "number" && s.dailyGoal >= 1) settings.daily_goal = Math.min(MAX_GOAL, Math.round(s.dailyGoal));
   if (typeof s.followupDays === "number" && s.followupDays >= 1 && s.followupDays <= 60) settings.followup_days = Math.round(s.followupDays);
   return { companies, activities, templates, settings };
 }
@@ -463,7 +471,7 @@ export function digestText(input: {
 }): { subject: string; text: string } | null {
   const { late, dueToday, pilotsEnding } = input;
   const lines: string[] = [];
-  const list = (title: string, rows: string[]) => { if (rows.length) lines.push(title, ...rows.map((r) => `  - ${r}`), ""); };
+  const list = (title: string, rows: string[]) => { if (rows.length) lines.push(title, ...rows.slice(0, 10).map((r) => `  - ${r}`), ...(rows.length > 10 ? [`  and ${rows.length - 10} more`] : []), ""); };
   list(`Overdue (${late.length})`, late.map((c) => `${c.name} · ${STAGE_LABEL[c.stage]} · was due ${c.next_date}`));
   list(`Due today (${dueToday.length})`, dueToday.map((c) => `${c.name} · ${STAGE_LABEL[c.stage]}`));
   list(`Pilots ending soon (${pilotsEnding.length})`, pilotsEnding.map((c) => `${c.name} · ends ${c.pilot_end}. Ask for a testimonial and offer the paid plan.`));

@@ -4,7 +4,7 @@ import { emailAiReady } from "@/lib/ai/claude";
 import { businessDetail, requireOperator } from "@/lib/ops";
 import { activitiesFor, getCompany, getSettings, listTemplates, orgOptions } from "@/lib/sales/data";
 import { linksFromNotes } from "@/lib/sales/contact";
-import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, localDate } from "@/lib/sales/model";
+import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, isOptedOut, localDate } from "@/lib/sales/model";
 import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
@@ -28,6 +28,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
   const biz = c.org_id ? await businessDetail(c.org_id).catch(() => null) : null;
   const today = localDate(new Date(), s.timezone);
   const links = linksFromNotes(c.notes);
+  const never = isOptedOut(c);
   const pilotDay = c.pilot_start ? Math.max(0, daysBetween(c.pilot_start, today)) + 1 : null;
   const showPilot = c.stage === "pilot" || c.stage === "paying" || !!c.pilot_start;
   const site = c.website ? (c.website.startsWith("http") ? c.website : `https://${c.website}`) : null;
@@ -61,7 +62,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
           <Panel title="Log what happened" aside="Moves the stage forward for you">
             <div className="grid gap-4 px-5 py-4">
               <div className="flex flex-wrap gap-2">
-                {QUICK_LOGS.map((t) => (
+                {QUICK_LOGS.filter((t) => !never || (t !== "email" && t !== "followup")).map((t) => (
                   <form key={t} action={quickLogAction}>
                     <input type="hidden" name="id" value={c.id} />
                     <input type="hidden" name="type" value={t} />
@@ -78,7 +79,11 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
             </div>
           </Panel>
 
-          <Panel title="Email" aside={c.stage === "prospect" ? "First email" : "Follow-up"}>
+          {never ? (
+            <Panel title="Email">
+              <p className="px-5 py-4 text-[14px] text-muted">They asked for no more emails. ENQOR won&apos;t write to them, add them or suggest them again.</p>
+            </Panel>
+          ) : <Panel title="Email" aside={c.stage === "prospect" ? "First email" : "Follow-up"}>
             {c.website && (!c.email || !links.photo) ? (
               <form action={findEmailAction} className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
                 <input type="hidden" name="id" value={c.id} />
@@ -88,7 +93,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
             ) : null}
             {c.stage === "prospect" ? <EmailWriter c={{ id: c.id, email: c.email, website: c.website, stage: c.stage }} ai={emailAiReady()} missing={[!s.your_name && "your name", !s.address && "your mailing address"].filter((x): x is string => !!x)} /> : null}
             <EmailBox c={c} templates={templates} settings={s} />
-          </Panel>
+          </Panel>}
 
           <Panel title="Timeline" aside={`${acts.length} entr${acts.length === 1 ? "y" : "ies"}`}>
             {acts.length ? (
@@ -169,10 +174,10 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[13px] text-faint">
             <span>Added {fmtDay(c.created_at, true)}{c.source ? ` · ${c.source}` : ""}</span>
-            <form action={deleteCompanyAction}>
+            {never ? <span>Kept, so it can&apos;t come back</span> : <form action={deleteCompanyAction}>
               <input type="hidden" name="id" value={c.id} />
               <SubmitButton pending="Deleting…" className="btn-danger btn-sm" confirm={`Delete ${c.name} and its timeline? This can't be undone.`}>Delete</SubmitButton>
-            </form>
+            </form>}
           </div>
         </div>
       </div>
