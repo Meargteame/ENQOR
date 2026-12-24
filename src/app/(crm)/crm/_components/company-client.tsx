@@ -1,8 +1,9 @@
 "use client";
 import { useActionState, useMemo, useState, useTransition } from "react";
+import { isOptedOut } from "@/lib/sales/model";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
-import { LOST_REASONS, SETUP_STEPS, STAGES, STAGE_LABEL, fillTemplate, gmailUrl, isOptedOut, type Company, type SalesSettings, type Stage, type Template } from "@/lib/sales/model";
+import { LOST_REASONS, SETUP_STEPS, STAGES, STAGE_LABEL, fillTemplate, gmailUrl, type Company, type SalesSettings, type Stage, type Template } from "@/lib/sales/model";
 import { logSentAction, pilotAction, setupStepAction, stageAction } from "../actions";
 import { FormNote } from "./bits";
 
