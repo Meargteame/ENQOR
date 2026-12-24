@@ -1,14 +1,15 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { FIRST_GOAL } from "@/lib/sales/daily";
+import { MAX_GOAL, isOptedOut } from "@/lib/sales/model";
 import { operatorEmails, requireOperator } from "@/lib/ops";
 import { sendEmail } from "@/lib/integrations/email";
 import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
 import { listSource, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
 import { readWebsite } from "@/lib/sales/website";
-import { FIRST_GOAL } from "@/lib/sales/daily";
-import { MAX_GOAL, EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isOptedOut, isStage, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
+import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
 
 export type FormResult = { ok?: boolean; text?: string; at?: number };
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();

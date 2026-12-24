@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { isOptedOut } from "@/lib/sales/model";
 import { emailAiReady } from "@/lib/ai/claude";
 import { businessDetail, requireOperator } from "@/lib/ops";
 import { activitiesFor, getCompany, getSettings, listTemplates, orgOptions } from "@/lib/sales/data";
 import { linksFromNotes } from "@/lib/sales/contact";
-import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, isOptedOut, localDate } from "@/lib/sales/model";
+import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, localDate } from "@/lib/sales/model";
 import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
