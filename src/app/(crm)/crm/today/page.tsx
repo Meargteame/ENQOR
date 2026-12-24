@@ -3,7 +3,7 @@ import { requireOperator } from "@/lib/ops";
 import { nextGoal, planDay, startingGoal, inEmailFlow } from "@/lib/sales/daily";
 import { emailsSentToday, firstEmailAt, getSettings, listCompanies } from "@/lib/sales/data";
 import { MAX_GOAL, addDays, daysBetween, dueState, localDate } from "@/lib/sales/model";
-import { EmptyState, Meter, PageHeader } from "@/components/ui";
+import { Meter, PageHeader } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import { CompanyLine, Panel, fmtDay } from "../_components/bits";
 import { Answers } from "../_components/answers";
@@ -27,11 +27,11 @@ export default async function CrmToday() {
   const now = companies.filter((c) => dueState(c, today) === "today");
   const ending = companies.filter((c) => c.stage === "pilot" && c.pilot_end && c.pilot_end <= addDays(today, 5)).sort((a, b) => (a.pilot_end ?? "").localeCompare(b.pilot_end ?? ""));
 
-  const block = (title: string, rows: typeof companies, empty: string, extra?: (c: (typeof companies)[number]) => React.ReactNode) => (
+  const block = (title: string, rows: typeof companies, extra?: (c: (typeof companies)[number]) => React.ReactNode) => rows.length ? (
     <Panel title={title} aside={`${rows.length}`} className="mb-3.5">
-      {rows.length ? <ul>{rows.map((c) => <CompanyLine key={c.id} c={c} today={today} extra={extra?.(c)} />)}</ul> : <div className="p-5"><EmptyState title={empty} /></div>}
+      <ul>{rows.map((c) => <CompanyLine key={c.id} c={c} today={today} extra={extra?.(c)} />)}</ul>
     </Panel>
-  );
+  ) : null;
 
   return (
     <>
@@ -65,9 +65,9 @@ export default async function CrmToday() {
           {first ? <div className="border-t border-line pt-3"><Answers /></div> : null}
         </div>
       </Panel>
-      {block("Overdue", late, "Nothing overdue.")}
-      {block("Due today", now, "Nothing due today.")}
-      {block("Pilots ending within 5 days", ending, "No pilots ending soon. When one ends, ask for a testimonial and offer the paid plan.", (c) => (
+      {block("Overdue", late)}
+      {block("Due today", now)}
+      {block("Pilots ending within 5 days", ending, (c) => (
         <span className="hidden text-[13px] text-muted md:inline">ends {fmtDay(c.pilot_end)}</span>
       ))}
     </>
