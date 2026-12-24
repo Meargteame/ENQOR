@@ -1,6 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { FIRST_GOAL } from "@/lib/sales/daily";
+import { MAX_GOAL, isOptedOut } from "@/lib/sales/model";
 import { operatorEmails, requireOperator } from "@/lib/ops";
 import { sendEmail } from "@/lib/integrations/email";
 import * as data from "@/lib/sales/data";
@@ -21,6 +23,8 @@ function companyFields(fd: FormData) {
   return cleanInput(v);
 }
 
+const NO_MORE = "asked for no more emails, so ENQOR won't add or email it again.";
+
 // ---------------------------------------------------------------------------
 // Companies
 // ---------------------------------------------------------------------------
@@ -28,6 +32,8 @@ export async function createCompanyAction(_prev: FormResult, fd: FormData): Prom
   const op = await requireOperator();
   const input = companyFields(fd);
   if (!input.name) return { ok: false, text: "Company name is required.", at: Date.now() };
+  const never = await data.findOptedOut(input);
+  if (never) return { ok: false, text: `“${never.name}” ${NO_MORE}`, at: Date.now() };
   const dupe = await data.findDuplicate(input);
   if (dupe && fd.get("confirm_dupe") !== "1") return { ok: false, text: `“${dupe.name}” is already in your CRM (same name or email).`, at: Date.now() };
   const id = await data.createCompany(input, op.email);
@@ -41,6 +47,9 @@ export async function updateCompanyAction(_prev: FormResult, fd: FormData): Prom
   if (!isId(id)) return { ok: false, text: "Unknown company.", at: Date.now() };
   const input = companyFields(fd);
   if (!input.name) return { ok: false, text: "Company name is required.", at: Date.now() };
+  const [now, never] = [await data.getCompany(id), await data.findOptedOut(input, id)];
+  if (now && isOptedOut(now)) return { ok: false, text: "They asked for no more emails, so their details stay as they are.", at: Date.now() };
+  if (never) return { ok: false, text: `“${never.name}” ${NO_MORE}`, at: Date.now() };
   const dupe = await data.findDuplicate(input, id);
   if (dupe) return { ok: false, text: `“${dupe.name}” already has that name or email.`, at: Date.now() };
   delete input.stage;
@@ -130,6 +139,8 @@ export async function deleteCompanyAction(fd: FormData) {
   await requireOperator();
   const id = str(fd, "id");
   const c = await data.getCompany(id);
+  // Deleting it would let it be found and emailed again.
+  if (c && isOptedOut(c)) return;
   if (c) await data.deleteCompany(id);
   done();
   // Back to the list it was on.
@@ -261,7 +272,7 @@ export async function settingsAction(_prev: FormResult, fd: FormData): Promise<F
     your_name: str(fd, "your_name").slice(0, 120) || null,
     address: str(fd, "address").slice(0, 300) || null,
     youtube: str(fd, "youtube").slice(0, 300) || null,
-    daily_goal: int("daily_goal", 1, 200, 10),
+    daily_goal: Math.min(MAX_GOAL, int("daily_goal", 1, 10_000, FIRST_GOAL)),
     followup_days: int("followup_days", 1, 60, 4),
     timezone: tz,
     morning_email: fd.get("morning_email") === "on",

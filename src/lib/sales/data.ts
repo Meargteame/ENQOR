@@ -8,10 +8,12 @@ import {
   ACTIVITY_LABEL,
   DEFAULT_TEMPLATES,
   STAGE_LABEL,
+  isOptedOut,
   localDate,
   quickLogPatch,
   sameCompany,
   stagePatch,
+  MAX_GOAL,
   type Activity,
   type ActivityType,
   type Company,
@@ -31,6 +33,17 @@ const must = <T>(r: { data: T | null; error: { message: string } | null }): T =>
   return r.data as T;
 };
 
+/** The database hands out at most 1,000 rows at a time, so a longer list is read page by page. */
+const PAGE = 1000;
+async function every<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (;;) {
+    const rows = must(await page(out.length, out.length + PAGE - 1)) as T[];
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Settings + first-run seed
 // ---------------------------------------------------------------------------
@@ -39,7 +52,7 @@ export const DEFAULT_SETTINGS: SalesSettings = {
 };
 export async function getSettings(): Promise<SalesSettings> {
   const row = must(await db().from("sales_settings").select("*").eq("id", 1).maybeSingle()) as SalesSettings | null;
-  if (row) return { ...DEFAULT_SETTINGS, ...row };
+  if (row) return { ...DEFAULT_SETTINGS, ...row, daily_goal: Math.min(MAX_GOAL, row.daily_goal) };
   await db().from("sales_settings").upsert({ id: 1 }, { onConflict: "id", ignoreDuplicates: true });
   return DEFAULT_SETTINGS;
 }
@@ -65,7 +78,8 @@ export async function ensureSeeded() {
 const normalize = (c: Company): Company => ({ ...c, price: c.price === null ? null : Number(c.price), job_value: c.job_value === null ? null : Number(c.job_value), setup: c.setup ?? {} });
 
 export async function listCompanies(): Promise<Company[]> {
-  return (must(await db().from("sales_companies").select("*").order("updated_at", { ascending: false }).limit(5000)) as Company[]).map(normalize);
+  const rows = await every<Company>((a, b) => db().from("sales_companies").select("*").order("id").range(a, b));
+  return rows.map(normalize).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 }
 export async function getCompany(id: string): Promise<Company | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
@@ -73,8 +87,13 @@ export async function getCompany(id: string): Promise<Company | null> {
   return row ? normalize(row) : null;
 }
 export async function findDuplicate(input: Pick<CompanyInput, "name" | "email">, exceptId?: string): Promise<Pick<Company, "id" | "name"> | null> {
-  const all = must(await db().from("sales_companies").select("id, name, email")) as Array<Pick<Company, "id" | "name" | "email">>;
+  const all = await every<Pick<Company, "id" | "name" | "email">>((a, b) => db().from("sales_companies").select("id, name, email").order("id").range(a, b));
   return all.find((c) => c.id !== exceptId && sameCompany(c, input)) ?? null;
+}
+
+/** The company that asked for no more emails, if this is the same one: by place, email, phone, or name and state. */
+export async function findOptedOut(input: Parameters<typeof sameLead>[1], exceptId?: string): Promise<Company | null> {
+  return (await listCompanies()).find((c) => c.id !== exceptId && isOptedOut(c) && sameLead(c, input)) ?? null;
 }
 
 export async function createCompany(input: CompanyInput, by: string): Promise<string> {
@@ -92,7 +111,7 @@ export async function deleteCompany(id: string) {
 
 export async function changeStage(id: string, to: Stage, by: string, extra: Partial<Company> = {}) {
   const c = await getCompany(id);
-  if (!c || c.stage === to) return;
+  if (!c || c.stage === to || isOptedOut(c)) return;
   const s = await getSettings();
   await updateCompany(id, { ...stagePatch(c, to, localDate(new Date(), s.timezone)), ...extra });
   await logActivity(id, "stage", `${STAGE_LABEL[c.stage]} → ${STAGE_LABEL[to]}${extra.lost_reason ? ` (${extra.lost_reason})` : ""}`, by);
@@ -100,12 +119,32 @@ export async function changeStage(id: string, to: Stage, by: string, extra: Part
 
 export async function quickLog(id: string, type: QuickLog, by: string, body?: string | null) {
   const c = await getCompany(id);
-  if (!c) return;
+  if (!c || (isOptedOut(c) && (type === "email" || type === "followup"))) return;
   const s = await getSettings();
   const patch = quickLogPatch(c, type, localDate(new Date(), s.timezone), s.followup_days);
   await logActivity(id, type, body ?? null, by);
   if (patch.stage && patch.stage !== c.stage) await logActivity(id, "stage", `${STAGE_LABEL[c.stage]} → ${STAGE_LABEL[patch.stage]}`, by);
   await updateCompany(id, patch);
+}
+
+/**
+ * Takes a company for one email: only the request that moves it on from `from` gets true, so two
+ * presses, or two open tabs, can't both send.
+ */
+export async function claimForEmail(id: string, from: Stage, patch: Partial<Company>): Promise<boolean> {
+  const rows = must(await db().from("sales_companies").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).eq("stage", from).select("id")) as unknown[];
+  return rows.length > 0;
+}
+/** When the first sales email went out. */
+export async function firstEmailAt(): Promise<string | null> {
+  const row = must(await db().from("sales_activities").select("at").eq("type", "email").order("at").limit(1).maybeSingle()) as { at: string } | null;
+  return row?.at ?? null;
+}
+/** Emails logged today, in the operator's timezone. */
+export async function emailsSentToday(tz: string, now = new Date()): Promise<number> {
+  const today = localDate(now, tz);
+  const acts = await activitiesSince(new Date(now.getTime() - 26 * 3600_000).toISOString());
+  return acts.filter((a) => (a.type === "email" || a.type === "followup") && localDate(new Date(a.at), tz) === today).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -118,7 +157,7 @@ export async function activitiesFor(companyId: string): Promise<Activity[]> {
   return must(await db().from("sales_activities").select("*").eq("company_id", companyId).order("at", { ascending: false }).limit(300)) as Activity[];
 }
 export async function activitiesSince(iso: string): Promise<Activity[]> {
-  return must(await db().from("sales_activities").select("*").gte("at", iso).order("at", { ascending: false }).limit(5000)) as Activity[];
+  return every<Activity>((a, b) => db().from("sales_activities").select("*").gte("at", iso).order("at", { ascending: false }).order("id").range(a, b));
 }
 export async function recentActivities(limit = 12): Promise<Activity[]> {
   return must(await db().from("sales_activities").select("*").order("at", { ascending: false }).limit(limit)) as Activity[];
@@ -168,7 +207,7 @@ export async function deleteTask(id: string) {
 // Import
 // ---------------------------------------------------------------------------
 export async function importCompanies(inputs: CompanyInput[], by: string): Promise<{ added: number; skipped: number }> {
-  const existing = must(await db().from("sales_companies").select("id, name, email, phone, state, place_id")) as Array<Pick<Company, "id" | "name" | "email" | "phone" | "state" | "place_id">>;
+  const existing = await every<Pick<Company, "id" | "name" | "email" | "phone" | "state" | "place_id">>((a, b) => db().from("sales_companies").select("id, name, email, phone, state, place_id").order("id").range(a, b));
   const seen: Array<Parameters<typeof sameLead>[0]> = [...existing];
   const fresh: CompanyInput[] = [];
   let skipped = 0;
@@ -188,7 +227,7 @@ export async function importCompanies(inputs: CompanyInput[], by: string): Promi
 export async function importHtmlBackup(json: unknown, by: string): Promise<{ added: number; skipped: number; activities: number; templates: number; error?: string }> {
   const b = fromHtmlBackup(json);
   if (b.error) return { added: 0, skipped: 0, activities: 0, templates: 0, error: b.error };
-  const existing = must(await db().from("sales_companies").select("id, name, email")) as Array<Pick<Company, "id" | "name" | "email">>;
+  const existing = await every<Pick<Company, "id" | "name" | "email">>((a, b) => db().from("sales_companies").select("id, name, email").order("id").range(a, b));
   const idMap = new Map<string, string>();
   let added = 0, skipped = 0;
   for (const c of b.companies) {

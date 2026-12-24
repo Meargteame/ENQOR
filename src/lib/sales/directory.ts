@@ -133,9 +133,14 @@ function shuffleKey(id: string): number {
  * company has, so one location is the nearest sign of a small one.
  */
 export function readyOrder(dir = defaultDir()): DirectoryHit[] {
-  return memo(dir, "ready", () => rank(dir));
+  return memo(dir, "ready", () => ranked(dir).map((s) => s.h));
 }
-function rank(dir: string): DirectoryHit[] {
+/** The ones to email first: one local company with its own website, named for heating and cooling. Same order as readyOrder. */
+export function goodFits(dir = defaultDir()): DirectoryHit[] {
+  return memo(dir, "good", () => ranked(dir).filter((s) => s.good && s.h.row[7]).map((s) => s.h));
+}
+const ranked = (dir: string) => memo(dir, "ranked", () => rank(dir));
+function rank(dir: string): Array<{ h: DirectoryHit; good: boolean; score: number; mix: number }> {
   const right = fits(dir);
   const all = Object.keys(directoryInfo(dir)?.states ?? {}).flatMap((state) => rowsFor(state, dir).map((row) => ({ row, state, miles: null })));
   const names = new Map<string, number>(), hosts = new Map<string, number>();
@@ -144,9 +149,10 @@ function rank(dir: string): DirectoryHit[] {
   const scored = all.map((h) => {
     const host = siteHost(h.row[7]);
     const local = names.get(cityKey(h.row[1]))! < 3 && (!host || hosts.get(host) === 1);
-    return { h, score: (right(h.row[1]) ? 20 : 0) + (local ? 10 : 0) + reach(h.row), mix: shuffleKey(h.row[0]) };
+    const named = right(h.row[1]);
+    return { h, good: named && local, score: (named ? 20 : 0) + (local ? 10 : 0) + reach(h.row), mix: shuffleKey(h.row[0]) };
   });
-  return scored.sort((a, b) => b.score - a.score || a.mix - b.mix).map((s) => s.h);
+  return scored.sort((a, b) => b.score - a.score || a.mix - b.mix);
 }
 
 export const RADIUS_MILES = 25;
