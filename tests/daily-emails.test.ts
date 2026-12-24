@@ -47,7 +47,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 const actions = () => import("@/app/(crm)/crm/send-email");
-const connect = async (operator = "op@enqor.test") => { const { seal, GMAIL_COOKIE } = await import("@/lib/sales/gmail"); h.jar.set(GMAIL_COOKIE, seal({ email: "sam@gmail.com", refresh: `r${Math.random()}` }, operator)); };
+const connect = async (operator = "op@enqor.test") => { const { seal, GMAIL_COOKIE } = await import("@/lib/sales/gmail"); h.jar.set(GMAIL_COOKIE, seal({ email: "sam@gmail.com", refresh: `r${Math.random()}`, reads: true }, operator)); };
 const mails = () => google.filter((g) => g.url.includes("/messages/send")).map((g) => Buffer.from(JSON.parse(String(g.init.body)).raw, "base64url").toString("utf8"));
 const company = (n: number) => db.rows("sales_companies").find((c) => c.id === uuid(n))!;
 const email = (n: number, more = {}) => ({ id: uuid(n), place_id: null, kind: "email" as const, to: `a${n}@air${n}.test`, subject: "Calls after 5 at Air", body: BODY, ...more });
@@ -329,13 +329,13 @@ describe("picking from the company list", () => {
 describe("connecting Gmail", () => {
   const done = async (q: string) => { const { GET } = await import("@/app/(crm)/crm/gmail/done/route"); return GET(new Request(`https://enqor.test/crm/gmail/done?${q}`)); };
   const token = (over = {}, address = "sam@gmail.com") => vi.stubGlobal("fetch", vi.fn(async () => Response.json({ refresh_token: "r", scope: "openid email https://www.googleapis.com/auth/gmail.send", id_token: `x.${Buffer.from(JSON.stringify({ email: address })).toString("base64url")}.y`, ...over })));
-  it("asks Google for sending only", async () => {
+  it("asks Google for sending and reading, never for changing or deleting", async () => {
     const { GET } = await import("@/app/(crm)/crm/gmail/connect/route");
     const to = await GET().catch((e: Error) => decodeURIComponent(e.message).replace(/\+/g, " "));
     expect(to).toContain("https://accounts.google.com/o/oauth2/v2/auth");
-    expect(to).toContain("scope=openid email https://www.googleapis.com/auth/gmail.send&");
+    expect(to).toContain("scope=openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly&");
     expect(to).toContain("redirect_uri=https://enqor.test/crm/gmail/done");
-    expect(to).not.toMatch(/gmail\.(readonly|modify|compose|metadata)|mail\.google\.com/);
+    expect(to).not.toMatch(/gmail\.(modify|compose|insert|settings)|mail\.google\.com/);
   });
   it("keeps the permission sealed in the browser, and only after the same browser asked", async () => {
     const { GMAIL_COOKIE, STATE_COOKIE, unseal } = await import("@/lib/sales/gmail");
@@ -345,7 +345,7 @@ describe("connecting Gmail", () => {
     await expect(done("code=c&state=s")).rejects.toThrow(/redirect \/crm\/today\/emails$/);
     const kept = h.jar.get(GMAIL_COOKIE)!;
     expect(kept).not.toContain("sam@gmail.com");
-    expect(unseal(kept, "op@enqor.test")).toEqual({ email: "sam@gmail.com", refresh: "r" });
+    expect(unseal(kept, "op@enqor.test")).toEqual({ email: "sam@gmail.com", refresh: "r", reads: false });
     expect(unseal(kept, "other@enqor.test")).toBeNull();
     expect(JSON.stringify(db.tables)).not.toContain(kept);
   });
