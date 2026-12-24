@@ -15,6 +15,7 @@ vi.mock("@/lib/auth", () => ({ requireUser: async () => ({ email: "op@enqor.test
 vi.mock("@/lib/sales/data", () => ({
   getSettings: async () => ({ timezone: "UTC" }),
   listCompanies: async () => db.companies,
+  activitiesOf: async (ids: string[]) => ids.flatMap((id) => [{ company_id: id, type: "email", body: "Subject: x", at: "2026-12-22T10:00:00Z", created_by: "op" }, { company_id: id, type: "stage", body: "Added · To contact", at: "2026-12-21T10:00:00Z", created_by: "ENQOR" }]),
   getCompany: async (id: string) => (db.companies as Company[]).find((c) => c.id === id) ?? null,
   deleteCompany: async (id: string) => { db.deleted.push(id); },
 }));
@@ -86,6 +87,14 @@ describe("finding a company", () => {
     expect(html).toContain("1 match.");
     expect(matchesSearch(company(1, "Cool Air", "lost", { owner_name: "Mike Ross" }), " mike ")).toBe(true);
     expect(matchesSearch(company(1, "Cool Air", "lost"), "")).toBe(true);
+  });
+});
+
+describe("the steps on a card", () => {
+  it("shows the last one, with the ones before behind it", async () => {
+    const html = await pipelinePage({ q: "air emailed" });
+    expect(html).toMatch(/<summary[^>]*>First email sent, Dec 22<\/summary>/);
+    expect(html).toContain("Dec 21: Picked from the company list");
   });
 });
 

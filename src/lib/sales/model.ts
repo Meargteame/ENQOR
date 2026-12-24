@@ -39,6 +39,31 @@ export const ACTIVITY_LABEL: Record<ActivityType, string> = {
   setup: "Setup step done",
   result: "Result",
 };
+/** Who a step is by when ENQOR took it itself. Everything else is the operator's own. */
+export const ASSISTANT = "ENQOR";
+export const FILLED_IN = "Filled in from their website: ";
+/**
+ * One line of a company's history, in plain words. Null for steps another line already tells, like the
+ * stage change that comes with an email.
+ */
+export function historyLine(a: Pick<Activity, "type" | "body" | "created_by">): string | null {
+  const body = a.body ?? "";
+  switch (a.type) {
+    case "email": return "First email sent";
+    case "followup": return "Follow-up sent";
+    case "reply": return "They answered";
+    case "stage": {
+      if (/^(Added|Imported)/.test(body)) return a.created_by === ASSISTANT ? "Picked from the company list" : "Added";
+      const lost = body.match(/Lost \((.+)\)$/)?.[1];
+      if (lost) return `Lost: ${lost.charAt(0).toLowerCase()}${lost.slice(1)}`;
+      const to = body.match(/→ (.+)$/)?.[1];
+      return to && !["Emailed", "Followed up", "Replied"].includes(to) ? `Moved to ${to}` : null;
+    }
+    case "note": return body.startsWith(FILLED_IN) ? "Details filled in from their website" : body.startsWith(LOOKED) ? "Website read, no email found" : null;
+    default: return ACTIVITY_LABEL[a.type];
+  }
+}
+export const LOOKED = "No email on their website";
 /** The one-click logs on a company page. */
 export const QUICK_LOGS = ["email", "followup", "reply", "call", "meeting"] as const;
 export type QuickLog = (typeof QUICK_LOGS)[number];

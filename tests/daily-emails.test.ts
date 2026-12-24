@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emailProblem, followUpEmail, greetedName, logBody, loggedSubject, nextGoal, planDay, repliesUrl, startingGoal } from "@/lib/sales/daily";
-import { BOUNCED, MAX_GOAL, OPTED_OUT, digestText, gmailUrl, type Company, type Stage } from "@/lib/sales/model";
+import { BOUNCED, MAX_GOAL, OPTED_OUT, digestText, gmailUrl, historyLine, type Company, type Stage } from "@/lib/sales/model";
 import type { Prepared } from "@/lib/sales/outreach";
 import { FakeDb } from "./fake-db";
 
@@ -278,11 +278,44 @@ describe("picking from the company list", () => {
     expect(names).toContain("Hale Air");
     for (const n of ["Known Air", "Down Air", "Busy Air", "Silent Air", "Nomail Air"]) expect(names).not.toContain(n);
     const hale = r.ready.find((p: Prepared) => p.name === "Hale Air")!;
-    expect(hale).toMatchObject({ to: "office@hale.test", at: 4, id: null, kind: "email" });
+    expect(hale).toMatchObject({ to: "office@hale.test", at: 4, kind: "email" });
     expect(emailProblem(hale, me)).toBeNull();
-    expect(db.rows("sales_companies")).toHaveLength(1);
+    const inCrm = db.rows("sales_companies").find((c) => c.id === hale.id)!;
+    expect(inCrm).toMatchObject({ name: "Hale Air", email: "office@hale.test", stage: "prospect", place_id: "ov:5" });
+    expect(db.rows("sales_activities").filter((a) => a.company_id === hale.id).every((a) => a.created_by === "ENQOR")).toBe(true);
   });
-  it("adds a company to the CRM only when it's sent, opened or skipped", async () => {
+  it("adds no more than the day needs, goes on where it stopped, and never twice", async () => {
+    const { prepareFromList } = await import("@/lib/sales/outreach");
+    const one = await prepareFromList(0, 1);
+    expect(one.ready.map((p: Prepared) => p.name)).toEqual(["Hale Air"]);
+    expect(db.rows("sales_companies")).toHaveLength(2);
+    const two = await prepareFromList(one.next!, 1);
+    expect(two.ready.map((p: Prepared) => p.name)).toEqual(["Late Air"]);
+    expect((await prepareFromList(0, 6)).ready).toEqual([]);
+    expect(db.rows("sales_companies").map((c) => c.name)).toEqual(["Known Air", "Hale Air", "Late Air"]);
+  });
+  it("fills in only what's empty, and says where it's from", async () => {
+    SITE["dan.test"] = `<p>Started in 2002 by Dan Hale</p><p>Mon - Fri 8:00 am - 4:00 pm</p><a href="mailto:office@dan.test">Email</a>`;
+    db.tables.sales_companies.push(row(2, "prospect", { name: "Dan Air", email: null, website: "https://dan.test" }), row(3, "prospect", { name: "Mine Air", website: "https://dan.test", owner_name: "Sue Pike", notes: "Call after 3", email: "sue@mine.test" }));
+    const { prepareExisting } = await import("@/lib/sales/outreach");
+    expect((await prepareExisting(uuid(3)))?.body).toContain("Hi Sue,");
+    expect(company(3)).toMatchObject({ owner_name: "Sue Pike", email: "sue@mine.test", notes: "Call after 3" });
+    const p = await prepareExisting(uuid(2));
+    expect(p).toMatchObject({ to: "office@dan.test" });
+    expect(company(2)).toMatchObject({ owner_name: "Dan Hale", email: "office@dan.test" });
+    expect(company(2).notes).toContain("8:00 am");
+    const said = db.rows("sales_activities").find((a) => a.company_id === uuid(2) && a.type === "note")!;
+    expect(said).toMatchObject({ created_by: "ENQOR", body: expect.stringMatching(/^Filled in from their website: owner Dan Hale \(“.*Dan Hale.*”, home page\); email office@dan\.test/) });
+    expect((await prepareExisting(uuid(2)))?.notes).toContain("The name Dan Hale is from their website.");
+  });
+  it("looks for a missing email once", async () => {
+    db.tables.sales_companies.push(row(2, "prospect", { name: "Silent Air", email: null, website: "https://silent.test" }));
+    const { prepareExisting } = await import("@/lib/sales/outreach");
+    expect(await prepareExisting(uuid(2))).toBeNull();
+    expect(await prepareExisting(uuid(2))).toBeNull();
+    expect(db.rows("sales_activities").filter((a) => a.body.startsWith("No email on their website"))).toHaveLength(1);
+  });
+  it("can send, open or skip one that is only on the list", async () => {
     const { sendEmailAction, skipEmailAction } = await actions();
     const from = (place_id: string, to: string) => ({ id: null, place_id, kind: "email" as const, to, subject: "Calls after 5 at Air", body: BODY });
     expect((await sendEmailAction(from("ov:5", "office@hale.test"), false)).ok).toBe(true);
@@ -323,6 +356,16 @@ describe("connecting Gmail", () => {
       await expect(done("code=c&state=s")).rejects.toThrow(`gmail=${why}`);
       expect(h.jar.has(GMAIL_COOKIE)).toBe(false);
     }
+  });
+});
+
+describe("a company's history", () => {
+  it("tells each step once, in plain words", () => {
+    const line = (type: string, body: string | null, by = "ENQOR") => historyLine({ type, body, created_by: by } as never);
+    expect([
+      line("stage", "Added · To contact"), line("stage", "Added · To contact", "op"), line("note", "Filled in from their website: email x."), line("email", "Subject: x"), line("stage", "To contact → Emailed"),
+      line("followup", null), line("reply", null), line("stage", "Emailed → Lost (Asked for no more emails)"), line("stage", "Replied → Call booked"), line("note", "mine", "op"),
+    ]).toEqual(["Picked from the company list", "Added", "Details filled in from their website", "First email sent", null, "Follow-up sent", "They answered", "Lost: asked for no more emails", "Moved to Call booked", null]);
   });
 });
 
