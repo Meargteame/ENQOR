@@ -35,7 +35,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
   return (
     <>
       <PageHeader
-        crumb={<Link href="/crm/companies" className="link">Companies</Link>}
+        crumb={c.stage === "prospect" ? <Link href="/crm/companies" className="link">Companies</Link> : <Link href="/crm/pipeline" className="link">Pipeline</Link>}
         title={
           <span className="flex items-center gap-3">
             <CompanyPhoto name={c.name} photo={links.photo} />
