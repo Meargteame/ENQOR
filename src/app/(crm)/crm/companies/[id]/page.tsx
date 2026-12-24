@@ -4,7 +4,7 @@ import { emailAiReady } from "@/lib/ai/claude";
 import { businessDetail, requireOperator } from "@/lib/ops";
 import { activitiesFor, getCompany, getSettings, listTemplates, orgOptions } from "@/lib/sales/data";
 import { linksFromNotes } from "@/lib/sales/contact";
-import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, isToContact, localDate } from "@/lib/sales/model";
+import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, localDate } from "@/lib/sales/model";
 import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
@@ -35,7 +35,7 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
   return (
     <>
       <PageHeader
-        crumb={isToContact(c) ? <Link href="/crm/companies" className="link">Companies</Link> : <Link href="/crm/pipeline" className="link">Pipeline</Link>}
+        crumb={c.stage === "prospect" ? <Link href="/crm/companies" className="link">Companies</Link> : <Link href="/crm/pipeline" className="link">Pipeline</Link>}
         title={
           <span className="flex items-center gap-3">
             <CompanyPhoto name={c.name} photo={links.photo} />

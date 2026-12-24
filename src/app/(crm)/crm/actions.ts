@@ -7,7 +7,7 @@ import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
 import { listSource, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
 import { readWebsite } from "@/lib/sales/website";
-import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, isToContact, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
+import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
 
 export type FormResult = { ok?: boolean; text?: string; at?: number };
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -133,7 +133,7 @@ export async function deleteCompanyAction(fd: FormData) {
   if (c) await data.deleteCompany(id);
   done();
   // Back to the list it was on.
-  redirect(c && !isToContact(c) ? "/crm/pipeline" : "/crm/companies");
+  redirect(c && c.stage !== "prospect" ? "/crm/pipeline" : "/crm/companies");
 }
 
 /** "I sent it" from the email box: logs the right kind of email with the template's name. */
