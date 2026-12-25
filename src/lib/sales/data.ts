@@ -157,6 +157,11 @@ export async function logActivity(companyId: string, type: ActivityType, body: s
 export async function activitiesFor(companyId: string): Promise<Activity[]> {
   return must(await db().from("sales_activities").select("*").eq("company_id", companyId).order("at", { ascending: false }).limit(300)) as Activity[];
 }
+/** The history of a page of companies at once, newest first. */
+export async function activitiesOf(ids: string[]): Promise<Activity[]> {
+  const groups = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
+  return (await Promise.all(groups.map((g) => every<Activity>((a, b) => db().from("sales_activities").select("*").in("company_id", g).order("at", { ascending: false }).order("id").range(a, b))))).flat();
+}
 export async function activitiesSince(iso: string): Promise<Activity[]> {
   return every<Activity>((a, b) => db().from("sales_activities").select("*").gte("at", iso).order("at", { ascending: false }).order("id").range(a, b));
 }

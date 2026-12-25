@@ -5,6 +5,7 @@ import { emailProblem } from "@/lib/sales/daily";
 import { gmailUrl, type SalesSettings } from "@/lib/sales/model";
 import type { Prepared } from "@/lib/sales/outreach";
 import { EmptyState, Meter } from "@/components/ui";
+import { checkAnswersAction } from "../answer-actions";
 import { disconnectGmailAction, openedInGmailAction, sendEmailAction, skipEmailAction } from "../send-email";
 import { Answers } from "./answers";
 
@@ -22,10 +23,12 @@ const stored = (k: string) => { try { return window.localStorage.getItem(k); } c
 const store = (k: string, v: string) => { try { window.localStorage.setItem(k, v); } catch { /* private window: it starts from the top next time */ } };
 const pageName = (url: string) => { try { return new URL(url).pathname.replace(/\/$/, "").split("/").pop()?.replace(/\.\w+$/, "").replace(/[-_]+/g, " ") || "home page"; } catch { return "page"; } };
 
-export function SendEmails({ goal, sentToday, followUps, waiting, gmail, sender }: {
+export function SendEmails({ goal, sentToday, followUps, waiting, gmail, reads, sender }: {
   goal: number; sentToday: number; followUps: string[]; waiting: string[];
   /** The connected address, or null: then each one is opened in Gmail and sent there. */
   gmail: string | null;
+  /** ENQOR may look for answers in it before the follow-ups. */
+  reads: boolean;
   sender: Pick<SalesSettings, "your_name" | "address">;
 }) {
   const [sent, setSent] = useState(sentToday);
@@ -56,13 +59,22 @@ export function SendEmails({ goal, sentToday, followUps, waiting, gmail, sender 
 
   useEffect(() => { listAt.current = Number(stored(PLACE)) || 0; setFrom(stored(FROM) ?? ""); }, []);
 
+  // Whoever answered must not get a follow-up: look first. If that fails, the operator looks.
+  const [looking, setLooking] = useState(reads && followUps.length > 0);
+  useEffect(() => {
+    if (!looking) return;
+    let on = true;
+    checkAnswersAction().then((r) => { if (on && r.ok) setChecked(true); }).catch(() => undefined).finally(() => { if (on) setLooking(false); });
+    return () => { on = false; };
+  }, [looking]);
+
   // Write the next few while this one is being read.
   useEffect(() => {
     if (!checked || loading || failed || ended || stopped || queue.length >= Math.min(AHEAD, left)) return;
     setLoading(true);
     const batch = ids.current.splice(0, 3);
-    const q = batch.length ? `ids=${batch.join(",")}` : `from=${listAt.current ?? 0}`;
-    fetch(`/crm/today/emails/next?${q}`)
+    const q = batch.length ? `ids=${batch.join(",")}` : `from=${listAt.current ?? 0}&need=${Math.min(AHEAD, left) - queue.length}`;
+    fetch(`/crm/today/emails/next?${q}`, { method: "POST" })
       .then(async (r) => {
         if (!r.ok) throw new Error();
         const d = (await r.json()) as { ready: Prepared[]; next: number | null };
@@ -167,12 +179,13 @@ export function SendEmails({ goal, sentToday, followUps, waiting, gmail, sender 
   deliverRef.current = deliver;
   useEffect(() => () => { for (const x of live.current) { clearTimeout(x.timer); void deliverRef.current(x.p, x.act); } }, []);
 
+  if (!checked && looking) return <EmptyState title="Looking for answers in your Gmail…">Whoever wrote back won&apos;t get a follow-up.</EmptyState>;
   if (!checked) {
     return (
       <div className="panel grid gap-4 px-5 py-5">
         <div>
           <h2 className="h2">First, look for answers in Gmail</h2>
-          <p className="mt-1 text-[14px] text-muted">{followUps.length} follow-up{followUps.length === 1 ? " is" : "s are"} due. ENQOR can&apos;t read your mail, so mark anyone who wrote back, or whose email bounced. They won&apos;t get a second one.</p>
+          <p className="mt-1 text-[14px] text-muted">{followUps.length} follow-up{followUps.length === 1 ? " is" : "s are"} due. Mark anyone who wrote back, or whose email bounced. They won&apos;t get a second one.</p>
         </div>
         <Answers />
         <div className="flex flex-wrap gap-2">

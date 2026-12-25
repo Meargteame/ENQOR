@@ -6,7 +6,6 @@ import { MAX_GOAL, addDays, daysBetween, dueState, localDate } from "@/lib/sales
 import { Meter, PageHeader } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import { CompanyLine, Panel, fmtDay } from "../_components/bits";
-import { Answers } from "../_components/answers";
 import { closeQuietAction, startEmailsAction } from "../send-email";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +16,7 @@ export default async function CrmToday() {
   const today = localDate(new Date(), s.timezone);
   const [everyone, sent, first] = await Promise.all([listCompanies(), emailsSentToday(s.timezone), firstEmailAt()]);
   const plan = planDay(everyone, today);
+  const waiting = everyone.filter((c) => c.stage === "replied" && ["late", "today"].includes(dueState(c, today) ?? "")).length;
   const goal = startingGoal(s.daily_goal);
   const left = Math.max(0, goal - sent);
   const raise = first ? nextGoal(goal, daysBetween(localDate(new Date(first), s.timezone), today)) : null;
@@ -62,7 +62,12 @@ export default async function CrmToday() {
               <SubmitButton pending="Moving…" className="btn-secondary btn-sm">Move to Lost</SubmitButton>
             </form>
           ) : null}
-          {first ? <div className="border-t border-line pt-3"><Answers /></div> : null}
+          {first ? (
+            <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
+              <span className="flex-1 text-[14px] text-muted">{waiting ? <span className="text-ink" style={{ fontWeight: 500 }}>{waiting} waiting for you to write back.</span> : "See who wrote back."}</span>
+              <Link href="/crm/today/answers" className={`${waiting ? "btn-primary" : "btn-secondary"} btn-sm`}>Answers</Link>
+            </div>
+          ) : null}
         </div>
       </Panel>
       {block("Overdue", late)}

@@ -11,7 +11,7 @@ export function ConnectGmail({ ready, returnUrl, problem }: { ready: boolean; re
         {ready ? <a href="/crm/gmail/connect" className="btn-primary btn-sm">Connect Gmail</a> : null}
       </div>
       {problem ? <p role="alert" className="text-[13px] text-negative">{problem}</p> : null}
-      {ready ? <p className="text-[13px] text-faint">It lets ENQOR send, and nothing else. ENQOR can&apos;t read your mail.</p> : (
+      {ready ? <p className="text-[13px] text-faint">ENQOR sends what you press Send on, and looks for answers from companies you emailed, only while you have it open. It can&apos;t change or delete your mail. Google&apos;s page will say it can read your email, because it has no smaller permission for finding answers.</p> : (
         <details className="text-[14px] text-muted">
           <summary className="cursor-pointer text-ink" style={{ fontWeight: 500 }}>How to set it up, once</summary>
           <ol className="mt-2 grid list-decimal gap-1.5 pl-5">

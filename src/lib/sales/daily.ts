@@ -22,6 +22,8 @@ export type DayPlan = {
   followUps: Company[];
   /** Added by hand or from Find companies, and not emailed yet. */
   waiting: Company[];
+  /** Still to contact with no email yet, but a website ENQOR can look on. */
+  noEmail: Company[];
   /** Got both emails, and still silent. */
   quiet: Company[];
 };
@@ -32,6 +34,7 @@ export function planDay(companies: Company[], today: string): DayPlan {
   return {
     followUps: open.filter((c) => c.stage === "emailed" && due(c)).sort((a, b) => a.next_date!.localeCompare(b.next_date!)),
     waiting: open.filter((c) => c.stage === "prospect").sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    noEmail: companies.filter((c) => c.stage === "prospect" && !c.email && c.website).sort((a, b) => a.created_at.localeCompare(b.created_at)),
     quiet: open.filter((c) => c.stage === "followed_up" && due(c)),
   };
 }
