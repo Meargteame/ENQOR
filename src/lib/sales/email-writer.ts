@@ -8,6 +8,8 @@ import { greetingName } from "./owner-name";
 import { firstName, type Company, type SalesSettings } from "./model";
 import type { Fact, Found } from "./email-facts";
 import type { SitePage } from "./website";
+import { OFFER_TEXT, OPT_OUT } from "./first-email";
+export { OFFER_TEXT, OPT_OUT };
 
 type Who = Pick<Company, "name" | "owner_name"> & { source?: string | null };
 export type Opening = { subject: string; opening: string; used: Fact[] };
@@ -63,13 +65,6 @@ export function openingFromFacts(c: Pick<Company, "name" | "city"> & { source?: 
   if (lead) return { subject: `Daytime calls at ${co}`, opening: `${lead}${busy}, who answers the phone?`, used };
   return { subject: `Daytime calls at ${co}`, opening: `${busy}, who answers the phone at ${co}?`, used: [] };
 }
-
-/** The offer, in the words of the first sales email. Change the price here when it changes on /pricing. */
-export const OFFER_TEXT = [
-  "I run ENQOR. When you miss a call from a mobile, it texts the caller within seconds in your company's name, and reminds your team until someone calls back. I set it up with you, you keep your number, and it's $299 a month with no setup fee.",
-  "Roughly how many calls do you miss in a busy week? If it's more than a few, I can show you ENQOR on a 15-minute video call. You can also see how it works here: https://www.enqor.site/#how",
-];
-export const OPT_OUT = 'This is a sales email. If you\'d rather not hear from me, reply "no thanks" and I won\'t email again.';
 
 export function assembleEmail(c: Who, o: Opening, found: Pick<Found, "owner" | "answered" | "texting"> & { facts?: Fact[] }, s: Pick<SalesSettings, "your_name" | "address">, by: WrittenEmail["by"], movedTo: string | null = null): WrittenEmail {
   // A web address that now belongs to someone else names someone else's owner.

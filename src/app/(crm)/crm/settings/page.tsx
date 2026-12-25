@@ -18,7 +18,7 @@ export default async function CrmSettings() {
         </Panel>
         <Panel title="Morning email" aside={s.morning_email ? `On · ${String(s.digest_hour).padStart(2, "0")}:00 ${s.timezone}` : "Off"}>
           <div className="grid gap-2 px-5 py-4">
-            <p className="text-[14px] text-muted">Goes to the operator email(s). Lists who to follow up with today, who’s overdue and which pilots are ending.</p>
+            <p className="text-[14px] text-muted">Goes to the operator email(s). Lists who to follow up with today, who’s overdue and whose first month is ending.</p>
             <TestDigest />
           </div>
         </Panel>

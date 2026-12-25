@@ -118,6 +118,8 @@ Each business uses **its own** Twilio account and connects it to ENQOR in one st
 
 ## 7. Set up the first customer
 
+**Since the one-plan offer, start with `docs/ONBOARDING.md`:** the client pays, fills in one form and turns on forwarding. The steps below are the background, and still apply when the client's phone account is in their own name.
+
 1. Sign in at `/login` with your own email (the one in `OPS_ADMIN_EMAILS`). On `/onboarding`, create the customer's business; you become its owner.
 2. **Integrations → Twilio → Connect** (step 6.2), then **Settings → Business:** enter the office phone that calls should ring. In **Settings → Calls**:
    - **Mobile to ring** (keep-your-number mode): enter the customer's mobile. Left empty it rings the *owner's* mobile from Team, and until you hand over ownership that is you.

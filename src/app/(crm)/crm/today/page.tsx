@@ -72,7 +72,7 @@ export default async function CrmToday() {
       </Panel>
       {block("Overdue", late)}
       {block("Due today", now)}
-      {block("Pilots ending within 5 days", ending, (c) => (
+      {block("First months ending within 5 days", ending, (c) => (
         <span className="hidden text-[13px] text-muted md:inline">ends {fmtDay(c.pilot_end)}</span>
       ))}
     </>

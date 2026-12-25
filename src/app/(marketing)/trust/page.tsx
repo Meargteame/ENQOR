@@ -107,8 +107,8 @@ const FAQ: Array<[string, string]> = [
     "No. Each business's leads, messages and settings are kept apart by row-level security in the database, and your team only sees businesses they've been invited to.",
   ],
   [
-    "Can I try it without texting anyone?",
-    "Yes. In demo mode every text and email is written to the lead's history instead of being sent.",
+    "Is my business registered to text?",
+    "Yes. We register your business with US phone carriers in its own name before the first text goes out. Your EIN is stored encrypted, used only for that, and deleted once you're approved.",
   ],
 ];
 
@@ -463,8 +463,8 @@ export default function TrustPage() {
           </h2>
           <p className="muted" data-reveal style={d(60)}>
             Something else? See <Link href="/features" className="text-link green">every feature</Link> or{" "}
-            <Link href="/login" className="text-link green">
-              try demo mode
+            <Link href="/#start" className="text-link green">
+              ask us
             </Link>
             .
           </p>

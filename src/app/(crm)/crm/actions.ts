@@ -9,7 +9,13 @@ import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
 import { listSource, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
 import { readWebsite } from "@/lib/sales/website";
-import { EDITABLE, QUICK_LOGS, SETUP_STEPS, cleanInput, csvToCompanies, isStage, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
+import { OFFER } from "@/lib/offer";
+import { env } from "@/lib/env";
+import { userDb } from "@/lib/supabase/server";
+import { openClientSetup } from "@/lib/onboarding/open-client";
+import { advanceSetup } from "@/lib/onboarding/provision";
+import { reopenForm, retrySetup } from "@/lib/onboarding/store";
+import { EDITABLE, QUICK_LOGS, SETUP_STEPS, addDays, cleanInput, localDate, csvToCompanies, isStage, type Company, type CompanyInput, type QuickLog } from "@/lib/sales/model";
 
 export type FormResult = { ok?: boolean; text?: string; at?: number };
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -122,7 +128,12 @@ export async function setupStepAction(id: string, step: string, on: boolean) {
   if (!isId(id) || !label) return;
   const c = await data.getCompany(id);
   if (!c) return;
-  await data.updateCompany(id, { setup: { ...c.setup, [step]: on } });
+  const today = new Date().toISOString().slice(0, 10);
+  await data.updateCompany(id, {
+    setup: { ...c.setup, [step]: on },
+    // The first month of texting, and the refund promise, count from the day texting goes live.
+    ...(step === "texton" && on && !c.pilot_start ? { pilot_start: today, pilot_end: addDays(today, OFFER.guaranteeDays) } : {}),
+  });
   if (on) await data.logActivity(id, "setup", label, op.email);
   done();
 }
@@ -132,6 +143,66 @@ export async function linkOrgAction(fd: FormData) {
   const id = str(fd, "id"), org = str(fd, "org_id");
   if (!isId(id) || (org && !isId(org))) return;
   await data.updateCompany(id, { org_id: org || null });
+  done();
+}
+
+/** First payment received: opens the client's account, sends them the form and lets the phone setup spend. */
+export async function openClientAction(_prev: FormResult, fd: FormData): Promise<FormResult> {
+  const op = await requireOperator();
+  const id = str(fd, "id"), paidOn = str(fd, "paid_on");
+  if (!isId(id)) return { ok: false, text: "Unknown company.", at: Date.now() };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return { ok: false, text: "Enter the day the payment arrived.", at: Date.now() };
+  if (fd.get("arrived") !== "1") return { ok: false, text: "Tick that the money has arrived first.", at: Date.now() };
+  try {
+    const { emailed } = await openClientSetup(id, paidOn, op, async (name) => {
+      const { data: org, error } = await (await userDb()).rpc("create_organization", { p_name: name, p_timezone: "America/New_York" });
+      if (error || !org) throw new Error(error?.message ?? "Couldn't open the account.");
+      return String(org);
+    });
+    done();
+    return { ok: true, text: emailed ? "Done. Their setup form is on its way by email." : "Their account is open, but the email didn't go out. Press again to resend it.", at: Date.now() };
+  } catch (e) {
+    return { ok: false, text: e instanceof Error ? e.message : "That didn't work. Try again.", at: Date.now() };
+  }
+}
+
+/** Marked by hand, so it works with any way of paying: the invoice is out, now wait for the money. */
+export async function invoiceSentAction(fd: FormData) {
+  const op = await requireOperator();
+  const id = str(fd, "id");
+  const c = isId(id) ? await data.getCompany(id) : null;
+  if (!c || c.paid_since) return;
+  const s = await data.getSettings();
+  await data.updateCompany(id, { setup: { ...c.setup, invoiced: true }, next_date: addDays(localDate(new Date(), s.timezone), 3) });
+  await data.logActivity(id, "setup", `Invoice sent for the first month, $${c.price ?? OFFER.monthly}`, op.email);
+  done();
+}
+
+export async function retrySetupAction(fd: FormData) {
+  await requireOperator();
+  const org = str(fd, "org_id");
+  if (!isId(org)) return;
+  await retrySetup(org);
+  await advanceSetup(org);
+  done();
+}
+
+/** Opens the client's form again, filled in, because carriers couldn't match their details. */
+export async function reopenFormAction(fd: FormData) {
+  const op = await requireOperator();
+  const id = str(fd, "id");
+  const c = isId(id) ? await data.getCompany(id) : null;
+  if (!c?.org_id) return;
+  await reopenForm(c.org_id);
+  if (c.email) {
+    await sendEmail({
+      to: c.email,
+      replyTo: op.email,
+      subject: `Please check your business details for ${c.name}`,
+      text: `Hi,\n\nUS phone carriers couldn't match some of your business details. Your form is open again, filled in. Please check the legal name, address and EIN against your IRS letter, then send it once more:\n${env.baseUrl()}/setup\n\nMissed calls and voicemails are still caught in the meantime.\n\nENQOR`,
+    }).catch(() => undefined);
+  }
+  await data.logActivity(id, "setup", "Asked the client to check their details", op.email);
   done();
 }
 
@@ -220,6 +291,11 @@ export async function saveTemplateAction(_prev: FormResult, fd: FormData): Promi
 export async function newTemplateAction() {
   await requireOperator();
   await data.saveTemplate({ name: "New template", subject: "", body: "" });
+  done();
+}
+export async function currentOfferAction() {
+  await requireOperator();
+  await data.applyCurrentOffer();
   done();
 }
 export async function deleteTemplateAction(fd: FormData) {

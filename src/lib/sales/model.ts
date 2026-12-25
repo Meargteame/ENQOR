@@ -3,6 +3,9 @@
  * CSV and HTML-backup import mapping, the morning digest text. No database access here.
  */
 
+import { OFFER_TEXT, OPT_OUT } from "./first-email";
+import { CLIENT_HOLDS_PHONE_ACCOUNT, FIRST_PAYMENT_LINE, GUARANTEE_LINE, OFFER, usd } from "@/lib/offer";
+
 export const STAGES = ["prospect", "emailed", "followed_up", "replied", "call_booked", "pilot", "paying", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
 export const STAGE_LABEL: Record<Stage, string> = {
@@ -11,7 +14,7 @@ export const STAGE_LABEL: Record<Stage, string> = {
   followed_up: "Followed up",
   replied: "Replied",
   call_booked: "Call booked",
-  pilot: "Free pilot",
+  pilot: "First month",
   paying: "Paying",
   lost: "Lost",
 };
@@ -79,19 +82,19 @@ export const MAX_GOAL = 50;
 export const LOST_REASONS = ["No reply", OPTED_OUT, BOUNCED, "Not interested", "Price", "Already has a tool", "Bad timing", "Not a fit", "Other"];
 export const isOptedOut = (c: { stage: Stage; lost_reason: string | null }) => c.stage === "lost" && c.lost_reason === OPTED_OUT;
 
+/** For a client whose phone account you set up with them. With managed accounts most of it ticks itself. */
 export const SETUP_STEPS: Array<[string, string]> = [
-  ["signup", "Signed up at enqor.site"],
-  ["twilio", "Twilio account and billing"],
-  ["connect", "Twilio connected in ENQOR"],
-  ["a2p", "Texting registration (A2P) started"],
-  ["a2pok", "A2P approved"],
-  ["safety", "Geo permissions + SMS pumping protection"],
-  ["calls", "Call forwarding / call mode set"],
-  ["team", "Team and on-call added"],
-  ["crm", "CRM connected (if they use one)"],
-  ["test1", "Test enquiry worked"],
-  ["test2", "Test missed call worked"],
-  ["texton", "A2P approved → texting switched on, pilot started"],
+  ["form", "Their setup form is in"],
+  ["twilio", "Phone account opened with them, in their name"],
+  ["connect", "Phone account connected in ENQOR"],
+  ["safety", "Texts limited to the US, text fraud protection on"],
+  ["a2p", "Texting registration sent to carriers"],
+  ["calls", "Forwarding is on"],
+  ["test2", "Test missed call arrived"],
+  ["team", "Their team and on-call person added"],
+  ["crm", "Housecall Pro or Jobber connected, if they use one"],
+  ["a2pok", "Carriers approved texting"],
+  ["texton", "Texting is on and tested. The first month starts"],
 ];
 
 export type Company = {
@@ -178,10 +181,12 @@ export function dueState(c: Pick<Company, "stage" | "next_date">, today: string)
 // ---------------------------------------------------------------------------
 // What changes when the stage changes or a quick log is made
 // ---------------------------------------------------------------------------
-/** Extra fields to write when a company moves to `to`. */
+/**
+ * Extra fields to write when a company moves to `to`. The first month's dates aren't set here: they
+ * count from the day texting goes live, not from the day the client joins.
+ */
 export function stagePatch(c: Pick<Company, "stage" | "pilot_start" | "paid_since">, to: Stage, today: string): Partial<Company> {
   const patch: Partial<Company> = { stage: to };
-  if (to === "pilot" && !c.pilot_start) Object.assign(patch, { pilot_start: today, pilot_end: addDays(today, 30) });
   if (to === "paying" && !c.paid_since) patch.paid_since = today;
   if (to === "paying" || to === "lost") patch.next_date = null;
   return patch;
@@ -237,6 +242,13 @@ export function gmailUrl(to: string, subject: string, body: string, from?: strin
   return `https://mail.google.com/mail/?${from ? `authuser=${encodeURIComponent(from)}&` : ""}view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
+/**
+ * What these say about the offer comes from src/lib/offer.ts. A CRM that already has templates keeps its
+ * own copies, so "Use the current offer" on the Templates page is how the operator takes a change.
+ */
+/** Standard emails from earlier offers. "Use the current offer" removes them. */
+export const RETIRED_TEMPLATES = ["Call booked: what to have ready", "Texting approved: pilot starts", "Pilot check-in (week 2)", "Pilot results (day 30)"];
+
 export const DEFAULT_TEMPLATES: Array<Omit<Template, "id">> = [
   {
     name: "Problem interview (no pitch)",
@@ -244,11 +256,11 @@ export const DEFAULT_TEMPLATES: Array<Omit<Template, "id">> = [
     position: -1,
     body: `Hi {First name},
 
-I'm researching how small HVAC companies handle calls they can't pick up, and I'd really value 2 minutes of your view. I'm not selling anything in this email.
+I'm researching how small HVAC companies handle calls they can't pick up, and I'd value 2 minutes of your view. I'm not selling anything in this email.
 
 1. Roughly how many calls do you miss in a busy week, and what usually happens to those callers?
 2. What do you use today when you can't pick up (voicemail, an answering service, a family member, an AI)?
-3. If missed callers got answered and booked automatically, would that be worth $99 a month to you? Why or why not?
+3. If every missed caller got a text from you within seconds, what would that be worth to you a month?
 
 Even a one-line answer helps a lot. Thank you!
 
@@ -258,85 +270,117 @@ Not interested? Just reply "no" and I won't email again.`,
   },
   {
     name: "First email",
-    subject: "missed calls at {Company}",
+    subject: "Daytime calls at {Company}",
     position: 0,
     body: `Hi {First name},
 
-When you're on a job and miss a call, most callers don't leave a message. They call the next company.
+When your team is out on jobs during the day, who answers the phone at {Company}? If nobody can, the caller may try the next company.
 
-ENQOR catches those calls. Every missed call becomes a lead with the caller's number and their voicemail written out, and your team gets an alert right away. Once your number is approved for texting, each missed caller also gets a text from your business within seconds, so they wait for you instead of calling someone else.
-
-It works with the number you already have, and leads can go straight into Housecall Pro or Jobber.
-
-50-second tour: {YouTube link}
-
-I set it all up for you on one 30-minute call, and it's free for 30 days, counted from the day texting goes live. Would you be open to a quick call this week?
+${OFFER_TEXT.join("\n\n")}
 
 {Your name}
-ENQOR · enqor.site
+ENQOR
 {Your mailing address}
-Not interested? Just reply "no" and I won't email again.`,
+${OPT_OUT}`,
   },
   {
     name: "Follow-up",
     subject: "Re: missed calls at {Company}",
     position: 1,
-    body: `Hi {First name}, quick follow-up. Roughly how many calls do you miss in a busy week?
+    body: `Hi {First name}, a quick follow-up. Roughly how many calls do you miss in a busy week?
 
-If it's more than a couple, a free 30 days of ENQOR will show you exactly how many, and win some of them back. I do the setup.
+If it's more than a couple, our calculator shows what they may be worth: https://www.enqor.site/#calculator
+
 If now's not a good time, no problem at all.
 
-{Your name}`,
+{Your name}
+{Your mailing address}
+Not interested? Just reply "no" and I won't email again.`,
   },
   {
-    name: "Call booked: what to have ready",
-    subject: "ENQOR setup call: what to have ready",
+    name: "After the call: how to start",
+    subject: "Starting ENQOR at {Company}",
     position: 2,
     body: `Hi {First name},
 
-Thanks, looking forward to it. I'll do the setup while we talk; it takes about 30 minutes. Please have:
-- A card for Twilio, the phone company that carries the calls and texts. You pay them directly: a few dollars a month plus small one-time registration fees.
-- Your business's legal name, EIN, address and website (US carriers need these to approve your texting).
-- Your phone, so we can set up forwarding of missed calls from your current number.
-- Your Housecall Pro or Jobber login, if you use one.
+Thanks for your time today. Here's how to start:
 
-Missed calls and voicemails are caught from day one. Texting starts when carriers approve it, usually in 1–3 weeks, and your free 30 days start then.
+1. Pay for the first month, ${usd(OFFER.monthly)}. The invoice is attached, or I'll send it today.
+2. Fill in one form, about 5 minutes. I'll email it as soon as the payment arrives. Have your IRS letter with your EIN next to you.
+${CLIENT_HOLDS_PHONE_ACCOUNT ? `3. We open your phone account together on a video call, about 20 minutes. It's in your company's name. The phone company bills you, and I take that amount off your next invoice.
+4.` : "3."} Turn on forwarding on your business phone, about 1 minute. You'll get the exact steps for your phone company.
+
+Missed calls and voicemails are caught from the day forwarding is on. Texting starts once US phone carriers approve your business, usually one to three weeks later.
+
+${FIRST_PAYMENT_LINE}
+
+There's no setup fee and no contract. ${GUARANTEE_LINE}
 
 {Your name}`,
   },
   {
-    name: "Texting approved: pilot starts",
-    subject: "Your texting is live: free 30 days start today",
+    name: "Welcome: form received",
+    subject: "We have what we need, {First name}",
     position: 3,
     body: `Hi {First name},
 
-Good news: carriers approved your number, so from now on every missed caller gets a text from your business within seconds. Your free 30 days start today.
+Thank you, your form is in. Here's what happens now:
 
-Anything that looks off, just reply here and I'll fix it.
+${CLIENT_HOLDS_PHONE_ACCOUNT ? "- We open your phone account together on one video call, about 20 minutes. What time suits you?\n- Then we" : "- We"} get your number ready and send your registration to the carriers.
+- You get an email when it's time to turn on forwarding. It takes about a minute.
+- Carriers usually take one to three weeks to approve texting. Until then we catch your missed calls and voicemails, and email your team.
+
+Need anything? Reply to this email at any hour. A person answers within one hour.
 
 {Your name}`,
   },
   {
-    name: "Pilot check-in (week 2)",
-    subject: "How's ENQOR going?",
+    name: "Texting is live",
+    subject: "Your missed callers now get a text",
     position: 4,
     body: `Hi {First name},
 
-Quick check-in on your free month. Has anything been confusing or annoying? And have any of the missed callers turned into jobs?
+US phone carriers approved {Company}. From now on, when a call from a mobile is missed, the caller gets a text from your business within seconds. Your first month of texting starts today.
 
-Honest feedback helps a lot.
+To see it work, call your business number from another mobile and let it ring.
+
+Anything that looks off, just reply. A person answers within one hour, day or night.
 
 {Your name}`,
   },
   {
-    name: "Pilot results (day 30)",
-    subject: "Your 30 days with ENQOR",
+    name: "Week 1 check-in",
+    subject: "How is it going at {Company}?",
     position: 5,
     body: `Hi {First name},
 
-Your free 30 days are up. Before we started you said you miss about [X] calls a week. In these 30 days ENQOR caught [Y] missed calls and [Z] turned into booked jobs (about $[amount]).
+You've had a week of missed-call texts. Is anything confusing, or worded differently from how you'd say it? Tell me and we'll change it today.
 
-To keep it running it's $[price]/month, and you can cancel anytime. Want me to keep it on?
+{Your name}`,
+  },
+  {
+    name: "First month results",
+    subject: "Your first month with ENQOR",
+    position: 6,
+    body: `Hi {First name},
+
+Your first month of texting is done. ENQOR caught [Y] missed calls, [R] callers texted back, and [Z] became booked jobs (about $[amount]).
+
+Your next month is due on [date]. The invoice is attached.
+
+If something should work better for you, tell me and we'll sort it out.
+
+{Your name}`,
+  },
+  {
+    name: "Refund: nobody replied",
+    subject: "Your refund for {Company}",
+    position: 7,
+    body: `Hi {First name},
+
+In your first month of texting, [Y] calls from mobiles were missed and none of the callers replied. We promised to refund your first month if that happened, so your ${usd(OFFER.monthly)} is on its way back.
+
+You can stop here, or we can look at the wording and your hours together and keep going. It's up to you.
 
 {Your name}`,
   },
@@ -499,13 +543,13 @@ export function digestText(input: {
   const list = (title: string, rows: string[]) => { if (rows.length) lines.push(title, ...rows.slice(0, 10).map((r) => `  - ${r}`), ...(rows.length > 10 ? [`  and ${rows.length - 10} more`] : []), ""); };
   list(`Overdue (${late.length})`, late.map((c) => `${c.name} · ${STAGE_LABEL[c.stage]} · was due ${c.next_date}`));
   list(`Due today (${dueToday.length})`, dueToday.map((c) => `${c.name} · ${STAGE_LABEL[c.stage]}`));
-  list(`Pilots ending soon (${pilotsEnding.length})`, pilotsEnding.map((c) => `${c.name} · ends ${c.pilot_end}. Ask for a testimonial and offer the paid plan.`));
+  list(`First months ending soon (${pilotsEnding.length})`, pilotsEnding.map((c) => `${c.name} · ends ${c.pilot_end}. Send their results, and check the refund promise on their page.`));
   lines.push(`Outreach: ${input.sentYesterday} email${input.sentYesterday === 1 ? "" : "s"} sent yesterday. Today's goal: ${input.dailyGoal}. ${input.toContact} compan${input.toContact === 1 ? "y" : "ies"} waiting in To contact.`, "", `Open your CRM: ${input.link}`);
   const n = late.length + dueToday.length;
   const subject = n
     ? `ENQOR CRM: ${n} follow-up${n === 1 ? "" : "s"} today${late.length ? ` (${late.length} overdue)` : ""}`
     : pilotsEnding.length
-      ? `ENQOR CRM: ${pilotsEnding.length} pilot${pilotsEnding.length === 1 ? "" : "s"} ending soon`
+      ? `ENQOR CRM: ${pilotsEnding.length} first month${pilotsEnding.length === 1 ? "" : "s"} ending soon`
       : `ENQOR CRM: nothing due today. Time to email ${input.dailyGoal} new companies`;
   return { subject, text: lines.join("\n") };
 }

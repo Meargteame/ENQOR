@@ -1,76 +1,6 @@
 "use client";
-import Link from "next/link";
 import { useId, useState } from "react";
-
-export type Plan = {
-  id: string;
-  name: string;
-  forWhom: string;
-  monthly: number;
-  unit: string;
-  note: string;
-  main?: boolean;
-  features: string[];
-};
-
-export type Pricing = {
-  plans: Plan[];
-};
-
-const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
-
-export function Plans({ pricing }: { pricing: Pricing }) {
-  return (
-    <div className="pc-plans">
-      <div className="pc-cards">
-        {pricing.plans.map((p, i) => (
-          <article
-            key={p.id}
-            className={`pc-plan${p.main ? " pc-plan-rec" : ""}`}
-            data-reveal
-            style={{ "--d": `${200 + i * 80}ms` } as React.CSSProperties}
-            aria-labelledby={`plan-${p.id}`}
-          >
-            <header className="pc-plan-head">
-              <div className="pc-plan-name">
-                <h3 id={`plan-${p.id}`} className="h-sm">
-                  {p.name}
-                </h3>
-              </div>
-              <p className="muted">{p.forWhom}</p>
-            </header>
-            <div className="pc-price">
-              <p>
-                <span className="pc-amt num">{usd(p.monthly)}</span>
-                <span className="pc-unit">{p.unit}</span>
-              </p>
-              <p className="small faint">{p.note}</p>
-            </div>
-            {p.main ? (
-              <Link href="/login" className="sq-btn sq-btn-lg arrow pc-cta sq-btn-dark">
-                Get started
-              </Link>
-            ) : null}
-            <ul className="pc-feats">
-              {p.features.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-          </article>
-        ))}
-      </div>
-      <p className="small faint pc-note" data-reveal style={{ "--d": "420ms" } as React.CSSProperties}>
-        Texts and calls go through your own Twilio account and are billed by Twilio at cost. Prices in US dollars.
-      </p>
-      <p className="muted pc-note" data-reveal style={{ "--d": "460ms" } as React.CSSProperties}>
-        If at least 10 calls from mobiles are missed in your first 30 days of texting and none of those callers replies, we refund your first month.{" "}
-        <Link href="/refunds" className="text-link pc-ul">
-          Refunds and cancellation
-        </Link>
-      </p>
-    </div>
-  );
-}
+import { CALC_DEFAULTS, OFFER, usd } from "@/lib/offer";
 
 function Slider({
   label,
@@ -118,17 +48,17 @@ function Slider({
   );
 }
 
-export function Calculator({ pricing }: { pricing: Pricing }) {
-  const [calls, setCalls] = useState(10);
-  const [job, setJob] = useState(400);
-  const [lost, setLost] = useState(30);
-  const plan = pricing.plans[0];
+/** Set against the one plan. The first numbers are on the low side. */
+export function Calculator() {
+  const [calls, setCalls] = useState<number>(CALC_DEFAULTS.callsPerWeek);
+  const [job, setJob] = useState<number>(CALC_DEFAULTS.jobValue);
+  const [lost, setLost] = useState<number>(CALC_DEFAULTS.sharePct);
 
   const callsMonth = (calls * 52) / 12;
   const jobsLost = callsMonth * (lost / 100);
   const atRisk = jobsLost * job;
-  const breakEven = Math.max(1, Math.ceil(plan.monthly / job));
-  const ratio = atRisk > 0 ? Math.min(100, (plan.monthly / atRisk) * 100) : 100;
+  const breakEven = Math.max(1, Math.ceil(OFFER.monthly / job));
+  const ratio = atRisk > 0 ? Math.min(100, (OFFER.monthly / atRisk) * 100) : 100;
 
   return (
     <div className="pc-calc">
@@ -177,8 +107,8 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
           <div>
             <p className="faint">ENQOR, one location</p>
             <p className="pc-out-mid num">
-              {usd(plan.monthly)}
-              <span className="faint">{plan.unit}</span>
+              {usd(OFFER.monthly)}
+              <span className="faint"> a month</span>
             </p>
           </div>
           <div>
@@ -189,7 +119,7 @@ export function Calculator({ pricing }: { pricing: Pricing }) {
             </p>
           </div>
         </div>
-        <p className="small faint">Estimate from your numbers. Uses 52 weeks a year and the monthly price.</p>
+        <p className="small faint">Estimate from your numbers. It uses 52 weeks a year.</p>
       </div>
     </div>
   );

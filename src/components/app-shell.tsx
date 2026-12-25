@@ -63,9 +63,10 @@ function Search({ id }: { id: string }) {
   );
 }
 
-function Nav({ waiting, alerts, tasksDue, visitsToday, showReports = true, onNavigate }: { waiting: number; alerts: number; tasksDue: number; visitsToday: number; showReports?: boolean; onNavigate?: () => void }) {
+function Nav({ waiting, alerts, tasksDue, visitsToday, showReports = true, showSetup = false, onNavigate }: { waiting: number; alerts: number; tasksDue: number; visitsToday: number; showReports?: boolean; showSetup?: boolean; onNavigate?: () => void }) {
   return (
     <nav className="flex flex-col gap-0.5" aria-label="Main">
+      {showSetup ? <NavLink href="/setup" icon="activity" onNavigate={onNavigate}>Setup</NavLink> : null}
       <NavLink href="/leads" icon="leads" count={waiting} countTone="wait" onNavigate={onNavigate}>Leads</NavLink>
       <NavLink href="/tasks" icon="tasks" count={tasksDue} countTone="wait" onNavigate={onNavigate}>Tasks</NavLink>
       <NavLink href="/schedule" icon="schedule" count={visitsToday} onNavigate={onNavigate}>Schedule</NavLink>
@@ -88,6 +89,8 @@ export function AppShell(props: {
   role: string;
   /** Hidden for staff when the business keeps Reports to owners and admins. */
   showReports?: boolean;
+  /** A paid client whose texting isn't live yet. */
+  showSetup?: boolean;
   waiting: number;
   oldestWaitingAt: string | null;
   oldestWaitingId: string | null;
@@ -158,7 +161,7 @@ export function AppShell(props: {
           <Search id="side-search" />
         </div>
         <div className="mt-6 mb-1.5 px-2.5 text-[12px] text-faint">Workspace</div>
-        <Nav waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} />
+        <Nav waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} showSetup={props.showSetup} />
         <div className="mt-auto border-t border-line pt-3">{account}</div>
       </aside>
 
@@ -189,7 +192,7 @@ export function AppShell(props: {
           <div id="mobile-menu" className="fixed inset-x-0 top-14 bottom-0 z-30 flex flex-col gap-4 overflow-y-auto bg-white px-3 py-4 lg:hidden">
             <OrgSwitcher orgs={props.orgs} currentId={props.currentOrgId} action={props.switchOrg} />
             <Search id="mobile-search" />
-            <Nav waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} onNavigate={() => setOpen(false)} />
+            <Nav waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} showSetup={props.showSetup} onNavigate={() => setOpen(false)} />
             <div className="mt-auto border-t border-line pt-3">{account}</div>
           </div>
         ) : null}

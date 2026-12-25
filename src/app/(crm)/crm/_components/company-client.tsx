@@ -4,7 +4,7 @@ import { isOptedOut } from "@/lib/sales/model";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
 import { LOST_REASONS, SETUP_STEPS, STAGES, STAGE_LABEL, fillTemplate, gmailUrl, type Company, type SalesSettings, type Stage, type Template } from "@/lib/sales/model";
-import { logSentAction, pilotAction, setupStepAction, stageAction } from "../actions";
+import { logSentAction, openClientAction, pilotAction, setupStepAction, stageAction } from "../actions";
 import { FormNote } from "./bits";
 
 /** Stage picker. Picking Lost asks for a reason before saving. */
@@ -112,12 +112,12 @@ export function PilotForm({ c }: { c: Company }) {
     <form action={action} className="grid gap-3">
       <input type="hidden" name="id" value={c.id} />
       <div className="grid grid-cols-2 gap-3">
-        {f("pilot_start", "Pilot start", "date")}
-        {f("pilot_end", "Pilot end", "date")}
+        {f("pilot_start", "Texting went live", "date")}
+        {f("pilot_end", "First month ends", "date")}
         {f("baseline_missed", "Missed calls / week before", "number")}
         {f("job_value", "Average job value ($)", "number")}
         {f("price", "Price / month ($)", "number")}
-        {f("paid_since", "Paying since", "date")}
+        {f("paid_since", "First payment", "date")}
       </div>
       <div>
         <label className="label" htmlFor="p-result">Result (what ENQOR did for them)</label>
@@ -125,6 +125,28 @@ export function PilotForm({ c }: { c: Company }) {
       </div>
       <div className="flex items-center gap-3">
         <SubmitButton pending="Saving…" className="btn-secondary btn-sm">Save</SubmitButton>
+        <FormNote state={state} />
+      </div>
+    </form>
+  );
+}
+
+/** The one press that starts a client: the money has arrived, so open their account and send the form. */
+export function OpenClientForm({ id, today, resend }: { id: string; today: string; resend: boolean }) {
+  const [state, action] = useActionState(openClientAction, {});
+  return (
+    <form action={action} className="grid gap-3">
+      <input type="hidden" name="id" value={id} />
+      <div>
+        <label className="label" htmlFor="oc-paid">Day the payment arrived</label>
+        <input id="oc-paid" name="paid_on" type="date" defaultValue={today} className="input" />
+      </div>
+      <label className="flex items-start gap-2.5 text-[14px] text-ink">
+        <input type="checkbox" name="arrived" value="1" defaultChecked={resend} className="mt-0.5 h-4 w-4 accent-[var(--color-ink)]" />
+        <span>The first month is in my account</span>
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <SubmitButton pending="Opening…" className="btn-primary btn-sm">{resend ? "Send the form again" : "Open their setup"}</SubmitButton>
         <FormNote state={state} />
       </div>
     </form>

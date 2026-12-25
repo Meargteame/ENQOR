@@ -37,9 +37,9 @@ Who has it: LeadTruffle, DialBack. (Our R-5, deferred: needs an AI API key.)
 
 ### 3. Phone setup we run for them (no Twilio for the owner)
 Every done-for-you competitor runs the phone side: the owner never sees Twilio or does the texting approval (A2P) paperwork. Today ENQOR makes the owner create their own Twilio account.
-- **Status:** open
-- **Decision:**
-- **Notes:**
+- **Status:** built (2026-12-22), switched off
+- **Decision:** one form inside ENQOR opens the account, gets the number and registers texting, after the first payment.
+- **Notes:** needs a company Twilio accepts and its approval first (docs/ONBOARDING.md). Until then the account is opened with the client on one call.
 
 ### 4. Online booking into their calendar or job software
 - **Status:** partly built (2026-12-22)

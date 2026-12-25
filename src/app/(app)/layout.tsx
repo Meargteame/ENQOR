@@ -10,6 +10,8 @@ import { InvitationBanner } from "@/components/invitation-banner";
 import { pendingInvitations } from "@/lib/invitations";
 import { resolveSettings } from "@/lib/settings";
 import Link from "next/link";
+import { setupFacts } from "@/lib/onboarding/facts";
+import { setupView } from "@/lib/onboarding/view";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { org, orgs, membership, user, perms } = await requireMember();
@@ -55,6 +57,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     pendingInvitations(user.email),
   ]);
 
+  // A paid client who isn't live yet gets their next setup step on every page, and a link in the menu.
+  const live = Boolean(org.sms_number) && resolveSettings(org.settings).texting.live;
+  const setup = !live && membership.role !== "staff" ? await setupFacts(org).then((r) => (r.facts.paid ? setupView(r.facts) : null)).catch(() => null) : null;
+  const setupLine =
+    setup?.screen === "form"
+      ? { text: setup.correcting ? "Please check your business details." : "Next: fill in your setup form.", more: setup.correcting ? "Carriers couldn’t match some of them." : "About 5 minutes, then we do the rest.", button: "Open the form" }
+      : setup?.screen === "progress" && setup.showForwarding
+        ? { text: "Your number is ready.", more: "Turn on forwarding on your business phone. It takes about a minute.", button: "Show me how" }
+        : null;
+
   const banners = (
     <>
       <InvitationBanner invitations={invitations} />
@@ -72,13 +84,24 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         </div>
       ) : null}
-      {org.sms_number && !resolveSettings(org.settings).texting.live ? (
+      {setupLine ? (
+        <div className="border-b border-line bg-mint">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-6 lg:px-10">
+            <span className="text-ink" style={{ fontWeight: 500 }}>{setupLine.text}</span>
+            <span className="text-muted">{setupLine.more}</span>
+            <Link href="/setup" className="btn-primary btn-sm ml-auto">{setupLine.button}</Link>
+          </div>
+        </div>
+      ) : null}
+      {org.sms_number && !resolveSettings(org.settings).texting.live && !setupLine ? (
         <div className="border-b border-warning/30 bg-warning-bg">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-6 lg:px-10">
             <span className="h-2 w-2 flex-none rounded-full bg-warning" aria-hidden />
             <span className="text-ink" style={{ fontWeight: 500 }}>Texting is waiting for carrier approval (A2P).</span>
             <span className="text-muted">Missed calls and voicemails are still caught and your team is alerted by email. Callers get texts once it&rsquo;s approved.</span>
-            {membership.role !== "staff" ? (
+            {setup?.screen === "progress" ? (
+              <Link href="/setup" className="btn-secondary btn-sm ml-auto">See your setup</Link>
+            ) : membership.role !== "staff" ? (
               <Link href="/settings#calls" className="btn-secondary btn-sm ml-auto">It&rsquo;s approved: turn texting on</Link>
             ) : null}
           </div>
@@ -104,6 +127,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       email={user.email ?? ""}
       role={membership.role}
       showReports={perms.reports}
+      showSetup={Boolean(setup)}
       waiting={waiting ?? 0}
       oldestWaitingAt={oldest?.[0]?.created_at ?? null}
       oldestWaitingId={oldest?.[0]?.id ?? null}

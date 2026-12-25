@@ -6,6 +6,7 @@ import { businessDetail, requireOperator } from "@/lib/ops";
 import { activitiesFor, getCompany, getSettings, listTemplates, orgOptions } from "@/lib/sales/data";
 import { linksFromNotes } from "@/lib/sales/contact";
 import { QUICK_LOGS, ACTIVITY_LABEL, daysBetween, localDate } from "@/lib/sales/model";
+import { OFFER } from "@/lib/offer";
 import { Badge, PageHeader, money } from "@/components/ui";
 import { Select } from "@/components/select";
 import { SubmitButton } from "@/components/submit-button";
@@ -13,6 +14,7 @@ import { EmailWriter } from "../../_components/email-writer";
 import { deleteCompanyAction, findEmailAction, linkOrgAction, nextDateAction, noteAction, quickLogAction, updateCompanyAction } from "../../actions";
 import { ActivityItem, CompanyPhoto, ContactLinkList, PhoneLink, NextStep, Panel, StageBadge, fmtDay } from "../../_components/bits";
 import { CompanyForm } from "../../_components/company-form";
+import { ClientSetupPanel } from "../../_components/client-setup";
 import { EmailBox, PilotForm, SetupList, StageForm } from "../../_components/company-client";
 
 export const dynamic = "force-dynamic";
@@ -129,8 +131,10 @@ export default async function CrmCompany({ params, searchParams }: { params: Pro
             </div>
           </Panel>
 
+          {c.stage === "lost" ? null : <ClientSetupPanel c={c} today={today} />}
+
           {showPilot ? (
-            <Panel title={c.stage === "paying" ? "Customer" : "Pilot"} aside={c.stage === "paying" && c.price ? `${money(c.price)}/mo` : pilotDay && c.stage === "pilot" ? `Day ${pilotDay} of 30` : undefined}>
+            <Panel title={c.stage === "paying" ? "Customer" : "First month"} aside={c.stage === "paying" && c.price ? `${money(c.price)}/mo` : pilotDay && c.stage === "pilot" ? `Day ${pilotDay} of ${OFFER.guaranteeDays}` : undefined}>
               <div className="grid gap-5 px-5 py-4">
                 <PilotForm c={c} />
                 <div className="border-t border-line pt-4">

@@ -140,7 +140,7 @@ export function SettingsForm({ s }: { s: import("@/lib/sales/model").SalesSettin
       </div>
       <label className="flex items-center gap-2.5 text-[14px] text-ink">
         <input type="checkbox" name="morning_email" defaultChecked={s.morning_email} className="h-4 w-4 accent-[var(--color-ink)]" />
-        Email me each morning: who to follow up with, overdue, pilots ending
+        Email me each morning: who to follow up with, overdue, first months ending
       </label>
       <div className="flex items-center gap-3">
         <SubmitButton pending="Saving…">Save settings</SubmitButton>

@@ -3,7 +3,7 @@ import { getSettings, listTemplates } from "@/lib/sales/data";
 import { TEMPLATE_VARS } from "@/lib/sales/model";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
-import { deleteTemplateAction, newTemplateAction } from "../actions";
+import { currentOfferAction, deleteTemplateAction, newTemplateAction } from "../actions";
 import { Panel } from "../_components/bits";
 import { TemplateForm } from "../_components/misc-client";
 
@@ -18,7 +18,14 @@ export default async function CrmTemplates() {
       <PageHeader
         title="Email templates"
         finding={<>These fill in for each company: {TEMPLATE_VARS.map((v) => <code key={v} className="mr-1 rounded bg-paper px-1 text-[13px]">{v}</code>)}</>}
-        actions={<form action={newTemplateAction}><SubmitButton pending="Adding…">New template</SubmitButton></form>}
+        actions={
+          <>
+            <form action={currentOfferAction}>
+              <SubmitButton pending="Updating…" className="btn-secondary" confirm="Rewrite the standard emails with the current offer? Your changes to those emails are lost. Emails you added yourself stay.">Use the current offer</SubmitButton>
+            </form>
+            <form action={newTemplateAction}><SubmitButton pending="Adding…">New template</SubmitButton></form>
+          </>
+        }
       />
       {missing.length ? <p className="mb-4 text-[14px] text-warning">Set {missing.join(", ")} in Settings so the templates fill in completely.</p> : null}
       {templates.length ? (
