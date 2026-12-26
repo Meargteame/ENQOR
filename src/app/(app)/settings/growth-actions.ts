@@ -1,18 +1,18 @@
 "use server";
-/** Settings → Booking by text and Settings → Reviews. */
+/** Settings → Questions by text, Booking by text and Reviews. */
 import { revalidatePath } from "next/cache";
 import { requireMember } from "@/lib/auth";
 import { actorOf, diff, logAudit } from "@/lib/audit";
 import { UserError } from "@/lib/errors";
 import { adminDb } from "@/lib/supabase/admin";
-import { resolveSettings, type BookingSettings, type Day, type OrgSettings, type ReviewSettings, type Window } from "@/lib/settings";
+import { resolveSettings, type BookingSettings, type Day, type IntakeSettings, type OrgSettings, type ReviewSettings, type Window } from "@/lib/settings";
 import { reviewUrlProblem } from "@/lib/workflows/reviews";
 import { DAYS } from "@/lib/workflows/rules";
 import { validWindow } from "@/lib/workflows/booking-rules";
 
 type Ctx = Awaited<ReturnType<typeof requireMember>>;
 
-async function save(ctx: Ctx, part: "booking" | "reviews", value: BookingSettings | ReviewSettings, summary: string) {
+async function save(ctx: Ctx, part: "booking" | "reviews" | "intake", value: BookingSettings | ReviewSettings | IntakeSettings, summary: string) {
   const before = resolveSettings(ctx.org.settings)[part];
   const { error } = await adminDb().from("organizations").update({ settings: { ...ctx.org.settings, [part]: value } as Partial<OrgSettings> }).eq("id", ctx.org.id);
   if (error) throw new Error(`Couldn't save: ${error.message}`);
@@ -41,6 +41,12 @@ function parseDates(raw: string): string[] {
     out.add(iso);
   }
   return [...out].sort().slice(0, 60);
+}
+
+export async function saveIntake(formData: FormData) {
+  const ctx = await requireMember({ admin: true });
+  const enabled = formData.get("intake_on") === "on";
+  await save(ctx, "intake", { enabled }, enabled ? "Turned questions by text on" : "Turned questions by text off");
 }
 
 export async function saveBooking(formData: FormData) {

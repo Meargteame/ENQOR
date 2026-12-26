@@ -15,6 +15,7 @@ import { findVoicemail, transcriptLine } from "./voicemail";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { pushLeadToCrm } from "@/lib/integrations/crm";
 import { canInviteToBook, visitTextConsent } from "./booking";
+import { intakeSummary } from "./intake";
 import { withBookingHint } from "./booking-rules";
 import { reviewRoute } from "./reviews";
 
@@ -418,6 +419,8 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   const aiCall = reason === "ai_call" ? (await findCall(lead.id, job.payload.callSid ?? ""))?.data ?? null : null;
   if (reason === "ai_call" && !aiCall) return { kind: "skipped", result: "call not found" };
   const aiVisit = aiCall ? await visitFromCall(aiCall) : null;
+  const intake = reason === "intake" ? await intakeSummary(lead) : null;
+  if (reason === "intake" && !intake) return { kind: "skipped", result: "no answers by text" };
   const minutes = Math.round((Date.now() - new Date(lead.created_at).getTime()) / MINUTE);
   const { data: lastReply } = await adminDb()
     .from("messages")
@@ -476,7 +479,9 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     seconds: String(voicemail?.seconds ?? ""),
     transcript: transcriptLine(voicemail),
     address: lead.address ? `Address: ${lead.address}.` : "No address yet.",
-    summary: aiCall ? callSummary(aiCall, lead, aiVisit ? `${APPT_LABEL[aiVisit.kind]}, ${fmtVisitWindow(aiVisit.starts_at, aiVisit.ends_at, org.timezone)}` : null, aiCall.callback && aiCall.callback !== lead.phone ? formatUsPhone(aiCall.callback) : null) : "",
+    ...(intake?.name ? { name: intake.name } : {}),
+    ...(intake?.address ? { address: `Address: ${intake.address}.` } : {}),
+    summary: intake ? intake.summary : aiCall ? callSummary(aiCall, lead, aiVisit ? `${APPT_LABEL[aiVisit.kind]}, ${fmtVisitWindow(aiVisit.starts_at, aiVisit.ends_at, org.timezone)}` : null, aiCall.callback && aiCall.callback !== lead.phone ? formatUsPhone(aiCall.callback) : null) : "",
   });
   const templateKey = {
     new_lead: "staff_new_lead",
@@ -495,6 +500,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     visit_booked: "staff_visit_booked",
     visit_moved: "staff_visit_moved",
     ai_call: "staff_ai_call",
+    intake: "staff_intake",
   }[reason];
   const textback = reason === "missed_call" ? await textbackNote(org, settings, lead) : "";
   let body = renderTemplate(settings.templates[templateKey] ?? "", { ...vars, textback });
@@ -503,7 +509,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
   // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
   const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
-  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered", "visit_booked", "visit_moved", "ai_call"].includes(reason);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered", "visit_booked", "visit_moved", "ai_call", "intake"].includes(reason);
   let people: Membership[];
   const taskOwner = task?.assigned_to ?? lead.assigned_to;
   if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);

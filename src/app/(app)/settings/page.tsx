@@ -41,9 +41,10 @@ import { CallForwardingGuide } from "./_components/call-forwarding";
 import { SequenceEditor, type EditStep } from "./_components/sequence-editor";
 import { UrgentWords } from "./_components/urgent-words";
 import { BookingTimes } from "./_components/booking-fields";
-import { saveBooking, saveReviews } from "./growth-actions";
+import { saveBooking, saveIntake, saveReviews } from "./growth-actions";
 import { findOpenSlots } from "@/lib/workflows/booking";
 import { offerText, pickOffer } from "@/lib/workflows/booking-rules";
+import { askText, closingText } from "@/lib/workflows/intake-rules";
 import { EscalationLadder, OnCallSchedule } from "./_components/escalation-editor";
 import { AssigneeAvatar, toPeople } from "../leads/_components/shared";
 import { localParts, onCallDay, scheduledOnCall } from "@/lib/workflows/rules";
@@ -168,6 +169,7 @@ export default async function SettingsPage() {
     visit: "Thu, Dec 3, 8-10 AM",
     visit_kind: "Repair visit",
     address: "Address: 12 Oak St, Austin.",
+    summary: 'Needs: "AC is leaking".',
     review_link: s.reviews.url ?? "https://g.page/r/example/review",
     transcript: "“Hi, our AC stopped blowing cold this morning, please call me back.”",
   };
@@ -205,6 +207,7 @@ export default async function SettingsPage() {
     ...(isAdmin
       ? [
           { id: "sequences", label: "Follow-ups", group: "Automation" },
+          { id: "intake", label: "Questions by text", group: "Automation" },
           { id: "booking", label: "Booking by text", group: "Automation" },
           { id: "reviews", label: "Reviews", group: "Automation" },
           { id: "messages", label: "Messages", group: "Automation" },
@@ -225,6 +228,15 @@ export default async function SettingsPage() {
   const bookingPreview = nextTimes.length
     ? offerText({ company: org.name, slots: nextTimes, tz: org.timezone, feeNote: s.booking.feeNote, lead: "pick a visit time.", reviews: s.reviews.enabled })
     : null;
+  // The whole conversation, word for word, from the same functions that write the real texts.
+  const intakePreview: Array<["us" | "them", string]> = [
+    ["them", "My AC is leaking"],
+    ["us", askText({ company: org.name, ask: "address" })],
+    ["them", "12 Oak St, Austin"],
+    ["us", askText({ company: org.name, ask: "name" })],
+    ["them", "Dana Whitfield"],
+    ["us", closingText({ company: org.name, firstName: "Dana", when: "shortly", urgent: false, complete: true })],
+  ];
   const widget = `<script src="${base}/widget.js" data-key="${org.public_key}" async></script>`;
 
   const saveNote = "Saves business, hours and response rules together.";
@@ -457,6 +469,38 @@ export default async function SettingsPage() {
                     <RuleRow id="quote_nudge_days" title="Flag a quote that's gone quiet after" hint="No reply from the customer and no call or text from the team. It shows as “Needs a nudge” on the lead and on Quotes.">
                       <UnitInput id="quote_nudge_days" name="quote_nudge_days" min={1} defaultValue={s.quotes.nudgeDays} unit="days" />
                     </RuleRow>
+                  </div>
+                </Panel>
+              </form>
+            </Section>
+          ) : null}
+
+          {isAdmin ? (
+            <Section id="intake" title="Questions by text" note="When a missed caller writes back, ENQOR asks what's wrong, the address and the name, one at a time. Your team gets the answers in one alert before calling.">
+              <form action={saveIntake}>
+                <Panel footer={<Footer note="Only new conversations use the change."><SubmitButton>Save questions</SubmitButton></Footer>}>
+                  <div className="divide-y divide-line">
+                    <div className="px-5 py-4">
+                      <Toggle
+                        name="intake_on"
+                        defaultChecked={s.intake.enabled}
+                        title="Ask callers for details by text"
+                        hint="ENQOR skips anything it already knows and stops as soon as someone on your team replies, or the customer asks for a person. No heat and no cooling alert your team at once. Gas and carbon monoxide get the safety line and no questions."
+                      />
+                    </div>
+                    <div className="px-5 py-4">
+                      <div className="label">An example</div>
+                      <div className="flex max-w-[34rem] flex-col gap-2">
+                        {intakePreview.map(([who, line]) => (
+                          <p key={line} className={`px-4 py-2.5 text-[15px] leading-6 whitespace-pre-wrap text-ink ${who === "us" ? "mr-8 self-start rounded-[18px] rounded-bl-md bg-[#eaf0fd]" : "ml-8 self-end rounded-[18px] rounded-br-md bg-paper"}`}>
+                            <span className="sr-only">{who === "us" ? "ENQOR: " : "Customer: "}</span>
+                            {line}
+                          </p>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-[13px] text-muted">If they stop answering, your team gets what they said after 5 minutes. The callback clock keeps running throughout.</p>
+                      {s.texting.live ? null : <p className="mt-2 text-[13px] text-muted">Starts working once texting is approved for your number (Calls, above).</p>}
+                    </div>
                   </div>
                 </Panel>
               </form>
@@ -788,6 +832,7 @@ const ICON: Record<string, { tile: string; d: string }> = {
   hours: { tile: "bg-[#d9f1ef] text-[#0f6e66]", d: "M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z" },
   rules: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M3 4.5h10M3 8h6M3 11.5h8M12 8.5v5M9.5 11l2.5 2.5 2.5-2.5" },
   sequences: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M9 1.8 3.5 9h4L7 14.2 12.5 7h-4Z" },
+  intake: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6.5l-3 2.5V11H4a1.5 1.5 0 0 1-1.5-1.5ZM6.6 5.4a1.4 1.4 0 1 1 1.9 1.3c-.4.2-.5.4-.5.8M8 9v.1" },
   booking: { tile: "bg-[#d9f1ef] text-[#0f6e66]", d: "M3.6 3h8.8A1.6 1.6 0 0 1 14 4.6v7.8a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 12.4V4.6A1.6 1.6 0 0 1 3.6 3ZM2 6.5h12M5.2 1.8v2.4M10.8 1.8v2.4M5.6 10l1.6 1.6 3.2-3.2" },
   reviews: { tile: "bg-[#ecf3d2] text-[#557200]", d: "m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5Z" },
   messages: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6.5l-3 2.5V11H4a1.5 1.5 0 0 1-1.5-1.5Z" },

@@ -31,9 +31,9 @@ Who has it: Rosie (from $49), Goodcall (from $79), Sameday, Smith.ai, Broadly, J
 
 ### 2. AI texting conversations that qualify the caller and book them
 Who has it: LeadTruffle, DialBack. (Our R-5, deferred: needs an AI API key.)
-- **Status:** open
-- **Decision:**
-- **Notes:**
+- **Status:** partly built (2026-12-26), off by default
+- **Decision:** ask for the problem, address and name in fixed words first (Settings → Questions by text). No AI and no running cost.
+- **Notes:** still missing: free conversation, which needs an AI account.
 
 ### 3. Phone setup we run for them (no Twilio for the owner)
 Every done-for-you competitor runs the phone side: the owner never sees Twilio or does the texting approval (A2P) paperwork. Today ENQOR makes the owner create their own Twilio account.
