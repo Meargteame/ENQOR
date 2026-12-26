@@ -157,6 +157,21 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - Picking a time agrees to texts about that visit only (day-before reminder). It doesn't count as consent to follow-ups.
 - Not covered: writing the visit into Jobber, Housecall Pro or Google Calendar (webhooks get "appointment booked").
 
+## Questions by text (2026-12-26, Settings → Questions by text, off by default)
+- When a missed caller (or someone who texts first) writes back, ENQOR asks for what's missing, one text at a time: what's
+  wrong, the address, the name. It skips what the message or their customer record already says. Fixed words, no AI, no cost
+  beyond the texts (usually two or three out).
+- The answers go on the lead and the customer record, and the team gets one alert with all of them: when they're in, or 5
+  minutes after the customer goes quiet. The callback clock from the missed call keeps running.
+- No heat and no cooling alert the team at once, and only the address is asked for. Gas or carbon monoxide gets the safety
+  line and no questions.
+- A person takes over when the customer asks for one, asks a question, or a teammate texts, calls or takes the lead. "How
+  much do you charge?", "call me" and "wrong number" as a first reply get no questions. An address it can't read is asked for
+  once more. An answer counts for 24 hours.
+- With Booking by text on, a clear job is offered times first, as before, and the last text here says "Reply BOOK".
+- Not covered: the answers aren't sent on to Jobber or Housecall Pro (new leads go there 2 minutes after the call), and the
+  questions are in English only.
+
 ## Review requests (2026-12-22, Settings → Reviews, off by default)
 - When a visit is marked done, one message with the business's own review link, 3 hours later by default, outside quiet
   hours and never on a Sunday. By text with consent, otherwise by email, otherwise not at all. At most once per customer in

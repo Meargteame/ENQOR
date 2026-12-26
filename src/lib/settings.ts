@@ -78,6 +78,11 @@ export interface AiAnsweringSettings {
   facts: string | null;
 }
 
+/** When a missed caller writes back, ENQOR asks what's wrong, the address and the name, one at a time. */
+export interface IntakeSettings {
+  enabled: boolean;
+}
+
 export interface OrgSettings {
   businessHours: Record<Day, Window[]>;
   /** No automated customer messages inside this window (local time). */
@@ -154,6 +159,7 @@ export interface OrgSettings {
    */
   texting: { live: boolean };
   booking: BookingSettings;
+  intake: IntakeSettings;
   aiAnswering: AiAnsweringSettings;
   reviews: ReviewSettings;
   templates: Record<string, string>;
@@ -205,6 +211,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     feeNote: null,
     daysOff: [],
   },
+  intake: { enabled: false },
   reviews: { enabled: false, url: null, delayHours: 3 },
   aiAnswering: { enabled: false, monthlyCalls: 100, facts: null },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "smells like gas", "smelling gas", "smell of gas", "gas odor", "gas leak", "leaking gas", "carbon monoxide", "co alarm", "co detector", "no hot water", "emergency", "urgent", "urgently"],
@@ -250,6 +257,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     staff_visit_booked: "{{urgency_word}}Booked by text: {{visit_kind}} with {{name}}, {{visit}}. {{address}} {{phone}} {{link}}",
     staff_visit_moved: "{{name}} moved their visit by text. New time: {{visit}}. {{address}} {{phone}} {{link}}",
     staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
+    staff_intake: "{{urgency_word}}{{name}} answered by text. {{summary}} {{address}} Call them back: {{phone}} {{link}}",
     staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. {{textback}} Call them back: {{link}}",
     staff_voicemail: "{{urgency_word}}Voicemail from {{phone}}{{name_suffix}} ({{seconds}}s): {{transcript}} Listen: {{link}}",
     staff_ai_call: "{{urgency_word}}The assistant took a call from {{phone}}{{name_suffix}}. {{summary}} {{address}} Lead: {{link}}",
@@ -292,6 +300,7 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     },
     texting: { live: s.texting?.live !== false },
     booking: { ...DEFAULT_SETTINGS.booking, ...(s.booking ?? {}) },
+    intake: { enabled: s.intake?.enabled === true },
     reviews: { ...DEFAULT_SETTINGS.reviews, ...(s.reviews ?? {}) },
     aiAnswering: { ...DEFAULT_SETTINGS.aiAnswering, ...(s.aiAnswering ?? {}), enabled: s.aiAnswering?.enabled === true },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },

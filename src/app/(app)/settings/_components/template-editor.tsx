@@ -34,6 +34,7 @@ const GROUPS: Group[] = [
       { kind: "sms", key: "staff_unanswered", label: "Not contacted yet", audience: "team" },
       { kind: "sms", key: "staff_escalation", label: "Escalation to the owner", audience: "team" },
       { kind: "sms", key: "staff_customer_reply", label: "Customer replied", audience: "team" },
+      { kind: "sms", key: "staff_intake", label: "Answers to the questions by text", audience: "team" },
       { kind: "sms", key: "staff_visit_booked", label: "Visit booked by text", audience: "team" },
       { kind: "sms", key: "staff_visit_moved", label: "Visit moved by text", audience: "team" },
       { kind: "sms", key: "staff_opted_out", label: "Customer asked not to be texted", audience: "team" },

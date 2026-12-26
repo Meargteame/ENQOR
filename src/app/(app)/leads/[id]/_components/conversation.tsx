@@ -58,6 +58,8 @@ const EVENT_TEXT: Record<string, string> = {
   appointments_cancelled: "Upcoming visits cancelled",
   booking_offered: "Offered visit times",
   booking_details: "Address added from their text",
+  intake_asked: "Asked for details by text",
+  intake_done: "Questions by text finished",
   safety_line: "Mentioned gas or carbon monoxide: sent the safety line",
   review_requested: "Asked for a review",
 };

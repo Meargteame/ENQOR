@@ -145,12 +145,18 @@ export async function handleBookingText(org: Organization, leadId: string, msg: 
   const { emergencyKeywords } = settingsOf(org);
   const describesJob = ["repair", "replacement", "maintenance"].includes(guessServiceType(msg.body));
   const untouched = lead.status === "new" && !lead.first_human_contact_at && !lead.handed_off_at && lead.urgency !== "emergency";
-  if (describesJob && untouched && !events.length && !urgentReason(msg.body, emergencyKeywords)) {
+  if (describesJob && untouched && !events.length && !urgentReason(msg.body, emergencyKeywords) && !(await askingQuestions(lead.id))) {
     const r = await makeOffer(org, lead, msg, { lead: "thanks, we've got your message. Want to pick a visit time now?", quietIfFull: true });
     // Their own words still go to the team, so this one isn't "handled". A brand-new lead has its own alert.
     return r && { ...r, handled: isNew };
   }
   return null;
+}
+
+/** Questions by text (intake.ts) has started, so this may be an answer. Its last text invites them to book. */
+async function askingQuestions(leadId: string): Promise<boolean> {
+  const rows = must(await adminDb().from("lead_events").select("type").eq("lead_id", leadId).eq("type", "intake_asked").limit(1), "the questions so far") as unknown[] | null;
+  return Boolean(rows?.length);
 }
 
 /** The next visit this customer booked themselves by text, if it's still ahead. */
