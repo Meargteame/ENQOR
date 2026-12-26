@@ -50,6 +50,7 @@ import { must } from "@/lib/supabase/must";
 import { captureError } from "@/lib/monitoring";
 import { realCaller } from "./call-screening";
 import { handleBookingText, recordReply } from "./booking";
+import { handleIntakeText } from "./intake";
 import { queueReviewRequest } from "./reviews";
 
 const HOUR = 3_600_000;
@@ -889,22 +890,29 @@ export async function handleInboundSms(
   // Booking by text (off unless the business turned it on). It only answers messages about picking a time;
   // null means a person should read it, which is what happens below.
   let booking: Awaited<ReturnType<typeof handleBookingText>> = null;
+  // Questions by text (also off unless turned on) reads whatever booking left alone, with the same rule.
+  let intake: Awaited<ReturnType<typeof handleIntakeText>> = null;
   if (!lead || !(await isOngoing(lead))) {
     const { lead: created, isNew } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
     lead = created;
     booking = await handleBookingText(org, lead.id, msg, isNew);
-    // The offer of times is the reply; "someone will call you shortly" on top would be a second text.
+    if (!booking) intake = await handleIntakeText(org, lead.id, msg, isNew);
+    // Our reply takes the place of "someone will call you shortly", which would be a second text.
     if (booking) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "answered with visit times");
+    if (intake) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "asked for details instead");
   } else {
     booking = await handleBookingText(org, lead.id, msg, false);
-    if (!booking?.handled) await onCustomerReply(org, lead, msg.body, "sms", msg.sid);
-    else await adminDb().from("leads").update({ last_inbound_at: new Date().toISOString() }).eq("id", lead.id);
+    if (!booking) intake = await handleIntakeText(org, lead.id, msg, false);
+    if (booking?.handled || (intake && !intake.first)) await adminDb().from("leads").update({ last_inbound_at: new Date().toISOString() }).eq("id", lead.id);
+    else await onCustomerReply(org, lead, msg.body, "sms", msg.sid, { urgent: intake?.urgent, alertLater: Boolean(intake && !intake.urgent) });
   }
-  if (booking) await recordReply(org, lead, msg.sid, booking.reply);
+  const reply = booking?.reply ?? intake?.reply ?? null;
+  if (reply) await recordReply(org, lead, msg.sid, reply);
+  if (intake) await adminDb().from("leads").update({ first_response_at: new Date().toISOString() }).eq("id", lead.id).is("first_response_at", null);
   await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
   // Mark a missed call as recovered once the caller engages.
   await adminDb().from("calls").update({ recovered_at: new Date().toISOString() }).eq("lead_id", lead.id).is("recovered_at", null);
-  return { reply: booking?.reply ?? null };
+  return { reply };
 }
 
 /**
@@ -912,10 +920,18 @@ export async function handleInboundSms(
  * Follow-ups stop, the team (or the assignee) is told, and if the reply sounds urgent the lead is
  * flagged urgent and, if nobody has reached them yet, put on the 10-minute clock.
  */
-async function onCustomerReply(org: Organization, lead: Lead, text: string, channel: "sms" | "email", replyId: string) {
+async function onCustomerReply(
+  org: Organization,
+  lead: Lead,
+  text: string,
+  channel: "sms" | "email",
+  replyId: string,
+  /** Questions by text: why it's urgent, and whether its own alert (with the answers) replaces this one. */
+  opts: { urgent?: string | null; alertLater?: boolean } = {},
+) {
   const now = new Date();
   const settings = settingsOf(org);
-  const word = lead.urgency === "emergency" ? null : urgentReason(text, settings.emergencyKeywords);
+  const word = lead.urgency === "emergency" ? null : urgentReason(text, settings.emergencyKeywords) ?? opts.urgent ?? null;
   await adminDb()
     .from("leads")
     .update({
@@ -928,13 +944,15 @@ async function onCustomerReply(org: Organization, lead: Lead, text: string, chan
   await adminDb().from("quotes").update({ responded_at: now.toISOString() }).eq("lead_id", lead.id).eq("status", "sent").is("responded_at", null);
   await logEvent(lead, "customer_replied", { text: text.slice(0, 2000), channel }, "customer");
   if (word) await startUrgentClock(lead, { word, channel });
-  await enqueue({
-    orgId: org.id,
-    leadId: lead.id,
-    kind: "staff_notify",
-    payload: { reason: "customer_reply" },
-    dedupeKey: `notify:reply:${replyId}`,
-  });
+  if (!opts.alertLater) {
+    await enqueue({
+      orgId: org.id,
+      leadId: lead.id,
+      kind: "staff_notify",
+      payload: { reason: "customer_reply" },
+      dedupeKey: `notify:reply:${replyId}`,
+    });
+  }
   // Important conversations: if nobody answers the reply in time, walk the escalation ladder.
   if (settings.escalation.replies.enabled) {
     await enqueue({

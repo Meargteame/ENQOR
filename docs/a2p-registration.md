@@ -71,6 +71,9 @@ These are ENQOR's real templates, with example values filled in. Each names the 
 If the business turns on **Booking by text** (Settings → Booking by text), swap sample 4 for:
    > [BUSINESS]: pick a visit time. 1) Tue, Dec 22, 8-10 AM 2) Tue, Dec 22, 10 AM-12 PM 3) Wed, Dec 23, 8-10 AM. Reply 1, 2 or 3 to book, or MORE for other times. We'll text you about the visit. Reply STOP to opt out.
 
+If it turns on **Questions by text** (Settings → Questions by text), add this one. It only answers someone who has just texted, so the consent wording below already covers it:
+   > [BUSINESS]: thanks, we've got that. What address is this for? Reply STOP to opt out.
+
 If it turns on **Reviews**, add this one with its real link. A link a reviewer never saw is a common reason for filtering:
    > Hi Maria, thanks for choosing [BUSINESS]. How did we do? You can leave a review here: https://g.page/r/…/review Reply STOP to opt out.
 

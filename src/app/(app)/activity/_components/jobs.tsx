@@ -30,6 +30,7 @@ const REASON: Record<string, string> = {
   customer_reply: "Tell staff the customer replied",
   automation_failed: "Tell staff an automatic message failed",
   missed_call: "Tell staff about a missed call",
+  intake: "Tell staff what the customer answered by text",
 };
 
 /** Plain-language name for a job, e.g. "Follow-up 1 by text". */
