@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { Calculator, Cases, Dock, Icon, Platform, SignupForm } from "./live";
+import { BookCallForm } from "./book-call";
+import { TourPlayer } from "./video-player";
 import "./home.css";
 
 export const metadata: Metadata = {
-  title: { absolute: "ENQOR · Missed calls, answered" },
+  title: { absolute: "ENQOR · Every missed call, texted back in seconds" },
   description:
-    "ENQOR texts back the callers your office misses, alerts your team and keeps a clock on the callback. Built for heating and cooling companies.",
+    "ENQOR texts back the callers your office misses, alerts your team and keeps a clock on the callback. For heating and cooling companies. Free for 30 days, and we set it up for you.",
 };
 
 const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
@@ -226,25 +228,29 @@ export default function Home() {
         <div className="hm-frame hm-hero-in">
           <h1 id="hm-h1" className="h-display hm-h1">
             <span className="hm-in" style={d(0)}>
-              Missed calls,
+              Every missed call,
             </span>{" "}
             <span className="hm-in" style={d(90)}>
-              answered.
+              texted back in seconds.
             </span>
           </h1>
           <p className="hm-hero-sub hm-in" style={d(220)}>
-            ENQOR texts back the callers your office misses, alerts your team and keeps a clock on the callback. Built for heating and cooling companies.
+            Win back the jobs that go to the next company when nobody picks up. For heating and cooling companies.{" "}
+            <b>Free for 30 days, and we set it up for you.</b>
           </p>
           <div id="hm-hero-cta" className="hm-hero-cta hm-in" style={d(320)}>
-            <Link href="/login" className="sq-btn sq-btn-dark sq-btn-lg">
-              Get started
-            </Link>
-            <a href="#how" className="hm-tlink arrow">
-              See how it works
+            <a href="#book" className="sq-btn sq-btn-dark sq-btn-lg">
+              Book a 15-minute setup call
+            </a>
+            <a href="#tour" className="hm-tlink arrow">
+              Watch the 50-second tour
             </a>
           </div>
           <div className="hm-in hm-ps-wrap" style={d(480)}>
             <ProcessScene />
+          </div>
+          <div id="tour" className="tv-hero hm-in" style={d(600)}>
+            <TourPlayer src="/tour.mp4" poster="/tour-poster.jpg" label="50-second tour of ENQOR" />
           </div>
         </div>
       </section>
@@ -433,6 +439,34 @@ export default function Home() {
           </header>
           <div data-reveal style={d(120)}>
             <Calculator />
+          </div>
+        </div>
+      </section>
+
+      {/* Book a setup call + founder ------------------------------------ */}
+      <section id="book" className="hm-sec" aria-labelledby="hm-book-h">
+        <div className="hm-frame bk">
+          <div className="bk-intro" data-reveal>
+            <p className="hm-kicker">Free for 30 days · we set it up</p>
+            <h2 id="hm-book-h" className="hm-h2">Book a 15-minute setup call</h2>
+            <p className="hm-head-p">
+              On one short screen-share we connect your phone, forward the calls you miss and start your texting registration. Missed calls and
+              voicemails are caught from day one; texts to callers start once carriers approve your number, usually in 1–3 weeks. Your free
+              30 days start then.
+            </p>
+            <div className="bk-founder">
+              <span className="bk-avatar" aria-hidden>M</span>
+              <div>
+                <p className="bk-name">Meareg, founder of ENQOR</p>
+                <p className="bk-quote">
+                  &ldquo;I set up every new customer myself and stay your contact afterwards. If something isn&apos;t right, you deal with me, not
+                  a ticket queue.&rdquo;
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="bk-card" data-reveal style={d(100)}>
+            <BookCallForm />
           </div>
         </div>
       </section>
