@@ -52,6 +52,7 @@ import { realCaller } from "./call-screening";
 import { handleBookingText, recordReply } from "./booking";
 import { handleIntakeText } from "./intake";
 import { queueReviewRequest } from "./reviews";
+import { DANGER_REASON, safetyReply } from "./safety";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -892,23 +893,28 @@ export async function handleInboundSms(
   let booking: Awaited<ReturnType<typeof handleBookingText>> = null;
   // Questions by text (also off unless turned on) reads whatever booking left alone, with the same rule.
   let intake: Awaited<ReturnType<typeof handleIntakeText>> = null;
+  // Gas or carbon monoxide gets the safety line even when both are off or left the message alone.
+  let safety: string | null = null;
   if (!lead || !(await isOngoing(lead))) {
     const { lead: created, isNew } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
     lead = created;
     booking = await handleBookingText(org, lead.id, msg, isNew);
     if (!booking) intake = await handleIntakeText(org, lead.id, msg, isNew);
+    if (!booking && !intake) safety = await safetyReply(org, lead, msg);
     // Our reply takes the place of "someone will call you shortly", which would be a second text.
     if (booking) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "answered with visit times");
     if (intake) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "asked for details instead");
+    if (safety) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "answered with the safety line");
   } else {
     booking = await handleBookingText(org, lead.id, msg, false);
     if (!booking) intake = await handleIntakeText(org, lead.id, msg, false);
+    if (!booking && !intake) safety = await safetyReply(org, lead, msg);
     if (booking?.handled || (intake && !intake.first)) await adminDb().from("leads").update({ last_inbound_at: new Date().toISOString() }).eq("id", lead.id);
-    else await onCustomerReply(org, lead, msg.body, "sms", msg.sid, { urgent: intake?.urgent, alertLater: Boolean(intake && !intake.urgent) });
+    else await onCustomerReply(org, lead, msg.body, "sms", msg.sid, { urgent: intake?.urgent ?? (safety ? DANGER_REASON : null), alertLater: Boolean(intake && !intake.urgent) });
   }
-  const reply = booking?.reply ?? intake?.reply ?? null;
+  const reply = booking?.reply ?? intake?.reply ?? safety;
   if (reply) await recordReply(org, lead, msg.sid, reply);
-  if (intake) await adminDb().from("leads").update({ first_response_at: new Date().toISOString() }).eq("id", lead.id).is("first_response_at", null);
+  if (intake || safety) await adminDb().from("leads").update({ first_response_at: new Date().toISOString() }).eq("id", lead.id).is("first_response_at", null);
   await adminDb().from("messages").update({ lead_id: lead.id }).eq("id", messageId);
   // Mark a missed call as recovered once the caller engages.
   await adminDb().from("calls").update({ recovered_at: new Date().toISOString() }).eq("lead_id", lead.id).is("recovered_at", null);

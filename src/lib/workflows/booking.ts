@@ -29,6 +29,7 @@ import {
   withContactLock,
 } from "./engine";
 import { cleanName, guessServiceType, urgentReason } from "./rules";
+import { safetyLine } from "./safety";
 import {
   OFFER_HOURS,
   isDanger,
@@ -103,7 +104,7 @@ export async function handleBookingText(org: Organization, leadId: string, msg: 
   // Gas or carbon monoxide: no booking for a day, just the safety line. The team is alerted as usual.
   if (isDanger(msg.body)) {
     await logEvent(lead, "safety_line", { sid: msg.sid }, "customer");
-    return { reply: `${org.name}: if you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility. We've alerted our team. Reply STOP to opt out.`, handled: false };
+    return { reply: safetyLine(org), handled: false };
   }
 
   const all = ((must(

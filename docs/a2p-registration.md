@@ -62,7 +62,7 @@ These are ENQOR's real templates, with example values filled in. Each names the 
 2. Web request confirmation:
    > Hi Maria, thanks for contacting [BUSINESS]. We've got your request and someone will call you shortly. Reply STOP to opt out.
 3. Urgent request:
-   > Hi Maria, [BUSINESS] here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas, leave the home and call 911 or your gas utility. Reply STOP to opt out.
+   > Hi Maria, [BUSINESS] here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility. Reply STOP to opt out.
 4. Follow-up:
    > Hi Maria, [BUSINESS] here following up on your request. Still need help? Reply here and we'll get you booked in. Reply STOP to opt out.
 5. Appointment confirmation:

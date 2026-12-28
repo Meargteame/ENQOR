@@ -221,7 +221,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     ack_sms_closed:
       "Hi {{first_name}}, thanks for contacting {{company}}. We're closed right now but will call you {{next_open}}. Reply STOP to opt out.",
     ack_sms_emergency:
-      "Hi {{first_name}}, {{company}} here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas, leave the home and call 911 or your gas utility. Reply STOP to opt out.",
+      "Hi {{first_name}}, {{company}} here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility. Reply STOP to opt out.",
     ack_email_subject: "We've received your request — {{company}}",
     ack_email_body:
       "Hi {{first_name}},\n\nThanks for contacting {{company}}. We've received your request ({{service}}) and will be in touch {{when}}.\n\nIf anything changes, just reply to this email.\n\n{{company}}",

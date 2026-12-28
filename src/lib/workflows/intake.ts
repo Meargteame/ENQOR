@@ -22,6 +22,7 @@ import { enqueue, isOptedOut, loadLead, logEvent, settingsOf, withContactLock } 
 import { canInviteToBook } from "./booking";
 import { isDanger, parseDetails, withBookingHint } from "./booking-rules";
 import { cleanName, describeTime, firstName, guessServiceType, isBusinessOpen, nextOpenTime, urgentReason } from "./rules";
+import { DANGER_REASON as GAS, safetyLine } from "./safety";
 import { askText, closingText, findAddress, findProblem, notAJob, parseName, wantsPerson, type Ask } from "./intake-rules";
 
 const MINUTE = 60_000;
@@ -51,9 +52,6 @@ export interface IntakeReply {
   /** Why it's urgent, or null. Urgent messages alert the team straight away; the rest wait for the answers. */
   urgent: string | null;
 }
-
-const GAS = "gas or carbon monoxide";
-const safetyLine = (org: Organization) => `${org.name}: if you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility. We've alerted our team. Reply STOP to opt out.`;
 
 const live = (org: Organization) => {
   const s = settingsOf(org);

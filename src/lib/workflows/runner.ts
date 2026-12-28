@@ -16,7 +16,8 @@ import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { pushLeadToCrm } from "@/lib/integrations/crm";
 import { canInviteToBook, visitTextConsent } from "./booking";
 import { intakeSummary } from "./intake";
-import { withBookingHint } from "./booking-rules";
+import { isDanger, withBookingHint } from "./booking-rules";
+import { SAFETY_ADVICE } from "./safety";
 import { reviewRoute } from "./reviews";
 
 const MINUTE = 60_000;
@@ -301,6 +302,8 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     body = renderTemplate(settings.templates[`${templateKey}_body`] ?? "", vars);
     if (!body) return { kind: "skipped", result: `template ${templateKey}_body is empty` };
     if (purpose === "review" && !body.includes(settings.reviews.url!)) body = `${body}\n\n${settings.reviews.url}`;
+    // First thing they read, whatever the business's own template says.
+    if (purpose === "ack" && isDanger(lead.message)) body = `${SAFETY_ADVICE}\n\n${body}`;
     res = await sendEmail({ to: lead.email!, from: customerEmailSender(org, env.defaultEmailFrom()), subject, text: body });
   }
 

@@ -198,7 +198,10 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - Default keywords: no heat, no cool, no ac, not cooling, not heating, gas smell, smell gas, carbon
   monoxide, co alarm, no hot water, emergency. Editable per business.
 - Urgent leads: callback target **10 real minutes, any hour**; acknowledgement includes the gas safety line
-  ("If you smell gas, leave the home and call 911 or your gas utility.").
+  ("If you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility.").
+- Any text that mentions gas or carbon monoxide gets the safety line straight away, at most once in 24 hours, for
+  every business. An email reply to such an enquiry starts with the same advice. Off while texting isn't approved
+  or the emergency stop is on (texts only).
 - Job type guessed from words: No heat, No cooling, Repair, New system/replacement, Maintenance, Other.
 
 ## Callback clock and alerts
