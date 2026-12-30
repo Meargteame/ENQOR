@@ -284,18 +284,22 @@ ENQOR
 ${OPT_OUT}`,
   },
   {
+    // The same words as the daily follow-up (daily.ts), which also fills in the date.
     name: "Follow-up",
-    subject: "Re: missed calls at {Company}",
+    subject: "Following up on missed calls at {Company}",
     position: 1,
-    body: `Hi {First name}, a quick follow-up. Roughly how many calls do you miss in a busy week?
+    body: `Hi {First name},
 
-If it's more than a couple, our calculator shows what they may be worth: https://www.enqor.site/#calculator
+I wrote to you recently about calls that {Company} can't pick up. ENQOR texts those callers back within seconds, in your company's name.
 
-If now's not a good time, no problem at all.
+When a call rings out, who checks that it got a callback? If at least ${OFFER.guaranteeMinCalls} calls from mobiles are missed in your first ${OFFER.guaranteeDays} days of texting and none of those callers replies, I refund your first month.
+
+Can I show you on a 15-minute video call this week? You can also see how it works here: https://www.enqor.site/#how
 
 {Your name}
+ENQOR
 {Your mailing address}
-Not interested? Just reply "no" and I won't email again.`,
+${OPT_OUT}`,
   },
   {
     name: "After the call: how to start",

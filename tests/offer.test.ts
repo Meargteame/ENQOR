@@ -26,6 +26,7 @@ import FeaturesPage from "@/app/(marketing)/features/page";
 import PricingPage from "@/app/(marketing)/pricing/page";
 import TrustPage from "@/app/(marketing)/trust/page";
 import { CLIENT_HOLDS_PHONE_ACCOUNT, INCLUDED, NOT_INCLUDED, OFFER, STEPS } from "@/lib/offer";
+import { followUpEmail } from "@/lib/sales/daily";
 import { DEFAULT_TEMPLATES } from "@/lib/sales/model";
 
 const text = (html: string) => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -83,6 +84,16 @@ Roughly how many calls do you miss in a busy week? If it's more than a few, I ca
 ENQOR
 {Your mailing address}
 This is a sales email. If you'd rather not hear from me, reply "no thanks" and I won't email again.`);
+  });
+});
+
+describe("the approved follow-up", () => {
+  it("reads the same on the Templates page and in the daily emails", () => {
+    const t = DEFAULT_TEMPLATES.find((x) => x.name === "Follow-up")!;
+    const daily = followUpEmail({ name: "{Company}", owner_name: null, city: null }, null, { your_name: "{Your name}", address: "{Your mailing address}", timezone: "America/New_York" });
+    expect(t.subject).toBe(daily.subject);
+    expect(t.body.replace("Hi {First name},", "Hi there,")).toBe(daily.body);
+    expect(t.body).toContain("If at least 10 calls from mobiles are missed in your first 30 days of texting and none of those callers replies, I refund your first month.");
   });
 });
 
