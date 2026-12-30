@@ -363,6 +363,9 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by email and 
 - Deleting a lead removes it with its messages, notes, visits and quotes. If it was the customer's only enquiry, their
   customer record and number go too. A number that opted out always stays on the opt-out list. Not covered: copies
   already sent to a CRM, recordings and photos in the business's Twilio account, and the name in the change history.
+- Setting up a business takes six steps (you, company, hours, phones, team, a preview of the missed-call text). Only a name,
+  company name and time zone are required; the rest can be skipped and shows as "Finish setup" on the Leads page.
+- Everyone invited has to press Join; nobody is put on a team without agreeing. They can start their own company instead.
 - Invitations are limited: 20 a day per business, 30 per person, 3 to one address.
 - API keys (Integrations page, owners and admins): a server can send enquiries with a key instead of the
   form key. Keys are shown once, stored hashed, and can be revoked at once.

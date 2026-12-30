@@ -21,22 +21,18 @@ function OrgSwitcher({ orgs, currentId, action }: { orgs: Org[]; currentId: stri
       <span className="grid h-7 w-7 flex-none place-items-center rounded-md bg-dusk text-[11px] text-ink" style={{ fontWeight: 600 }} aria-hidden>
         {initials}
       </span>
-      {orgs.length < 2 ? (
-        <span className="min-w-0 truncate text-[14px] text-ink" style={{ fontWeight: 500 }}>{current?.name}</span>
-      ) : (
-        <form action={action} className="min-w-0 flex-1">
-          <label htmlFor="org-switch" className="sr-only">Business</label>
-          <Select
-            id="org-switch"
-            name="org_id"
-            size="bare"
-            submitOnChange
-            defaultValue={currentId}
-            options={orgs.map((o) => ({ value: o.id, label: o.name }))}
-          />
-          <noscript><button className="btn-secondary btn-sm mt-2">Switch</button></noscript>
-        </form>
-      )}
+      <form action={action} className="min-w-0 flex-1">
+        <label htmlFor="org-switch" className="sr-only">Company</label>
+        <Select
+          id="org-switch"
+          name="org_id"
+          size="bare"
+          submitOnChange
+          defaultValue={currentId}
+          options={[...orgs.map((o) => ({ value: o.id, label: o.name })), { value: "new", label: "Create a company" }]}
+        />
+        <noscript><button className="btn-secondary btn-sm mt-2">Switch</button></noscript>
+      </form>
     </div>
   );
 }

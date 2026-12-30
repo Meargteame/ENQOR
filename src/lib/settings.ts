@@ -92,7 +92,26 @@ export interface IntakeSettings {
   enabled: boolean;
 }
 
+/** About the company, asked at sign-up. The carriers ask for the same details before they allow texting. */
+export interface CompanyProfile {
+  trade?: string | null;
+  teamSize?: string | null;
+  website?: string | null;
+  address?: string | null;
+}
+
+/** How far the owner has got with setting the business up. Missing on businesses made before this existed. */
+export interface SetupState {
+  step: "hours" | "phones" | "team" | "try" | "done";
+  /** They chose "Finish later", so ENQOR opens normally. */
+  later?: boolean;
+  /** They put the "Finish setup" list away. */
+  hideList?: boolean;
+}
+
 export interface OrgSettings {
+  profile?: CompanyProfile;
+  setup?: SetupState;
   businessHours: Record<Day, Window[]>;
   /** No automated customer messages inside this window (local time). */
   quietHours: { start: string; end: string };

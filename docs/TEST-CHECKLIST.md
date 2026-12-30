@@ -33,6 +33,9 @@ Texts and emails show up on the lead instead of being sent. "Demo tools" are at 
 
 **Everything else**
 - [ ] Reports: the numbers match what you just did.
+- [ ] Sign up with a new email: go through the six setup steps. It's a new, empty company.
+- [ ] Leads → Finish setup: each button opens the right place.
+- [ ] Company menu (top left) → Create a company. Switch between the two.
 - [ ] Settings → Team: invite someone, make them staff, check what they can't see.
 - [ ] Settings → Emergency stop: turn it on. No customer texts go out. Turn it off.
 - [ ] Open the app on a narrow window or phone. Everything can be read and pressed.
