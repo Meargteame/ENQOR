@@ -8,8 +8,7 @@ import { ORG_COOKIE, requireLead, requireMember } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/admin";
 import { baseUrlProblem, env, isProduction, isSimulated } from "@/lib/env";
 import { backupUrlFor, backupUrlProblem, saveBackupToTwilio } from "@/lib/integrations/twilio-account";
-import { sendEmail } from "@/lib/integrations/email";
-import { resolveSettings, type Day, type EscalationStep, type OrgSettings, type Sequence, type Window } from "@/lib/settings";
+import { resolveSettings, type EscalationStep, type OrgSettings, type Sequence } from "@/lib/settings";
 import {
   APPT_KINDS,
   DECLINE_REASONS,
@@ -66,7 +65,9 @@ import { blockLead, unblockNumber } from "@/lib/workflows/spam-calls";
 import { sendOnMyWay } from "@/lib/workflows/on-my-way";
 import { forgetPlanTexts } from "@/lib/workflows/plans";
 import { requestReviewNow } from "@/lib/workflows/reviews";
-import { withinRateLimit } from "@/lib/http/rate-limit";
+import { inviteTeammate } from "@/lib/team-invites";
+import { HOUR_DAYS, parseWindows } from "@/lib/hours-input";
+import { cleanProfile, cleanWebsite } from "@/lib/setup";
 import { actorOf, diff, logAudit } from "@/lib/audit";
 import { assertCan, canSeeLead, PERMISSIONS, type Perms } from "@/lib/permissions";
 import { deliverSummary, renderWeeklySummary, weekStats } from "@/lib/workflows/summary";
@@ -155,6 +156,7 @@ async function auditedOrgUpdate(ctx: MemberCtx, area: string, patch: Record<stri
 // ---------------------------------------------------------------------------
 export async function switchOrg(formData: FormData) {
   const id = str(formData, "org_id");
+  if (id === "new") redirect("/onboarding?new=1");
   const { orgs } = await requireMember();
   if (id && orgs.some((o) => o.org_id === id)) {
     (await cookies()).set(ORG_COOKIE, id, { httpOnly: true, sameSite: "lax", path: "/" });
@@ -359,36 +361,12 @@ export async function runQueueNow() {
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
-const DAYS: Day[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-
-function parseWindows(input: string | null): Window[] {
-  if (!input) return [];
-  return input
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((s) => {
-      const m = s.match(/^(\d{1,2}):?(\d{2})\s*-\s*(\d{1,2}):?(\d{2})$/);
-      if (!m) throw new UserError(`Couldn't read hours "${s}". Use 08:00-17:00.`);
-      const [h1, m1, h2, m2] = [m[1], m[2], m[3], m[4]].map(Number);
-      if (h1 > 23 || h2 > 24 || m1 > 59 || m2 > 59 || (h2 === 24 && m2 > 0)) {
-        throw new UserError(`"${s}" isn't a real time. Use 24-hour times like 08:00-17:00.`);
-      }
-      // "8:00-5:00" meant 8 AM to 5 PM, but saved as-is it means never open (FIX-LIST B-10).
-      if (h2 * 60 + m2 <= h1 * 60 + m1) {
-        throw new UserError(`"${s}" closes before it opens. Use 24-hour times: 5 PM is 17:00, so 08:00-17:00.`);
-      }
-      const pad = (h: string) => h.padStart(2, "0");
-      return [`${pad(m[1])}:${m[2]}`, `${pad(m[3])}:${m[4]}`] as Window;
-    });
-}
-
 export async function saveBusinessSettings(formData: FormData) {
   const ctx = await requireMember({ admin: true });
   const { org } = ctx;
   const current = resolveSettings(org.settings);
   const businessHours = { ...current.businessHours };
-  for (const d of DAYS) businessHours[d] = parseWindows(str(formData, `hours_${d}`));
+  for (const d of HOUR_DAYS) businessHours[d] = parseWindows(str(formData, `hours_${d}`));
   // An invalid time zone or quiet-hours value would break every date on screen and every job,
   // so reject it here instead of saving it.
   const timezone = str(formData, "timezone") ?? org.timezone;
@@ -418,8 +396,11 @@ export async function saveBusinessSettings(formData: FormData) {
   const backupUrl = str(formData, "backup_url");
   const backupWrong = backupUrl ? backupUrlProblem(backupUrl) : null;
   if (backupWrong) throw new UserError(backupWrong);
+  const website = str(formData, "website");
+  if (website && !cleanWebsite(website)) throw new UserError(`"${website}" isn't a web address. It should look like riverahvac.com.`);
   const settings: Partial<OrgSettings> = {
     ...org.settings,
+    profile: cleanProfile({ trade: str(formData, "trade"), teamSize: str(formData, "team_size"), website, address: str(formData, "address") }),
     businessHours,
     quietHours: { start: hhmm("quiet_start", "20:00"), end: hhmm("quiet_end", "08:00") },
     noSundayFollowups: formData.get("no_sunday") === "on",
@@ -517,119 +498,14 @@ export async function saveMember(userId: string, formData: FormData) {
   revalidatePath("/settings");
 }
 
-/**
- * The account for an email, if one exists. Uses the auth_user_id_by_email lookup (L-7); before that
- * migration runs, falls back to listing accounts, which only sees the first 1,000.
- */
-async function existingUserId(email: string): Promise<string | undefined> {
-  const admin = adminDb();
-  const { data, error } = await admin.rpc("auth_user_id_by_email", { p_email: email });
-  if (!error) return (data as string | null) ?? undefined;
-  const { data: list } = await admin.auth.admin.listUsers({ perPage: 1000 });
-  return list?.users.find((u) => u.email?.toLowerCase() === email)?.id;
-}
-
-const INVITES_PER_DAY = { business: 20, person: 30, address: 3 };
-
-/**
- * Anyone can sign up, and every invitation is an email from ENQOR's own domain, so a flood of them could
- * get all of ENQOR's email marked as spam. Limited per business, per person (one person can create many
- * businesses) and per address. The people running ENQOR set up clients, so only the last one binds them.
- */
-async function limitInvitations(orgId: string, by: { id: string; email?: string | null }, to: string) {
-  const day = 86_400;
-  if (!isOperator(by.email)) {
-    const ok =
-      (await withinRateLimit(`invite:org:${orgId}`, INVITES_PER_DAY.business, day)) && (await withinRateLimit(`invite:by:${by.id}`, INVITES_PER_DAY.person, day));
-    if (!ok) throw new UserError("That's a lot of invitations for one day. Try again tomorrow, or contact us if you need to add a bigger team now.");
-  }
-  if (!(await withinRateLimit(`invite:to:${to}`, INVITES_PER_DAY.address, day))) {
-    throw new UserError(`${to} has already been sent several invitations today. Ask them to check their spam folder, or try again tomorrow.`);
-  }
-}
-
 export async function inviteMember(formData: FormData) {
-  const { org, user: me, membership } = await requireMember({ admin: true });
-  const email = str(formData, "email")?.toLowerCase();
+  const { org, user, membership } = await requireMember({ admin: true });
+  const email = str(formData, "email");
   if (!email) return;
-  const role = str(formData, "role") === "admin" ? "admin" : "staff";
-  const admin = adminDb();
-  if (!normalizeEmail(email)) throw new UserError("That doesn't look like an email address.");
-  // Reuse an existing account (e.g. agency staff on several clients) or create one.
-  //
-  // We don't use Supabase's own invite email: its link can't complete the secure sign-in flow
-  // /auth/callback uses, so invitees landed on "That sign-in link didn't work" (FIX-LIST G-3).
-  // Instead the account is created here and we send our own email pointing at /login, where the
-  // normal sign-in link works. This also keeps working when public sign-up is switched off.
-  const userId = await existingUserId(email);
-  const fullName = str(formData, "full_name");
-  if (userId) {
-    // Re-inviting someone already on the team would overwrite their role (and could demote the
-    // owner, S-7), so it's refused; roles change in the team list.
-    const { data: already } = await admin.from("memberships").select("user_id").eq("org_id", org.id).eq("user_id", userId).maybeSingle();
-    if (already) throw new UserError(`${email} is already on the team. To change their role, use the team list in Settings.`);
-  }
-  await limitInvitations(org.id, me, email);
-  // Someone with an existing account is asked first: they accept or decline when they next sign
-  // in (FIX-LIST L-7). A new account is added directly; signing in from this email is the yes.
-  let invited = false;
-  if (userId) {
-    const { error } = await admin
-      .from("invitations")
-      .upsert({ org_id: org.id, email, role, full_name: fullName, invited_by: me.id }, { onConflict: "org_id,email" });
-    if (!error) invited = true;
-    // Before the invitations migration runs, fall back to adding them directly.
-    else console.warn("invitations table unavailable, adding member directly:", error.message);
-  }
-  let memberId = userId;
-  if (!memberId) {
-    const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
-    if (error || !data.user) throw new Error(error?.message ?? "Couldn't create the account");
-    memberId = data.user.id;
-  }
-  if (!invited) {
-    await admin
-      .from("memberships")
-      .upsert({ org_id: org.id, user_id: memberId, role, email, full_name: fullName }, { onConflict: "org_id,user_id" });
-  }
-  let inviteEmailFailed = false;
-  const inviter = membership.full_name || me.email || "Your team";
-  // A new account has no password yet, so the page opens on the emailed link.
-  const signIn = `${env.baseUrl()}/login?${invited ? "" : "mode=link&"}email=${encodeURIComponent(email)}`;
-  await sendEmail({
-    to: email,
-    subject: invited ? `${inviter} invited you to join ${org.name} on ENQOR` : `${inviter} added you to ${org.name} on ENQOR`,
-    text: [
-      `Hi${fullName ? ` ${fullName.split(/\s+/)[0]}` : ""},`,
-      "",
-      invited
-        ? `${inviter} invited you to join ${org.name} on ENQOR. Sign in to accept or decline:`
-        : `${inviter} added you to ${org.name} on ENQOR, where the team sees new enquiries and missed calls and who's calling them back.`,
-      ...(invited ? [] : ["", "To sign in, open this page and ask for a sign-in link. You can set a password later with \"Forgot password?\":"]),
-      signIn,
-      "",
-      "If you weren't expecting this, you can ignore this email.",
-    ].join("\n"),
-  }).catch((e) => {
-    console.error("invite email failed", e);
-    inviteEmailFailed = true;
-  });
-  await logAudit({
-    orgId: org.id,
-    actor: actorOf(me, membership),
-    action: "team.invited",
-    targetType: "member",
-    targetId: memberId,
-    summary: invited ? `Invited ${email} as ${role === "admin" ? "an admin" : "staff"}` : `Added ${email} as ${role === "admin" ? "an admin" : "staff"}`,
-    changes: { role: [null, role] },
-  });
+  const result = await inviteTeammate({ org, user, membership }, { email, role: str(formData, "role") === "admin" ? "admin" : "staff", fullName: str(formData, "full_name") });
   revalidatePath("/settings");
-  if (inviteEmailFailed) {
-    throw new UserError(
-      invited
-        ? `${email} was invited, but the email didn't send. Ask them to sign in at ${env.baseUrl()}/login to accept.`
-        : `${email} was added to the team, but the invite email didn't send. Ask them to sign in at ${env.baseUrl()}/login with that address.`,
-    );
+  if (result.emailFailed) {
+    throw new UserError(`${result.email} was invited, but the email didn't send. Ask them to sign in at ${env.baseUrl()}/login to accept.`);
   }
 }
 
@@ -1033,7 +909,7 @@ export async function saveEscalation(formData: FormData) {
 
   const oc = read("on_call") as { useSchedule?: unknown; days?: Record<string, unknown> } | null;
   const days = { ...current.onCall.days };
-  for (const d of DAYS) {
+  for (const d of HOUR_DAYS) {
     const v = oc?.days?.[d];
     days[d] = typeof v === "string" && ids.has(v) ? v : null;
   }

@@ -1,5 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { inSetup } from "@/lib/setup";
+import { SetupList } from "./_components/setup-list";
 import { requireMember } from "@/lib/auth";
 import { leadScope } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
@@ -38,9 +41,11 @@ function dayAndWeekStart(now: number, tz: string) {
 }
 
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; add?: string; view?: string; who?: string }> }) {
-  const { org, user, perms } = await requireMember();
+  const { org, user, perms, membership } = await requireMember();
   const settings = resolveSettings(org.settings);
   const scope = leadScope(perms, user.id);
+  // Someone still setting their company up goes on where they left off, unless they chose "Finish later".
+  if (membership.role !== "staff" && inSetup(org) && !org.settings.setup?.later) redirect("/onboarding");
   const { status, q, add, view: viewParam, who: whoParam } = await searchParams;
   const who = whoParam === "mine" || whoParam === "none" ? whoParam : undefined;
   const view = viewParam === "board" ? "board" : "list";
@@ -188,6 +193,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       />
 
       <div className="space-y-8">
+        {membership.role !== "staff" ? <SetupList org={org} /> : null}
         <StatTiles
           items={[
             {

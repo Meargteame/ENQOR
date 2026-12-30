@@ -13,10 +13,7 @@ import { blockedNumbers } from "@/lib/workflows/spam-calls";
 import { captchaSiteKey } from "@/lib/http/captcha";
 import { DEFAULT_SETTINGS, resolveSettings, type Day, type Sequence } from "@/lib/settings";
 import type { Membership } from "@/lib/types";
-import { userDb } from "@/lib/supabase/server";
-import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
-import { ORG_COOKIE } from "@/lib/auth";
+import { TEAM_SIZES, TRADES } from "@/lib/setup";
 import { SubmitButton } from "@/components/submit-button";
 import { Badge, PageHeader, fmtPhone } from "@/components/ui";
 import {
@@ -77,22 +74,6 @@ const TIME_ZONES = [
   ["America/Toronto", "Eastern (Toronto)"],
   ["America/Vancouver", "Pacific (Vancouver)"],
 ] as const;
-
-async function addBusiness(formData: FormData) {
-  "use server";
-  const { user, membership } = await requireMember();
-  const db = await userDb();
-  const { data, error } = await db.rpc("create_organization", {
-    p_name: String(formData.get("name") ?? "New business"),
-    p_timezone: String(formData.get("timezone") ?? "America/New_York"),
-  });
-  if (error) throw new Error(error.message);
-  // Same person, same phone: without this their alerts for the new business are email only until they notice.
-  const { full_name, phone, notify_sms, notify_email } = membership;
-  await adminDb().from("memberships").update({ full_name, phone, notify_sms, notify_email }).eq("org_id", String(data)).eq("user_id", user.id);
-  (await cookies()).set(ORG_COOKIE, String(data), { httpOnly: true, sameSite: "lax", path: "/" });
-  redirect("/settings");
-}
 
 export default async function SettingsPage() {
   const { org, membership, user } = await requireMember();
@@ -301,6 +282,16 @@ export default async function SettingsPage() {
                       <label className="label" htmlFor="timezone">Time zone</label>
                       <Select id="timezone" name="timezone" defaultValue={org.timezone} options={zones.map(([z, l]) => ({ value: z, label: l }))} />
                     </div>
+                    <div>
+                      <label className="label" htmlFor="trade">What you do</label>
+                      <Select id="trade" name="trade" defaultValue={s.profile?.trade ?? ""} options={[{ value: "", label: "Not set" }, ...TRADES.map(([value, label]) => ({ value, label }))]} />
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="team_size">Team size</label>
+                      <Select id="team_size" name="team_size" defaultValue={s.profile?.teamSize ?? ""} options={[{ value: "", label: "Not set" }, ...TEAM_SIZES.map(([value, label]) => ({ value, label }))]} />
+                    </div>
+                    <Field label="Website" name="website" defaultValue={s.profile?.website ?? ""} placeholder="riverahvac.com" />
+                    <Field label="Business address" name="address" defaultValue={s.profile?.address ?? ""} hint="Phone companies ask for this before they allow texting." />
                     <Field label="Office phone (your main business number)" name="office_phone" type="tel" defaultValue={fmtPhone(org.office_phone)} placeholder="(512) 555-0100" />
                     <Field
                       label="Twilio number"
@@ -859,18 +850,8 @@ export default async function SettingsPage() {
             </Section>
           ) : null}
 
-          <Section id="businesses" title="Another business" note="For agencies running ENQOR for several clients. You'll switch to it straight away.">
-            <form action={addBusiness}>
-              <Panel footer={<Footer><SubmitButton className="btn-secondary" pending="Creating…">Create and switch</SubmitButton></Footer>}>
-                <div className="grid gap-x-5 gap-y-4 p-5 md:grid-cols-2">
-                  <Field label="Business name" name="name" required />
-                  <div>
-                    <label className="label" htmlFor="new-tz">Time zone</label>
-                    <Select id="new-tz" name="timezone" defaultValue="America/New_York" options={TIME_ZONES.map(([z, l]) => ({ value: z, label: l }))} />
-                  </div>
-                </div>
-              </Panel>
-            </form>
+          <Section id="businesses" title="Another company" note="Start a second company, or your own if you joined someone else's. You'll switch between them from the menu at the top left.">
+            <Link href="/onboarding?new=1" className="btn-secondary">Create a company</Link>
           </Section>
         </div>
       </div>
