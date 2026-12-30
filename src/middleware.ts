@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { whoIsSignedIn } from "@/lib/sign-in";
 
-const PUBLIC_PREFIXES = ["/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms", "/refunds", "/login", "/auth", "/api", "/f/", "/q/", "/widget.js", "/tour.mp4", "/tour-poster.jpg", "/_next", "/favicon", "/icon", "/apple-icon", "/manifest.webmanifest", "/sw.js"];
+const PUBLIC_PREFIXES = ["/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms", "/refunds", "/login", "/auth", "/api", "/f/", "/q/", "/widget.js", "/_next", "/favicon", "/icon", "/apple-icon", "/manifest.webmanifest", "/sw.js"];
 
 /** Marketing pages served while the app isn't connected to Supabase yet. */
 const LANDING_PATHS = ["/", "/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms", "/refunds", "/login"];
