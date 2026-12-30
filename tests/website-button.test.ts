@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 const code = readFileSync("public/widget.js", "utf8");
 
 /** Just enough of a web page to run the script in. */
-function page(attrs: Record<string, string>) {
+function page(attrs: Record<string, string>, extra: { search?: string; [k: string]: unknown } = {}) {
   type El = { tag: string; attrs: Record<string, string>; kids: El[]; on: Record<string, (e?: unknown) => void>; [k: string]: unknown };
   const make = (tag: string): El => {
     const el: El = {
@@ -23,7 +23,7 @@ function page(attrs: Record<string, string>) {
   const body = make("body");
   const window: Record<string, unknown> = {};
   runInNewContext(code, {
-    window, URL, location: { href: "https://riverahvac.com/" }, encodeURIComponent,
+    window, URL, location: { href: "https://riverahvac.com/", search: extra.search ?? "" }, encodeURIComponent, ...extra,
     document: { currentScript: { src: "https://www.enqor.site/widget.js", getAttribute: (k: string) => attrs[k] ?? null }, querySelector: () => null, createElement: make, createTextNode: (t: string) => ({ tag: "#text", text: t }), body, addEventListener: () => undefined },
   });
   return { host: body.kids[0], window };
@@ -39,6 +39,23 @@ describe("Text us button", () => {
     open.on.click!();
     expect(panel.hidden).toBe(false);
     expect(panel.kids.find((k) => k.tag === "iframe")?.src).toBe("https://www.enqor.site/f/abcdef123456?embed=1");
+  });
+
+  it("tells the form which ad the visitor came from, on later pages of the visit too", () => {
+    const kept = new Map<string, string>();
+    const sessionStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+    const src = (search: string, storage: unknown = sessionStorage) => {
+      const kids = page({ "data-key": "abcdef123456" }, { search, URLSearchParams, sessionStorage: storage }).host!.kids as unknown as [unknown, { on: { click: () => void } }, { kids: Array<{ tag: string; src?: string }> }];
+      kids[1].on.click();
+      return new URL(kids[2].kids.find((k) => k.tag === "iframe")!.src!).searchParams;
+    };
+    expect(src("").get("utm_source")).toBeNull();
+    const landed = src("?utm_source=google&utm_campaign=spring&gclid=SECRET-ID&email=dana@example.com");
+    expect([landed.get("utm_source"), landed.get("utm_campaign"), landed.get("gclid"), landed.get("email"), landed.get("embed")]).toEqual(["google", "spring", "1", null, "1"]);
+    expect(src("?page=2").get("utm_campaign")).toBe("spring");
+    const blocked = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
+    expect(src("?utm_source=yelp", blocked).get("utm_source")).toBe("yelp");
+    expect(src("", blocked).get("embed")).toBe("1");
   });
 
   it("does nothing without a real key, and ignores a color that isn't one", () => {

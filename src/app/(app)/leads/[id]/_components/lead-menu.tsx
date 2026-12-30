@@ -55,7 +55,7 @@ export function LeadMenu({ items, children }: { items: Array<{ label: string; ta
             {it.label}
           </button>
         ))}
-        {children ? <div className="mt-1 border-t border-rule pt-1">{children}</div> : null}
+        {children ? <div className="mt-1 border-t border-rule pt-1" onSubmit={() => ref.current && (ref.current.open = false)}>{children}</div> : null}
       </div>
     </details>
   );

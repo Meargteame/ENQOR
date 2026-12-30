@@ -18,6 +18,12 @@ export const env = {
   voiceBackupUrl: () => process.env.VOICE_BACKUP_URL || undefined,
   twilioMessagingServiceSid: () => process.env.TWILIO_MESSAGING_SERVICE_SID || undefined,
   resendKey: () => required("RESEND_API_KEY"),
+  /** Signs phone alerts. Both or nothing: without them the feature is hidden. */
+  vapid: () => {
+    const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+    const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+    return publicKey && privateKey ? { publicKey, privateKey } : null;
+  },
   defaultEmailFrom: () => process.env.DEFAULT_EMAIL_FROM ?? "ENQOR <alerts@example.com>",
 };
 

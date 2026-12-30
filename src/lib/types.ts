@@ -4,7 +4,7 @@ export type LeadStatus = (typeof LEAD_STATUSES)[number];
 export const SERVICE_TYPES = ["no_heat", "no_cool", "repair", "replacement", "maintenance", "other"] as const;
 export type ServiceType = (typeof SERVICE_TYPES)[number];
 
-export const LEAD_SOURCES = ["web_form", "missed_call", "sms", "email", "manual", "gbp", "facebook", "other"] as const;
+export const LEAD_SOURCES = ["web_form", "missed_call", "sms", "email", "manual", "gbp", "google_lsa", "angi", "thumbtack", "yelp", "facebook", "other"] as const;
 export type LeadSource = (typeof LEAD_SOURCES)[number];
 
 export const LOST_REASONS = ["price", "went_elsewhere", "no_response", "timing", "not_a_fit", "spam", "other"] as const;
@@ -48,6 +48,11 @@ export interface Customer {
   address: string | null;
   equipment: string | null;
   notes: string | null;
+  /** These four arrive with the customer import's migration. */
+  last_service_on?: string | null;
+  marketing_ok_at?: string | null;
+  marketing_ok_source?: string | null;
+  import_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -109,7 +114,7 @@ export interface JobPayload {
   sequence?: string;
   step?: number;
   /** staff_notify */
-  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail" | "undelivered" | "visit_booked" | "visit_moved" | "ai_call" | "intake";
+  reason?: "new_lead" | "unanswered" | "escalation" | "customer_reply" | "automation_failed" | "missed_call" | "assigned" | "task_due" | "appointment" | "reply_unanswered" | "opted_out" | "voicemail" | "undelivered" | "visit_booked" | "visit_moved" | "ai_call" | "intake" | "quote_accepted" | "quote_declined";
   /** task_due: which task, and the due time this reminder was scheduled for (a reschedule makes it stale). */
   taskId?: string;
   dueAt?: string;
@@ -126,10 +131,12 @@ export interface JobPayload {
   since?: string;
   /** staff_notify: who to tell (an escalation step target). */
   to?: string;
-  /** quote_followup: the quote this nudge is about (stops once it's accepted, declined, expired or answered). */
+  /** quote_followup: the quote this nudge is about (stops once it's accepted, declined, expired or answered). Also the quote a customer answered online. */
   quoteId?: string;
   /** Waits while the AI assistant is on this call, then goes out only if it still makes sense. */
   assistantCall?: string;
+  /** A stopped call someone made a lead by hand: nobody was texted. */
+  noText?: boolean;
   /** staff_notify "voicemail" and "ai_call": the call this is about. */
   callSid?: string;
   /** staff_notify "undelivered": the Twilio id of the text that didn't arrive. */
@@ -163,9 +170,16 @@ export const SOURCE_LABEL: Record<LeadSource, string> = {
   email: "Email",
   manual: "Added manually",
   gbp: "Google Business",
+  google_lsa: "Google Local Services",
+  angi: "Angi",
+  thumbtack: "Thumbtack",
+  yelp: "Yelp",
   facebook: "Facebook / Instagram",
   other: "Other",
 };
+
+/** The source inside a line of text: "website form", but "Angi" keeps its capital. */
+export const sourceInText = (s: LeadSource) => (["gbp", "google_lsa", "angi", "thumbtack", "yelp", "facebook"].includes(s) ? SOURCE_LABEL[s] : SOURCE_LABEL[s].toLowerCase());
 
 export const TASK_KINDS = ["call_back", "send_quote", "check_in", "visit", "other"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
@@ -277,6 +291,11 @@ export interface Quote {
   responded_at: string | null;
   decided_at: string | null;
   decline_reason: DeclineReason | null;
+  /** The four below are missing until the quote pages migration has run. */
+  link_token?: string;
+  details?: string | null;
+  viewed_at?: string | null;
+  accepted_name?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

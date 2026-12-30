@@ -8,6 +8,7 @@ const sans = Instrument_Sans({ subsets: ["latin"], variable: "--font-sans-face",
 export const metadata: Metadata = {
   title: { default: "ENQOR", template: "%s · ENQOR" },
   description: "Never lose an enquiry to silence.",
+  appleWebApp: { capable: true, title: "ENQOR", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = { themeColor: "#fcfaf5" };

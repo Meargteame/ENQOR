@@ -1,5 +1,5 @@
 "use server";
-/** Settings → Questions by text, Booking by text and Reviews. */
+/** Settings → Questions by text, Booking and Reviews. */
 import { revalidatePath } from "next/cache";
 import { requireMember } from "@/lib/auth";
 import { actorOf, diff, logAudit } from "@/lib/audit";
@@ -53,9 +53,10 @@ export async function saveBooking(formData: FormData) {
   const ctx = await requireMember({ admin: true });
   const now = resolveSettings(ctx.org.settings).booking;
   const enabled = formData.get("booking_on") === "on";
+  const online = formData.get("booking_online") === "on";
   const days = DAYS.filter((d) => formData.getAll("booking_day").includes(d)) as Day[];
   const windows = [...new Set(formData.getAll("booking_window").map(String))].map((w) => w.split("-") as Window).filter(validWindow).sort((a, b) => a[0].localeCompare(b[0]));
-  if (enabled && (!days.length || !windows.length)) throw new UserError("Pick at least one day and one arrival window, or turn booking off.");
+  if ((enabled || online) && (!days.length || !windows.length)) throw new UserError("Pick at least one day and one arrival window, or turn booking off.");
   const fee = String(formData.get("booking_fee") ?? "").replace(/\s+/g, " ").trim();
   if (fee.length > 100) throw new UserError("Keep the price line under 100 characters, so the text stays short.");
   if (/https?:|www\.|\{\{/i.test(fee)) throw new UserError("The price line can't have a link or a placeholder in it.");
@@ -64,6 +65,7 @@ export async function saveBooking(formData: FormData) {
     "booking",
     {
       enabled,
+      online,
       days,
       windows,
       perWindow: whole(formData, "booking_per", 1, 50, now.perWindow),
@@ -72,7 +74,10 @@ export async function saveBooking(formData: FormData) {
       feeNote: fee || null,
       daysOff: parseDates(String(formData.get("booking_off") ?? "")),
     },
-    enabled === now.enabled ? "Changed booking by text" : enabled ? "Turned booking by text on" : "Turned booking by text off",
+    [
+      enabled !== now.enabled ? `Turned booking by text ${enabled ? "on" : "off"}` : null,
+      online !== now.online ? `Turned the booking page ${online ? "on" : "off"}` : null,
+    ].filter(Boolean).join(". ") || "Changed the booking times",
   );
 }
 

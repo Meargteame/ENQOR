@@ -3,6 +3,9 @@ import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
 import { leadScope } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
+import { customerImports } from "@/lib/customer-import";
+import { plansReady } from "@/lib/workflows/plans";
+import { campaigns } from "@/lib/workflows/winback";
 import type { Customer } from "@/lib/types";
 import { EmptyState, PageHeader, StatTiles, fmtPhone, money } from "@/components/ui";
 import { LeadAvatar } from "../leads/_components/shared";
@@ -19,7 +22,12 @@ const TileIcon = ({ d }: { d: string }) => (
 );
 
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { org, user, perms } = await requireMember();
+  const { org, user, perms, membership } = await requireMember();
+  const [canImport, canWinBack, canPlan] = await Promise.all([
+    perms.editCustomers && customerImports(org.id).then((x) => x !== null),
+    membership.role !== "staff" && campaigns(org.id).then((x) => x !== null),
+    perms.editCustomers && plansReady(org.id),
+  ]);
   const scope = leadScope(perms, user.id);
   const { q } = await searchParams;
   const db = adminDb();
@@ -33,9 +41,10 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     );
   }
   const leadsQ = db.from("leads").select("id, customer_id, status, created_at, job_value, quote_amount, service_type").eq("org_id", org.id).not("customer_id", "is", null);
-  const [{ data: customerRows }, { data: leadRows }] = await Promise.all([
+  const [{ data: customerRows }, { data: leadRows }, { count }] = await Promise.all([
     query,
     (scope ? leadsQ.or(scope) : leadsQ).limit(5000),
+    db.from("customers").select("id", { count: "exact", head: true }).eq("org_id", org.id),
   ]);
   // Staff limited to their own leads only see customers behind those leads.
   const customers = ((customerRows ?? []) as Customer[]).filter((c) => !scope || (leadRows ?? []).some((l) => l.customer_id === c.id));
@@ -48,7 +57,8 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
 
   // Business-wide totals (not affected by the search).
   const all = [...byCustomer.values()].map(summarize);
-  const totalCustomers = byCustomer.size;
+  // Imported customers may not have an enquiry yet.
+  const totalCustomers = scope ? byCustomer.size : count ?? byCustomer.size;
   const returning = all.filter((s) => s.count > 1).length;
   const lifetime = all.reduce((s, x) => s + x.bookedValue, 0);
   const withOpen = all.filter((s) => s.open > 0).length;
@@ -61,11 +71,20 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     <div>
       <PageHeader
         title="Customers"
+        actions={
+          canImport || canWinBack || canPlan ? (
+            <>
+              {canPlan ? <Link href="/customers/plans" className="btn-secondary btn-sm">Maintenance plans</Link> : null}
+              {canWinBack ? <Link href="/customers/win-back" className="btn-secondary btn-sm">Win-back texts</Link> : null}
+              {canImport ? <Link href="/customers/import" className="btn-secondary btn-sm">Import customers</Link> : null}
+            </>
+          ) : null
+        }
         finding={
           totalCustomers ? (
             <>
               <span className="text-ink" style={{ fontWeight: 500 }}>
-                {totalCustomers} {totalCustomers === 1 ? "customer" : "customers"}
+                {totalCustomers.toLocaleString("en-US")} {totalCustomers === 1 ? "customer" : "customers"}
               </span>
               {" · "}
               {returning ? `${returning} came back more than once` : "nobody has come back twice yet"}
@@ -83,7 +102,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
               label: "Customers",
               tone: "new",
               icon: <TileIcon d="M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5Z" />,
-              value: totalCustomers,
+              value: totalCustomers.toLocaleString("en-US"),
               hint: "Matched by phone or email",
             },
             {
@@ -203,9 +222,9 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
               Try part of a name, phone number, email or street.
             </EmptyState>
           ) : (
-            <EmptyState title="No customers yet">Customers appear here automatically when someone calls, texts or fills in your enquiry form.</EmptyState>
+            <EmptyState title="No customers yet" action={canImport ? <Link href="/customers/import" className="btn-secondary btn-sm">Import past customers</Link> : null}>Customers appear here automatically when someone calls, texts or fills in your enquiry form.</EmptyState>
           )}
-          {customers.length === LIMIT ? <p className="text-[13px] text-faint">Showing the newest {LIMIT}. Search to find others.</p> : null}
+          {customers.length === LIMIT ? <p className="text-[13px] text-faint">Showing the newest {LIMIT} of {totalCustomers.toLocaleString("en-US")}. Search to find others.</p> : null}
         </section>
       </div>
     </div>

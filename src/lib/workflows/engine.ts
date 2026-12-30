@@ -48,11 +48,18 @@ import { UserError } from "@/lib/errors";
 import { env } from "@/lib/env";
 import { must } from "@/lib/supabase/must";
 import { captureError } from "@/lib/monitoring";
+import { orgIdForAdNumber, recordOrigin, type OriginHint } from "@/lib/ad-sources";
 import { realCaller } from "./call-screening";
 import { handleBookingText, recordReply } from "./booking";
 import { handleIntakeText } from "./intake";
+import { mediaPlaceholder, savePhotos, type Media } from "./photos";
 import { queueReviewRequest } from "./reviews";
 import { DANGER_REASON, safetyReply } from "./safety";
+import { assertNoOpenPlan, lastPlanReminder, planAnswered, planDeclined, planStopped, planVisitDone } from "./plans";
+import { isPlainYes } from "@/lib/winback-rules";
+import { isBlocked } from "./spam-calls";
+import { isDanger } from "./booking-rules";
+import { lastWinback, winbackAnswered, winbackDeclined, winbackStopped } from "./winback";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -71,7 +78,10 @@ export async function loadOrgByNumber(number: string): Promise<Organization | nu
   const { data, error } = await adminDb().from("organizations").select("*").eq("sms_number", number).maybeSingle();
   // "Couldn't look" must not read as "no such business": the error makes Twilio use the number's backup.
   if (error) throw new Error(`Could not look up ${number}: ${error.message}`);
-  return (data as Organization) ?? null;
+  if (data) return data as Organization;
+  // Not a main number: maybe one they use for an ad (Integrations → Ad tracking).
+  const orgId = await orgIdForAdNumber(number);
+  return orgId ? loadOrg(orgId) : null;
 }
 
 export async function loadOrgByKey(publicKey: string): Promise<Organization | null> {
@@ -215,6 +225,11 @@ export interface EnquiryInput {
   smsConsent?: boolean;
   consentText?: string | null;
   consentSource?: string | null;
+  /** How they reached us, to work out which ad it was. */
+  origin?: OriginHint;
+  /** The team opened this for a customer they already have: use that record, and don't message the customer. */
+  customerId?: string;
+  byTeam?: string;
 }
 
 /**
@@ -309,7 +324,9 @@ export async function withContactLock<T>(orgId: string, contact: string | null, 
 
 export async function captureEnquiry(org: Organization, input: EnquiryInput): Promise<{ lead: Lead; isNew: boolean }> {
   const contact = normalizePhone(input.phone) ?? normalizeEmail(input.email);
-  return withContactLock(org.id, contact, () => captureEnquiryNow(org, input));
+  const res = await withContactLock(org.id, contact, () => captureEnquiryNow(org, input));
+  await recordOrigin(res.lead, input.origin);
+  return res;
 }
 
 async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promise<{ lead: Lead; isNew: boolean }> {
@@ -364,7 +381,7 @@ async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promis
     return { lead, isNew: false };
   }
 
-  const customerId = await resolveCustomer(org.id, { name: input.name, phone, email, address: input.address });
+  const customerId = input.customerId ?? (await resolveCustomer(org.id, { name: input.name, phone, email, address: input.address }));
   const assignee =
     settings.assignment.mode === "balanced"
       ? await pickAssignee(org, { urgent: emergency, open: isBusinessOpen(new Date(), org.timezone, settings.businessHours) })
@@ -393,9 +410,9 @@ async function captureEnquiryNow(org: Organization, input: EnquiryInput): Promis
     .single();
   if (error || !data) throw new Error(`Could not create lead: ${error?.message}`);
   const lead = data as Lead;
-  await logEvent(lead, "created", { source: input.source, urgency: lead.urgency }, "customer");
+  await logEvent(lead, "created", { source: input.source, urgency: lead.urgency }, input.byTeam ? "user" : "customer", input.byTeam);
   if (assignee) await logEvent(lead, "assigned", { to: assignee, auto: true }, "system");
-  await scheduleNewLeadWorkflow(org, lead);
+  await scheduleNewLeadWorkflow(org, lead, { skipAck: Boolean(input.byTeam) });
   return { lead, isNew: true };
 }
 
@@ -419,7 +436,7 @@ export async function startUrgentClock(lead: Lead, why: { word: string; channel:
 }
 
 /** Acknowledgement, staff alert, SLA timer and the follow-up sequence for a new lead. */
-export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opts: { skipAck?: boolean; assistantCall?: string } = {}) {
+export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opts: { skipAck?: boolean; assistantCall?: string; noText?: boolean } = {}) {
   const settings = settingsOf(org);
   const created = new Date(lead.created_at);
 
@@ -427,7 +444,7 @@ export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opt
     orgId: org.id,
     leadId: lead.id,
     kind: "staff_notify",
-    payload: { reason: lead.source === "missed_call" ? "missed_call" : "new_lead", ...holdFor(opts.assistantCall).payload },
+    payload: { reason: lead.source === "missed_call" ? "missed_call" : "new_lead", ...(opts.noText ? { noText: true } : {}), ...holdFor(opts.assistantCall).payload },
     runAt: holdFor(opts.assistantCall).runAt,
     dedupeKey: `notify:new:${lead.id}`,
   });
@@ -485,7 +502,7 @@ export async function scheduleNewLeadWorkflow(org: Organization, lead: Lead, opt
 // ---------------------------------------------------------------------------
 // Phone events
 // ---------------------------------------------------------------------------
-type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean; ownLine?: boolean; /** The AI assistant is taking this call, so texts and alerts wait for it. */ assistant?: boolean };
+type MissedCall = { callSid: string; from: string; to: string; dialStatus: string; durationS?: number | null; simulated?: boolean; ownLine?: boolean; /** The AI assistant is taking this call, so texts and alerts wait for it. */ assistant?: boolean; /** An older call made a lead by hand: too late for "sorry we missed you". */ noText?: boolean };
 
 /** While the AI assistant is on the phone, the missed-call text and alert wait: the runner asks how it went. */
 const holdFor = (callSid: string | undefined) => (callSid ? { payload: { assistantCall: callSid }, runAt: new Date(Date.now() + 60_000) } : { payload: {}, runAt: undefined });
@@ -498,7 +515,9 @@ export async function recordMissedCall(org: Organization, call: MissedCall): Pro
   const from = call.simulated ? call.from : realCaller(org, call.from);
   call = { ...call, from, ownLine: Boolean(call.from) && from !== call.from };
   const contact = isWithheldNumber(call.from) ? null : normalizePhone(call.from);
-  return withContactLock(org.id, contact, () => recordMissedCallNow(org, call));
+  const res = await withContactLock(org.id, contact, () => recordMissedCallNow(org, call));
+  if (res.lead) await recordOrigin(res.lead, { to: call.to });
+  return res;
 }
 
 async function recordMissedCallNow(org: Organization, call: MissedCall): Promise<MissedCallResult> {
@@ -591,7 +610,7 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
   // If the opt-out list can't be read right now, queue the text (it's checked again when it's sent)
   // but don't promise it to the caller.
   const optedOut = withheld ? false : await isOptedOut(org.id, from).catch(() => null);
-  const blocked = withheld || optedOut === true;
+  const blocked = withheld || optedOut === true || Boolean(call.noText);
   const textKey = `missed:${org.id}:${from}:${bucket}`;
   let willText = false;
   if (!blocked) {
@@ -607,13 +626,13 @@ async function recordMissedCallNow(org: Organization, call: MissedCall): Promise
     });
   }
   if (isNew) {
-    await scheduleNewLeadWorkflow(org, lead, { skipAck: true, assistantCall: hold.payload.assistantCall });
+    await scheduleNewLeadWorkflow(org, lead, { skipAck: true, assistantCall: hold.payload.assistantCall, noText: call.noText });
   } else {
     await enqueue({
       orgId: org.id,
       leadId: lead.id,
       kind: "staff_notify",
-      payload: { reason: "missed_call", ...hold.payload },
+      payload: { reason: "missed_call", ...(call.noText ? { noText: true } : {}), ...hold.payload },
       runAt: hold.runAt,
       dedupeKey: `notify:missed:${call.callSid}`,
     });
@@ -692,7 +711,7 @@ async function isOngoing(lead: Lead): Promise<boolean> {
   return hasUpcomingVisit(lead.id);
 }
 
-async function hasUpcomingVisit(leadId: string): Promise<boolean> {
+export async function hasUpcomingVisit(leadId: string): Promise<boolean> {
   const { data } = await adminDb()
     .from("appointments")
     .select("id")
@@ -762,9 +781,30 @@ async function handleTeamText(org: Organization, who: Teammate, msg: { from: str
   };
 }
 
+/** A text arrived. Photos sent with it go on the lead it ended up on. */
 export async function handleInboundSms(
   org: Organization,
-  msg: { from: string; to: string; body: string; sid: string },
+  msg: { from: string; to: string; body: string; sid: string; media?: Media[] },
+): Promise<{ reply: string | null }> {
+  const { media = [], ...text } = msg;
+  if (!media.length) return handleInboundText(org, text);
+  const photoOnly = !msg.body.trim();
+  const res = await handleInboundText(org, photoOnly ? { ...text, body: mediaPlaceholder(media), photoOnly } : text);
+  // After the text itself is dealt with, and never in its way: a failure here must not cost the customer their answer.
+  const attach = async () => {
+    const row = must(await adminDb().from("messages").select("lead_id, audience, from_addr").eq("provider_id", msg.sid).maybeSingle(), "the text") as { lead_id: string | null; audience: string; from_addr: string } | null;
+    if (row?.lead_id) {
+      const teammate = row.audience === "staff" ? await teammateByPhone(org.id, row.from_addr) : null;
+      await savePhotos({ id: row.lead_id, org_id: org.id }, msg.sid, media, teammate ? "user" : "customer", teammate?.user_id);
+    }
+  };
+  await attach().catch(attach).catch((e) => captureError(e, { kind: "server", route: "sms:photos", orgId: org.id }));
+  return res;
+}
+
+async function handleInboundText(
+  org: Organization,
+  msg: { from: string; to: string; body: string; sid: string; photoOnly?: boolean },
 ): Promise<{ reply: string | null }> {
   const from = normalizePhone(msg.from) ?? msg.from;
 
@@ -798,6 +838,9 @@ export async function handleInboundSms(
 
   const teammate = await teammateByPhone(org.id, from);
   if (teammate) return handleTeamText(org, teammate, { ...msg, from }, messageId);
+  // A blocked number's text is kept, but makes no lead, alert or answer. STOP still counts, and gas or
+  // carbon monoxide always gets through.
+  const ignored = !isDanger(msg.body) && (await isBlocked(org.id, from));
 
   const { data: leads } = await adminDb()
     .from("leads")
@@ -835,11 +878,14 @@ export async function handleInboundSms(
         message: `${formatUsPhone(from)} asked not to be texted, but it couldn't be added to the opt-out list. Texts on their current leads are stopped. Contact ENQOR support so it's added before they call again.`,
       });
     }
+    await winbackStopped(org.id, from);
+    await planStopped(org.id, from);
     for (const l of (leads ?? []) as Lead[]) {
       await adminDb().from("leads").update({ automation: "stopped" }).eq("id", l.id);
       await cancelPendingJobs(l.id, { kinds: ["customer_message"] }, "customer opted out");
       await logEvent(l, "opted_out", { text: msg.body }, "customer");
     }
+    if (ignored) return { reply: null };
     // Opting out is about texts, not about the job (FIX-LIST B-1). "No heat, don't text, call me"
     // is still an enquiry, and "CANCEL" the day before a visit may mean the visit. So unless the
     // message is a bare keyword with nothing open, the team sees exactly what they wrote.
@@ -849,7 +895,7 @@ export async function handleInboundSms(
     const openLead = lead && lead.status !== "booked" && lead.status !== "lost" ? lead : null;
     if (!nothingElse && !openLead) {
       // A new enquiry. The opt-out is already on record, so no acknowledgement text goes out.
-      const { lead: created } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
+      const { lead: created } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms", origin: { to: msg.to } });
       await adminDb().from("leads").update({ automation: "stopped" }).eq("id", created.id);
       await logEvent(created, "opted_out", { text: msg.body }, "customer");
       lead = { ...created, automation: "stopped" };
@@ -888,6 +934,8 @@ export async function handleInboundSms(
     return { reply: null };
   }
 
+  if (ignored) return { reply: null };
+
   // Booking by text (off unless the business turned it on). It only answers messages about picking a time;
   // null means a person should read it, which is what happens below.
   let booking: Awaited<ReturnType<typeof handleBookingText>> = null;
@@ -895,17 +943,25 @@ export async function handleInboundSms(
   let intake: Awaited<ReturnType<typeof handleIntakeText>> = null;
   // Gas or carbon monoxide gets the safety line even when both are off or left the message alone.
   let safety: string | null = null;
+  const tuneUp = await lastPlanReminder(org.id, from);
   if (!lead || !(await isOngoing(lead))) {
-    const { lead: created, isNew } = await captureEnquiry(org, { phone: from, message: msg.body, source: "sms" });
+    if (await planDeclined(org.id, tuneUp, msg.body)) return { reply: null };
+    const offer = tuneUp ? null : await lastWinback(org.id, from);
+    if (await winbackDeclined(org.id, from, offer, msg.body)) return { reply: null };
+    const known = tuneUp ?? offer;
+    const { lead: created, isNew } = await captureEnquiry(org, { phone: from, name: known?.name, address: known?.address, message: msg.body, serviceType: tuneUp && isPlainYes(msg.body) ? "maintenance" : null, source: "sms", origin: { to: msg.to } });
     lead = created;
-    booking = await handleBookingText(org, lead.id, msg, isNew);
-    if (!booking) intake = await handleIntakeText(org, lead.id, msg, isNew);
+    // "YES" to a win-back text or a tune-up reminder needs a call, not questions: the usual "someone will call you" goes out.
+    const justYes = (await planAnswered(lead, tuneUp, msg.body)) || (await winbackAnswered(lead, offer, msg.body));
+    if (!justYes) booking = await handleBookingText(org, lead.id, msg, isNew);
+    if (!booking && !justYes) intake = await handleIntakeText(org, lead.id, msg, isNew);
     if (!booking && !intake) safety = await safetyReply(org, lead, msg);
     // Our reply takes the place of "someone will call you shortly", which would be a second text.
     if (booking) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "answered with visit times");
     if (intake) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "asked for details instead");
     if (safety) await cancelPendingJobs(lead.id, { purposes: ["ack"] }, "answered with the safety line");
   } else {
+    await planAnswered(lead, tuneUp, msg.body);
     booking = await handleBookingText(org, lead.id, msg, false);
     if (!booking) intake = await handleIntakeText(org, lead.id, msg, false);
     if (!booking && !intake) safety = await safetyReply(org, lead, msg);
@@ -926,7 +982,7 @@ export async function handleInboundSms(
  * Follow-ups stop, the team (or the assignee) is told, and if the reply sounds urgent the lead is
  * flagged urgent and, if nobody has reached them yet, put on the 10-minute clock.
  */
-async function onCustomerReply(
+export async function onCustomerReply(
   org: Organization,
   lead: Lead,
   text: string,
@@ -1157,13 +1213,14 @@ export async function changeStatus(
   org: Organization,
   lead: Lead,
   status: LeadStatus,
-  userId: string,
+  /** Null: the customer did it themselves, on their quote's page. */
+  userId: string | null,
   extra: { lostReason?: string | null; quoteAmount?: number | null; jobValue?: number | null; quote?: Quote } = {},
 ) {
   const { quote: fromQuote, ...info } = extra;
   const now = new Date();
   const patch: Record<string, unknown> = { status };
-  if (status !== "new") {
+  if (status !== "new" && userId) {
     patch.first_human_contact_at = lead.first_human_contact_at ?? now.toISOString();
     patch.first_response_at = lead.first_response_at ?? now.toISOString();
   }
@@ -1179,7 +1236,7 @@ export async function changeStatus(
   if (status === "lost") patch.lost_reason = extra.lostReason ?? "other";
 
   await adminDb().from("leads").update(patch).eq("id", lead.id);
-  await logEvent(lead, "status_changed", { from: lead.status, to: status, ...info }, "user", userId);
+  await logEvent(lead, "status_changed", { from: lead.status, to: status, ...info }, userId ? "user" : "customer", userId);
 
   if (status !== "new") await cancelPendingJobs(lead.id, { kinds: ["sla_check"] }, "lead contacted");
   if (status !== "new") await cancelPendingJobs(lead.id, { purposes: ["followup"] }, `status ${status}`);
@@ -1194,8 +1251,8 @@ export async function changeStatus(
 
   if (status === "quote_sent") {
     // Marking "Quote sent" without building a quote still creates a record, so every quote is tracked.
-    const quote = fromQuote ?? (await insertQuickQuote(org, lead, userId, extra.quoteAmount ?? null, now));
-    await startQuoteFollowups(org, lead, quote);
+    const quote = fromQuote ?? (userId && (await insertQuickQuote(org, lead, userId, extra.quoteAmount ?? null, now)));
+    if (quote) await startQuoteFollowups(org, lead, quote);
   }
   if (status === "booked" || status === "lost") await closeOpenQuotes(lead, status, userId, extra);
 }
@@ -1250,7 +1307,7 @@ async function startQuoteFollowups(org: Organization, lead: Lead, quote: Quote) 
  * quote was accepted yet, the latest one sent is the one they took; the rest were replaced. Lost:
  * open quotes are declined with the lost reason.
  */
-async function closeOpenQuotes(lead: Lead, status: "booked" | "lost", userId: string, extra: { lostReason?: string | null; jobValue?: number | null }) {
+async function closeOpenQuotes(lead: Lead, status: "booked" | "lost", userId: string | null, extra: { lostReason?: string | null; jobValue?: number | null }) {
   const { data } = await adminDb().from("quotes").select("*").eq("lead_id", lead.id).order("sent_at", { ascending: false });
   const all = (data ?? []) as Quote[];
   const open = all.filter((q) => q.status === "sent" || q.status === "expired");
@@ -1262,7 +1319,7 @@ async function closeOpenQuotes(lead: Lead, status: "booked" | "lost", userId: st
     const pick = won.options.findIndex((o) => extra.jobValue != null && o.amount === extra.jobValue);
     const chosen = pick >= 0 ? pick : won.options.length === 1 ? 0 : null;
     await adminDb().from("quotes").update({ status: "accepted", chosen_option: chosen, decided_at: now }).eq("id", won.id);
-    await logEvent(lead, "quote_accepted", { quoteId: won.id, title: won.title, option: chosen != null ? won.options[chosen]?.label : null, amount: chosen != null ? won.options[chosen]?.amount : null }, "user", userId);
+    await logEvent(lead, "quote_accepted", { quoteId: won.id, title: won.title, option: chosen != null ? won.options[chosen]?.label : null, amount: chosen != null ? won.options[chosen]?.amount : null }, userId ? "user" : "customer", userId);
     rest = open.slice(1);
   }
   const reason: DeclineReason = status === "booked" ? "replaced" : declineReasonOf(extra.lostReason);
@@ -1292,22 +1349,24 @@ export async function saveQuote(
   org: Organization,
   lead: Lead,
   userId: string,
-  input: { quoteId?: string | null; title: string; options: QuoteOption[]; send: boolean; validDays?: number | null },
+  input: { quoteId?: string | null; title: string; options: QuoteOption[]; send: boolean; validDays?: number | null; details?: string | null },
 ): Promise<Quote> {
   const options = cleanOptions(input.options);
   if (!options.length) throw new UserError("Add at least one option.");
   const title = input.title.trim().slice(0, 80) || "Quote";
+  // Left out until the quote pages migration has run: the column isn't there yet.
+  const more = input.details === undefined ? {} : { details: input.details?.trim().slice(0, 2000) || null };
   let quote: Quote;
   if (input.quoteId) {
     const { data } = await adminDb().from("quotes").select("*").eq("id", input.quoteId).eq("lead_id", lead.id).maybeSingle();
     if (!data) throw new UserError("That quote no longer exists.");
     if ((data as Quote).status !== "draft") throw new UserError("Only drafts can be edited. Send a revised quote instead.");
-    await adminDb().from("quotes").update({ title, options }).eq("id", input.quoteId);
-    quote = { ...(data as Quote), title, options };
+    await adminDb().from("quotes").update({ title, options, ...more }).eq("id", input.quoteId);
+    quote = { ...(data as Quote), title, options, ...more };
   } else {
     const { data, error } = await adminDb()
       .from("quotes")
-      .insert({ org_id: lead.org_id, lead_id: lead.id, customer_id: lead.customer_id, title, options, status: "draft", created_by: userId })
+      .insert({ org_id: lead.org_id, lead_id: lead.id, customer_id: lead.customer_id, title, options, ...more, status: "draft", created_by: userId })
       .select("*")
       .single();
     if (error || !data) throw new Error(`Could not save the quote: ${error?.message}`);
@@ -1318,7 +1377,7 @@ export async function saveQuote(
   return quote;
 }
 
-/** Marks a draft as sent: starts its expiry clock and its follow-up nudges, and moves the lead to "Quote sent". */
+/** Marks a draft as sent: starts its expiry clock and its follow-up nudges, and moves the lead to "Quote sent". A booked lead stays booked. */
 export async function sendQuote(org: Organization, lead: Lead, quote: Quote, userId: string, validDays: number | null = null): Promise<Quote> {
   if (quote.status !== "draft") throw new UserError("This quote has already gone out.");
   const now = new Date();
@@ -1328,10 +1387,11 @@ export async function sendQuote(org: Organization, lead: Lead, quote: Quote, use
   const sent: Quote = { ...quote, ...patch };
   const low = quoteLow(sent.options);
   await logEvent(lead, "quote_sent", { quoteId: sent.id, title: sent.title, low, high: quoteHigh(sent.options), options: sent.options.length }, "user", userId);
-  if (lead.status !== "quote_sent") {
+  if (lead.status !== "quote_sent" && lead.status !== "booked") {
     await changeStatus(org, lead, "quote_sent", userId, { quoteAmount: low, quote: sent });
   } else {
-    // A revised quote on a lead that's already at the quote stage: restart the clock on the new one.
+    // A revised quote on a lead that's already at the quote stage, or more work found on a booked visit:
+    // the status stays, and the clock starts on the new quote.
     const automation = lead.automation === "stopped" ? "stopped" : "active";
     await adminDb().from("leads").update({ quote_sent_at: sent.sent_at, quote_amount: low, automation }).eq("id", lead.id);
     await startQuoteFollowups(org, { ...lead, automation }, sent);
@@ -1339,17 +1399,27 @@ export async function sendQuote(org: Organization, lead: Lead, quote: Quote, use
   return sent;
 }
 
-/** The customer said yes to one of the options: the quote is won and the lead is booked at that price. */
-export async function acceptQuote(org: Organization, lead: Lead, quote: Quote, option: number, userId: string) {
+/**
+ * The customer said yes to one of the options: the quote is won and the lead is booked at that price.
+ * userId is null when they accepted it themselves online, with the name they typed.
+ */
+export async function acceptQuote(org: Organization, lead: Lead, quote: Quote, option: number, userId: string | null, acceptedName?: string) {
   if (!CLOSABLE_QUOTE.includes(quote.status)) throw new UserError("This quote is already closed.");
   const opt = quote.options[option];
   if (!opt) throw new UserError("Pick the option they chose.");
   const now = new Date().toISOString();
-  await adminDb()
-    .from("quotes")
-    .update({ status: "accepted", chosen_option: option, decided_at: now, sent_at: quote.sent_at ?? now })
-    .eq("id", quote.id);
-  await logEvent(lead, "quote_accepted", { quoteId: quote.id, title: quote.title, option: opt.label, amount: opt.amount }, "user", userId);
+  // Checked again while saving: the customer and the team can answer the same quote at the same moment.
+  const won = must(
+    await adminDb()
+      .from("quotes")
+      .update({ status: "accepted", chosen_option: option, decided_at: now, sent_at: quote.sent_at ?? now, ...(acceptedName ? { accepted_name: acceptedName } : {}) })
+      .eq("id", quote.id)
+      .in("status", CLOSABLE_QUOTE)
+      .select("id"),
+    "the quote",
+  );
+  if (!won?.length) throw new UserError("This quote is already closed.");
+  await logEvent(lead, "quote_accepted", { quoteId: quote.id, title: quote.title, option: opt.label, amount: opt.amount, ...(acceptedName ? { by: "web", name: acceptedName } : {}) }, userId ? "user" : "customer", userId);
   if (lead.status !== "booked") {
     await changeStatus(org, lead, "booked", userId, { jobValue: opt.amount });
   } else {
@@ -1362,11 +1432,12 @@ export async function acceptQuote(org: Organization, lead: Lead, quote: Quote, o
  * The customer said no. Their nudges stop; if this was the last open quote and `markLost` is set,
  * the lead is closed as lost with the same reason.
  */
-export async function declineQuote(org: Organization, lead: Lead, quote: Quote, reason: DeclineReason, markLost: boolean, userId: string) {
+export async function declineQuote(org: Organization, lead: Lead, quote: Quote, reason: DeclineReason, markLost: boolean, userId: string | null) {
   if (!CLOSABLE_QUOTE.includes(quote.status)) throw new UserError("This quote is already closed.");
   const now = new Date().toISOString();
-  await adminDb().from("quotes").update({ status: "declined", decline_reason: reason, decided_at: now }).eq("id", quote.id);
-  await logEvent(lead, "quote_declined", { quoteId: quote.id, title: quote.title, reason }, "user", userId);
+  const lost = must(await adminDb().from("quotes").update({ status: "declined", decline_reason: reason, decided_at: now }).eq("id", quote.id).in("status", CLOSABLE_QUOTE).select("id"), "the quote");
+  if (!lost?.length) throw new UserError("This quote is already closed.");
+  await logEvent(lead, "quote_declined", { quoteId: quote.id, title: quote.title, reason, ...(userId ? {} : { by: "web" }) }, userId ? "user" : "customer", userId);
   const { data: open } = await adminDb().from("quotes").select("id").eq("lead_id", lead.id).eq("status", "sent");
   if ((open ?? []).length) return;
   await cancelPendingJobs(lead.id, { purposes: ["quote_followup"] }, "quote declined");
@@ -1485,6 +1556,7 @@ export async function eraseLead(lead: Lead): Promise<{ customerErased: boolean }
     ? (must(await db.from("leads").select("id").eq("org_id", lead.org_id).eq("phone", lead.phone).neq("id", lead.id).limit(1), "their other enquiries") as unknown[])
     : [];
   const lastOne = !others?.length && !samePhone?.length;
+  if (lastOne && lead.customer_id) await assertNoOpenPlan(lead.org_id, lead.customer_id);
 
   must(await db.from("calls").update({ dial_status: LEAD_DELETED, ...(lastOne ? { from_number: "deleted" } : {}) }).eq("org_id", lead.org_id).eq("lead_id", lead.id).eq("missed", true), "their calls");
   must(await db.from("webhook_deliveries").delete().eq("org_id", lead.org_id).eq("payload->lead->>id", lead.id), "queued webhooks");
@@ -1492,6 +1564,7 @@ export async function eraseLead(lead: Lead): Promise<{ customerErased: boolean }
     if (lead.phone) {
       must(await db.from("calls").update({ from_number: "deleted" }).eq("org_id", lead.org_id).eq("from_number", lead.phone), "their calls");
       must(await db.from("messages").delete().eq("org_id", lead.org_id).is("lead_id", null).eq("from_addr", lead.phone), "their texts");
+      must(await db.from("messages").delete().eq("org_id", lead.org_id).is("lead_id", null).eq("audience", "customer").eq("to_addr", lead.phone), "texts to them");
       must(await db.from("opt_outs").update({ source: "opted out" }).eq("org_id", lead.org_id).eq("phone", lead.phone), "the opt-out list");
     }
     if (lead.customer_id) must(await db.from("customers").delete().eq("id", lead.customer_id).eq("org_id", lead.org_id), "the customer record");
@@ -1733,7 +1806,10 @@ export async function setAppointmentStatus(appt: Appointment, status: Exclude<Ap
   if (appt.status === status) return;
   await adminDb().from("appointments").update({ status }).eq("id", appt.id);
   await logEvent({ id: appt.lead_id, org_id: appt.org_id }, `appointment_${status}`, { appointment: appt.id, kind: appt.kind }, "user", byUserId);
-  if (status === "completed") await queueReviewRequest(await loadOrg(appt.org_id), appt);
+  if (status !== "completed") return;
+  const org = await loadOrg(appt.org_id);
+  await planVisitDone(org, appt);
+  await queueReviewRequest(org, appt);
 }
 
 /** A lost lead's upcoming visits are cancelled so nobody drives out. */

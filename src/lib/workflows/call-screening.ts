@@ -121,11 +121,11 @@ const LOOP_WINDOW_MS = 2 * 60_000;
  * yet, and the office can't be rung (it would forward straight back), so ring a mobile. Returns the
  * number to ring, or null to treat the call as missed, which is the answer whenever it's unclear:
  * - the phone company says the call was forwarded to us: it already rang at the office;
- * - we haven't texted this caller in the last two weeks;
+ * - we haven't texted this caller in the last two weeks (an ad number is the exception: customers ring it first);
  * - a call from them is still ringing: the mobile itself forwards to us, so ringing again would loop.
  * A lookup that fails means null too: the caller still reaches voicemail.
  */
-export async function returnCallPhone(org: Organization, p: { From?: string; CallSid: string; ForwardedFrom?: string }): Promise<string | null> {
+export async function returnCallPhone(org: Organization, p: { From?: string; To?: string; CallSid: string; ForwardedFrom?: string }): Promise<string | null> {
   const { calls } = resolveSettings(org.settings);
   if (calls.mode !== "forwarded" || !calls.callbackRing || p.ForwardedFrom || isWithheldNumber(p.From)) return null;
   const from = normalizePhone(p.From);
@@ -145,7 +145,8 @@ export async function returnCallPhone(org: Organization, p: { From?: string; Cal
       .not("status", "in", "(failed,undelivered)")
       .gte("created_at", new Date(Date.now() - RETURN_CALL_DAYS * 86_400_000).toISOString())
       .limit(1);
-    if (!texts?.length) return null;
+    const onAdNumber = Boolean(p.To) && normalizePhone(p.To) !== normalizePhone(org.sms_number);
+    if (!texts?.length && !onAdNumber) return null;
     const { data: ringing } = await db
       .from("calls")
       .select("id")

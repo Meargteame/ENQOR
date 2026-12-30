@@ -3,6 +3,7 @@ import twilio from "twilio";
 import { resolveSettings, type OrgSettings } from "@/lib/settings";
 import { adminDb } from "@/lib/supabase/admin";
 import { env } from "@/lib/env";
+import { adNumbers, orgIdForAdNumber } from "@/lib/ad-sources";
 import { getCredentials } from "./credentials";
 
 /**
@@ -194,6 +195,9 @@ export async function connectTwilioNumber(
   const { data: taken } = await db.from("organizations").select("id").eq("sms_number", chosen.phone).neq("id", org.id).maybeSingle();
   if (taken) return { ok: false, error: `${chosen.phone} is already connected to another business on ENQOR. Pick a different number.` };
 
+  const adOrg = await orgIdForAdNumber(chosen.phone);
+  if (adOrg) return { ok: false, error: adOrg === org.id ? `${chosen.phone} is one of your ad numbers. Remove it in Ad tracking first, or pick a different number.` : `${chosen.phone} is already connected to another business on ENQOR. Pick a different number.` };
+
   let webhooksSet = false;
   let note: string | undefined;
   if (opts.setWebhooks) {
@@ -231,9 +235,13 @@ export async function saveBackupToTwilio(org: { id: string; sms_number: string |
   const own = await getCredentials(org.id, "twilio");
   if (!own?.account_sid || !own.auth_token || !org.sms_number) return;
   const account = { sid: own.account_sid, token: own.auth_token };
-  const n = (await listNumbers(account)).find((x) => x.phone === org.sms_number);
+  const numbers = await listNumbers(account);
+  const n = numbers.find((x) => x.phone === org.sms_number);
   if (!n) throw new Error(`${org.sms_number} isn't on this Twilio account any more.`);
-  await twilioApi(account, `/IncomingPhoneNumbers/${encodeURIComponent(n.sid)}.json`, { VoiceFallbackUrl: backupUrl ?? "", VoiceFallbackMethod: "POST" });
+  const ads = new Set(((await adNumbers(org.id)) ?? []).map((a) => a.phone));
+  for (const x of [n, ...numbers.filter((y) => ads.has(y.phone))]) {
+    await twilioApi(account, `/IncomingPhoneNumbers/${encodeURIComponent(x.sid)}.json`, { VoiceFallbackUrl: backupUrl ?? "", VoiceFallbackMethod: "POST" });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -246,6 +254,7 @@ export async function twilioConnectionProblem(
   account: { sid: string; token: string },
   smsNumber: string | null,
   checkWebhooks: boolean,
+  adPhones: string[] = [],
 ): Promise<string | null> {
   let numbers: TwilioNumber[];
   try {
@@ -262,6 +271,13 @@ export async function twilioConnectionProblem(
     const urls = webhookUrls();
     if (n.voiceUrl !== urls.voice || n.smsUrl !== urls.sms) {
       return `${smsNumber}'s call or text settings in Twilio were changed and no longer point to ENQOR. Press Reconnect to fix them.`;
+    }
+  }
+  for (const phone of adPhones) {
+    const ad = numbers.find((x) => x.phone === phone);
+    if (!ad) return `Your ad number ${phone} is no longer on your Twilio account, so its calls can't reach ENQOR. Remove it in Integrations → Ad tracking.`;
+    if (checkWebhooks && (ad.voiceUrl !== webhookUrls().voice || ad.smsUrl !== webhookUrls().sms)) {
+      return `Your ad number ${phone} no longer points to ENQOR in Twilio. Remove it in Integrations → Ad tracking and add it again.`;
     }
   }
   return null;

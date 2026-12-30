@@ -24,7 +24,8 @@ type AlertRow = {
   leads: { name: string | null; phone: string | null; assigned_to?: string | null } | null;
 };
 
-const JOB_COLS = "id, kind, payload, status, result, last_error, attempts, max_attempts, run_at, updated_at, lead_id, leads(name, phone, assigned_to)";
+// jobs and alerts each have two foreign keys to leads (lead_id, and the same-business one), so the lookup must name one.
+const JOB_COLS = "id, kind, payload, status, result, last_error, attempts, max_attempts, run_at, updated_at, lead_id, leads!jobs_lead_id_fkey(name, phone, assigned_to)";
 
 export default async function ActivityPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { org, user, perms } = await requireMember();
@@ -35,7 +36,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
   const [alertsRes, failedRes, scheduledRes, doneRes] = await Promise.all([
     db
       .from("alerts")
-      .select("id, severity, kind, message, lead_id, created_at, leads(name, phone, assigned_to)", { count: "exact" })
+      .select("id, severity, kind, message, lead_id, created_at, leads!alerts_lead_id_fkey(name, phone, assigned_to)", { count: "exact" })
       .eq("org_id", org.id)
       .is("resolved_at", null)
       .order("created_at", { ascending: false })
@@ -51,6 +52,9 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
       .order("updated_at", { ascending: false })
       .limit(150),
   ]);
+  // A failed lookup must never read as "all clear".
+  const failure = alertsRes.error ?? failedRes.error ?? scheduledRes.error ?? doneRes.error;
+  if (failure) throw new Error(`Activity couldn't load: ${failure.message}`);
   // Staff limited to their own leads only see activity on those (and business-wide items with no lead).
   const mine = <T extends { lead_id: string | null; leads: { assigned_to?: string | null } | null }>(rows: T[]) =>
     perms.allLeads ? rows : rows.filter((r) => !r.lead_id || canSeeLead(perms, user.id, { assigned_to: r.leads?.assigned_to ?? null }));

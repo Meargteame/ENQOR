@@ -9,7 +9,7 @@ import { adminDb } from "@/lib/supabase/admin";
 export type AuditActor = { id: string; label: string } | null;
 export type Changes = Record<string, [unknown, unknown]>;
 
-export type AuditAction = "settings.changed" | "team.invited" | "team.updated" | "team.removed" | "lead.deleted" | "customer.updated";
+export type AuditAction = "settings.changed" | "team.invited" | "team.updated" | "team.removed" | "lead.deleted" | "customer.updated" | "customer.imported" | "winback.changed" | "plan.changed";
 
 const MAX_CHANGES = 60;
 const MAX_TEXT = 400;

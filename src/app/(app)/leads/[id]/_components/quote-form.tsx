@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useFormStatus } from "react-dom";
 import type { QuoteOption } from "@/lib/types";
+import { SendBy, firstRoute, type SendRoutes, type Via } from "./send-by";
 
 const chip = (on: boolean) =>
   `h-8 rounded-full px-3 text-[13px] transition-colors ${on ? "bg-ink text-white" : "bg-surface text-muted shadow-[inset_0_0_0_1px_var(--color-line)] hover:text-ink"}`;
@@ -10,18 +11,18 @@ type Row = { label: string; amount: string; note: string; k: number };
 const toRow = (o: QuoteOption, k: number): Row => ({ label: o.label, amount: o.amount != null ? String(o.amount) : "", note: o.note ?? "", k });
 const TIERS = ["Good", "Better", "Best"];
 
-function Buttons() {
+function Buttons({ routes, via }: { routes: SendRoutes | null; via: Via }) {
   const { pending, data } = useFormStatus();
   const intent = data?.get("intent");
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="submit" name="intent" value="send" disabled={pending} className="btn-primary">
-        {pending && intent === "send" ? "Saving…" : "Mark as sent"}
+        {pending && intent === "send" ? (via === "self" ? "Saving…" : "Sending…") : via === "self" ? "Mark as sent" : "Send to customer"}
       </button>
       <button type="submit" name="intent" value="draft" disabled={pending} className="btn-secondary">
         {pending && intent === "draft" ? "Saving…" : "Save draft"}
       </button>
-      <span className="text-[12px] text-faint">Sent by you, as usual. ENQOR tracks it and follows up.</span>
+      {routes ? null : <span className="text-[12px] text-faint">Sent by you, as usual. ENQOR tracks it and follows up.</span>}
     </div>
   );
 }
@@ -35,14 +36,17 @@ export function QuoteForm({
   validDays,
   initial,
   idPrefix = "q",
+  routes,
 }: {
   action: (fd: FormData) => void | Promise<void>;
   validDays: number;
-  initial?: { id: string; title: string; options: QuoteOption[] };
+  initial?: { id: string; title: string; options: QuoteOption[]; details?: string | null };
   idPrefix?: string;
+  routes: SendRoutes | null;
 }) {
   const [rows, setRows] = useState<Row[]>(() => (initial?.options.length ? initial.options.map(toRow) : [{ label: "", amount: "", note: "", k: 0 }]));
   const [days, setDays] = useState(validDays);
+  const [via, setVia] = useState<Via>(() => firstRoute(routes));
   const set = (i: number, patch: Partial<Row>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const nextK = () => Math.max(-1, ...rows.map((r) => r.k)) + 1;
   const tiered = () =>
@@ -139,6 +143,13 @@ export function QuoteForm({
         ) : null}
       </div>
 
+      {routes ? (
+        <div>
+          <label className="label" htmlFor={`${idPrefix}-details`}>Details for the customer (optional)</label>
+          <textarea id={`${idPrefix}-details`} name="details" rows={3} maxLength={2000} defaultValue={initial?.details ?? ""} className="textarea text-[14px]" placeholder="What the work includes, the warranty, how to pay" />
+        </div>
+      ) : null}
+
       <div>
         <span className="label">Valid for</span>
         <input type="hidden" name="valid_days" value={days} />
@@ -151,7 +162,8 @@ export function QuoteForm({
         </div>
       </div>
 
-      <Buttons />
+      {routes ? <SendBy routes={routes} via={via} onChange={setVia} /> : null}
+      <Buttons routes={routes} via={via} />
     </form>
   );
 }

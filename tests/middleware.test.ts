@@ -55,7 +55,7 @@ describe("connected mode", () => {
   });
 
   it("lets signed-out visitors reach /login and the legal pages", async () => {
-    for (const path of ["/login", "/privacy", "/terms", "/sms-terms", "/refunds", "/api/health"]) {
+    for (const path of ["/login", "/privacy", "/terms", "/sms-terms", "/refunds", "/api/health", "/q/0123456789abcdef0123456789abcdef"]) {
       const res = await middleware(req(path));
       expect(res.headers.get("location"), path).toBeNull();
     }
@@ -70,5 +70,16 @@ describe("connected mode", () => {
     user.current = { id: "u1" };
     const res = await middleware(req("/leads"));
     expect(res.headers.get("location")).toBeNull();
+  });
+});
+
+describe("installable app files", () => {
+  it("are served signed out, since phones fetch them without the session", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://x.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
+    for (const path of ["/manifest.webmanifest", "/sw.js", "/icon-192.png", "/apple-icon.png"]) {
+      expect((await middleware(req(path))).headers.get("location"), path).toBeNull();
+    }
+    expect((await middleware(req("/leads"))).headers.get("location")).toBe("https://enqor.test/login");
   });
 });

@@ -6,6 +6,7 @@ import { adminDb } from "@/lib/supabase/admin";
 import { resolveSettings } from "@/lib/settings";
 import { DECLINE_LABEL, type Lead, type Quote } from "@/lib/types";
 import { EmptyState, PageHeader, SegmentedLinks, StatTiles, fmtPhone, money } from "@/components/ui";
+import { exactPrice } from "@/lib/quote-page-rules";
 import { quoteHigh, quoteLow, quoteNeedsNudge } from "@/lib/workflows/rules";
 import { AssigneeAvatar, toPeople, type Person } from "../leads/_components/shared";
 import { QuoteIcon, ageDays, daysLeft, fmtDay, plural } from "./_components/quote-bits";
@@ -41,7 +42,7 @@ const LANES = [
 
 function range(r: Row) {
   if (r.low == null) return "No price";
-  return r.low === r.high ? money(r.low) : `${money(r.low)}–${money(r.high)}`;
+  return r.low === r.high ? exactPrice(r.low) : `${exactPrice(r.low)}–${exactPrice(r.high ?? r.low)}`;
 }
 
 function Card({ r, person, tz }: { r: Row; person: Person | null; tz: string }) {
@@ -296,7 +297,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
                         </div>
                       </div>
                       <span className={`num flex-none text-[14px] ${yes ? "text-positive" : "text-faint line-through"}`} style={{ fontWeight: 600 }}>
-                        {yes && chosen?.amount != null ? money(chosen.amount) : range(r)}
+                        {yes && chosen?.amount != null ? exactPrice(chosen.amount) : range(r)}
                       </span>
                     </Link>
                   </li>
