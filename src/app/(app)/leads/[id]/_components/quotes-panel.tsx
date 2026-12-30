@@ -1,17 +1,18 @@
-import { money } from "@/components/ui";
 import { DECLINE_LABEL, type Quote } from "@/lib/types";
 import { quoteHigh, quoteLow, quoteNeedsNudge } from "@/lib/workflows/rules";
 import { ExpiryBar, OptionTiles, QuoteIcon, QuoteStatusBadge, ageDays, daysLeft, fmtDay, plural } from "../../../quotes/_components/quote-bits";
 import { QuoteActions } from "./quote-actions";
 import { QuoteForm } from "./quote-form";
+import type { SendRoutes } from "./send-by";
+import { exactPrice, quotePageState } from "@/lib/quote-page-rules";
 
 type Act = (fd: FormData) => void | Promise<void>;
 
 function priceRange(q: Quote) {
   const lo = quoteLow(q.options);
   const hi = quoteHigh(q.options);
-  if (lo == null) return null;
-  return lo === hi ? money(lo) : `${money(lo)}–${money(hi)}`;
+  if (lo == null || hi == null) return null;
+  return lo === hi ? exactPrice(lo) : `${exactPrice(lo)}–${exactPrice(hi)}`;
 }
 
 const Dot = ({ tone }: { tone: "positive" | "wait" | "negative" | "faint" }) => (
@@ -31,6 +32,8 @@ export function QuotesPanel({
   lastContactAt,
   nextNudge,
   closed,
+  routes,
+  baseUrl,
   actions,
 }: {
   quotes: Quote[];
@@ -43,6 +46,9 @@ export function QuotesPanel({
   /** Next automated follow-up per quote id. */
   nextNudge: Record<string, { at: string; channel: string }>;
   closed: boolean;
+  /** Null until quote pages are set up: then quotes are only marked as sent. */
+  routes: SendRoutes | null;
+  baseUrl: string;
   actions: {
     save: Act;
     send: (quoteId: string) => Act;
@@ -77,6 +83,8 @@ export function QuotesPanel({
             const next = nextNudge[q.id];
             const range = priceRange(q);
             const chosen = q.chosen_option != null ? q.options[q.chosen_option] : null;
+            const live = q.status === "draft" || quotePageState(q, quotes.filter((o) => o.id !== q.id), now) === "open";
+            const url = routes && q.link_token && live ? `${baseUrl}/q/${q.link_token}` : undefined;
             const actionable = q.status === "draft" || q.status === "sent" || q.status === "expired";
             return (
               <li key={q.id} className="space-y-3 px-5 py-4">
@@ -94,7 +102,7 @@ export function QuotesPanel({
                         {q.status === "draft"
                           ? `Draft, started ${fmtDay(q.created_at, tz)}`
                           : q.status === "accepted"
-                            ? `Accepted ${fmtDay(q.decided_at, tz)}${chosen ? ` · ${chosen.label}${chosen.amount != null ? ` at ${money(chosen.amount)}` : ""}` : ""}`
+                            ? `Accepted ${fmtDay(q.decided_at, tz)}${chosen ? ` · ${chosen.label}${chosen.amount != null ? ` at ${exactPrice(chosen.amount)}` : ""}` : ""}${q.accepted_name ? ` · Online, by ${q.accepted_name}` : ""}`
                             : q.status === "declined"
                               ? `Declined ${fmtDay(q.decided_at, tz)} · ${q.decline_reason ? DECLINE_LABEL[q.decline_reason] : "No reason given"}`
                               : `Sent ${fmtDay(q.sent_at, tz)}`}
@@ -141,12 +149,13 @@ export function QuotesPanel({
                               <b className="text-warning" style={{ fontWeight: 600 }}>
                                 Give them a call
                               </b>
+                              {q.viewed_at ? ` Opened ${fmtDay(q.viewed_at, tz)}.` : ""}
                             </span>
                           </>
                         ) : (
                           <>
                             <Dot tone="faint" />
-                            No reply yet
+                            {q.viewed_at ? `Opened ${fmtDay(q.viewed_at, tz)}, no reply yet` : "No reply yet"}
                           </>
                         )}
                       </dd>
@@ -172,15 +181,17 @@ export function QuotesPanel({
                     options={q.options}
                     onlyOpen={open.filter((o) => o.id !== q.id).length === 0}
                     validDays={validDays}
+                    routes={routes}
+                    url={url}
                     actions={{
                       accept: actions.accept?.(q.id),
                       decline: actions.decline?.(q.id),
-                      send: q.status === "draft" ? actions.send(q.id) : undefined,
+                      send: q.status === "draft" || url ? actions.send(q.id) : undefined,
                       remove: q.status === "draft" ? actions.remove(q.id) : undefined,
                     }}
                     editForm={
                       q.status === "draft" ? (
-                        <QuoteForm action={actions.save} validDays={validDays} idPrefix={`e${q.id.slice(0, 6)}`} initial={{ id: q.id, title: q.title, options: q.options }} />
+                        <QuoteForm action={actions.save} validDays={validDays} routes={routes} idPrefix={`e${q.id.slice(0, 6)}`} initial={{ id: q.id, title: q.title, options: q.options, details: q.details }} />
                       ) : undefined
                     }
                   />
@@ -202,7 +213,7 @@ export function QuotesPanel({
             {quotes.some((q) => q.status === "sent") ? "Send a revised quote" : "Add a quote"}
           </summary>
           <div className="border-t border-line px-5 py-4">
-            <QuoteForm action={actions.save} validDays={validDays} />
+            <QuoteForm action={actions.save} validDays={validDays} routes={routes} />
           </div>
         </details>
       ) : null}

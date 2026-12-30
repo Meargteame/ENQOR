@@ -8,6 +8,8 @@ const auth = {
   verifyOtp: vi.fn(),
   exchangeCodeForSession: vi.fn(),
   getUser: vi.fn(),
+  updateUser: vi.fn(),
+  signOut: vi.fn(),
 };
 vi.mock("@/lib/supabase/server", () => ({ userDb: async () => ({ auth }) }));
 
@@ -22,6 +24,8 @@ beforeEach(() => {
   auth.verifyOtp.mockReset().mockResolvedValue({ error: null });
   auth.exchangeCodeForSession.mockReset().mockResolvedValue({ error: null });
   auth.getUser.mockReset().mockResolvedValue({ data: { user: null } });
+  auth.updateUser.mockReset().mockResolvedValue({ error: null });
+  auth.signOut.mockReset().mockResolvedValue({ error: null });
 });
 
 describe("/auth/confirm (the link in the email templates)", () => {
@@ -52,6 +56,64 @@ describe("/auth/confirm (the link in the email templates)", () => {
   it("always redirects within the site", async () => {
     const res = await confirm(new Request(`${BASE}/auth/confirm?token_hash=abc&type=email&next=https://evil.example`));
     expect(new URL(res.headers.get("location")!).origin).toBe(BASE);
+  });
+});
+
+describe("forgot password", () => {
+  it("the email's link goes to choosing a new password", async () => {
+    const res = await confirm(new Request(`${BASE}/auth/confirm?token_hash=abc&type=recovery`));
+    expect(auth.verifyOtp).toHaveBeenCalledWith({ type: "recovery", token_hash: "abc" });
+    expect(where(res)).toBe("/set-password");
+  });
+
+  it("so does the older kind of link", async () => {
+    auth.exchangeCodeForSession.mockResolvedValue({ data: { redirectType: "recovery" }, error: null });
+    expect(where(await callback(new Request(`${BASE}/auth/callback?code=c1`)))).toBe("/set-password");
+    auth.exchangeCodeForSession.mockResolvedValue({ data: { redirectType: null }, error: null });
+    expect(where(await callback(new Request(`${BASE}/auth/callback?code=c1`)))).toBe("/leads");
+  });
+
+  it("a used-up link lets nobody in", async () => {
+    auth.verifyOtp.mockResolvedValue({ error: { code: "otp_expired", message: "x" } });
+    expect(where(await confirm(new Request(`${BASE}/auth/confirm?token_hash=abc&type=recovery`)))).toBe("/login?link=expired");
+  });
+});
+
+describe("the first time an address is confirmed", () => {
+  const account = (signup?: string, agoMs = 0) => ({ data: { user: { id: "u1", last_sign_in_at: new Date().toISOString(), email_confirmed_at: new Date(Date.now() - agoMs).toISOString(), user_metadata: { signup } } }, error: null });
+  const open = (type: string, cookie = "") => confirm(new Request(`${BASE}/auth/confirm?token_hash=abc&type=${type}`, { headers: { cookie } }));
+
+  it("keeps the password when this browser chose it", async () => {
+    auth.verifyOtp.mockResolvedValue(account("mine"));
+    expect(where(await open("email", "a=b; enqor-signup=mine"))).toBe("/leads");
+    expect(auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("throws the password away when somebody else may have chosen it", async () => {
+    for (const [made, cookie] of [["strangers", "enqor-signup=mine"], ["strangers", ""], [undefined, ""], [undefined, "enqor-signup=mine"]] as const) {
+      for (const type of ["email", "recovery"]) {
+        auth.updateUser.mockClear();
+        auth.verifyOtp.mockResolvedValue(account(made));
+        expect(where(await open(type, cookie))).toBe("/set-password");
+        expect(auth.updateUser.mock.calls[0][0].password.length).toBeGreaterThan(30);
+      }
+    }
+    auth.exchangeCodeForSession.mockResolvedValue(account("strangers"));
+    expect(where(await callback(new Request(`${BASE}/auth/callback?code=c1`)))).toBe("/set-password");
+  });
+
+  it("lets nobody in if that password couldn't be thrown away", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    auth.updateUser.mockResolvedValue({ error: { code: "unexpected_failure", message: "x" } });
+    auth.verifyOtp.mockResolvedValue(account("strangers"));
+    expect(where(await open("email"))).toBe("/login?mode=forgot&link=failed");
+    expect(auth.signOut).toHaveBeenCalled();
+  });
+
+  it("leaves the password alone on every later link", async () => {
+    auth.verifyOtp.mockResolvedValue(account("mine", 30_000));
+    expect(where(await open("email"))).toBe("/leads");
+    expect(auth.updateUser).not.toHaveBeenCalled();
   });
 });
 

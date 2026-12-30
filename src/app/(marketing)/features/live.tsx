@@ -61,7 +61,7 @@ const ACKS = {
   urgent: {
     label: "Urgent",
     when: "Tue 9:40 PM",
-    text: "Hi Dana, Northside Heating & Air here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas, leave the home and call 911 or your gas utility. Reply STOP to opt out.",
+    text: "Hi Dana, Northside Heating & Air here. We've flagged your request as urgent and our on-call team has been alerted. If you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility. Reply STOP to opt out.",
     note: "Callback target: 10 real minutes, any hour",
   },
 } as const;

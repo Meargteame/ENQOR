@@ -778,6 +778,76 @@ describe("missed calls", () => {
   });
 });
 
+describe("gas and carbon monoxide", () => {
+  const LINE = "Rivera Heating & Air: if you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility. We've alerted our team. Reply STOP to opt out.";
+  const text = async (body: string, sid: string) => {
+    const o = await org();
+    return (await handleInboundSms(o, { from: CUSTOMER, to: o.sms_number!, body, sid })).reply;
+  };
+  const missed = async () => {
+    const o = await org();
+    const { lead: l } = await recordMissedCall(o, { callSid: "CAG", from: CUSTOMER, to: o.sms_number!, dialStatus: "no-answer" });
+    await drain();
+    return l!.id;
+  };
+
+  it("a missed caller who texts back gets the safety line with default settings, and the team hears URGENT", async () => {
+    const id = await missed();
+    expect(await text("CO alarm is going off", "SMG1")).toBe(LINE);
+    await drain();
+    expect((await lead(id)).urgency).toBe("emergency");
+    expect(events(id)).toContain("safety_line");
+    expect(customerSms(id).map((m) => m.body)).toContain(LINE);
+    expect(staffMsgs(id).some((m) => m.body.startsWith("URGENT"))).toBe(true);
+  });
+
+  it("flags it urgent even when the business's own urgent words don't cover it", async () => {
+    const id = await missed();
+    expect(await text("there's a rotten egg smell", "SMG2")).toBe(LINE);
+    expect((await lead(id)).urgency).toBe("emergency");
+  });
+
+  it("someone texting for the first time gets the safety line instead of the usual reply, not both", async () => {
+    expect(await text("I smell gas", "SMG3")).toBe(LINE);
+    await drain();
+    const id = db.rows("leads")[0].id as string;
+    expect(customerSms(id).map((m) => m.body)).toEqual([LINE]);
+    expect((await lead(id)).first_response_at).not.toBeNull();
+  });
+
+  it("sends it once a day, and stays quiet about anything else", async () => {
+    await missed();
+    expect(await text("My furnace is noisy", "SMG4")).toBeNull();
+    expect(await text("gas leak", "SMG5")).toBe(LINE);
+    expect(await text("still the gas smell", "SMG6")).toBeNull();
+    advance(25 * 60);
+    expect(await text("gas smell again", "SMG7")).toBe(LINE);
+  });
+
+  it("doesn't text before approval, during the emergency stop, or after STOP", async () => {
+    await missed();
+    db.rows("organizations")[0].settings = { texting: { live: false } };
+    expect(await text("I smell gas", "SMG8")).toBeNull();
+    db.rows("organizations")[0].settings = {};
+    db.rows("organizations")[0].automation_paused = true;
+    expect(await text("I smell gas", "SMG9")).toBeNull();
+    db.rows("organizations")[0].automation_paused = false;
+    await text("STOP", "SMG10");
+    expect(await text("I smell gas", "SMG11")).toBeNull();
+  });
+
+  it("the web form's urgent text and email both carry the advice", async () => {
+    const advice = "a carbon monoxide alarm is going off, leave the home now and call 911";
+    const { lead: l } = await webEnquiry({ message: "Carbon monoxide alarm keeps going off", smsConsent: true });
+    await drain();
+    expect(customerSms(l.id)[0].body).toContain(advice);
+    const { lead: e } = await webEnquiry({ phone: "(512) 555-0177", email: "sam@example.com", message: "I smell gas in the basement", smsConsent: false });
+    await drain();
+    const mail = db.rows("messages").find((m) => m.lead_id === e.id && m.audience === "customer" && m.channel === "email");
+    expect(mail?.body.startsWith("If you smell gas or a carbon monoxide alarm is going off, leave the home now")).toBe(true);
+  });
+});
+
 describe("opt-outs", () => {
   it("STOP stops every automated message and blocks manual texts", async () => {
     const { lead: l } = await webEnquiry();

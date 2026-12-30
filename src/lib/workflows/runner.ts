@@ -4,7 +4,10 @@ import { must } from "@/lib/supabase/must";
 import { env } from "@/lib/env";
 import { sendSms, ProviderError } from "@/lib/integrations/sms";
 import { sendEmail } from "@/lib/integrations/email";
-import { APPT_LABEL, SERVICE_LABEL, SOURCE_LABEL, TASK_LABEL, type Appointment, type Job, type Lead, type Membership, type Organization, type Task } from "@/lib/types";
+import { pushToUser } from "@/lib/integrations/push";
+import { pushBody } from "@/lib/integrations/push-rules";
+import { exactPrice } from "@/lib/quote-page-rules";
+import { APPT_LABEL, DECLINE_LABEL, SERVICE_LABEL, SOURCE_LABEL, TASK_LABEL, type Appointment, type Job, type Lead, type Membership, type Organization, type Quote, type Task } from "@/lib/types";
 import type { OrgSettings } from "@/lib/settings";
 import { maybeSendWeeklySummaries } from "./summary";
 import { enqueue, expireQuotes, isOptedOut, loadLead, loadOrg, logEvent, raiseAlert, settingsOf } from "./engine";
@@ -15,7 +18,9 @@ import { findVoicemail, transcriptLine } from "./voicemail";
 import { emitIntegrationEvent } from "@/lib/integrations/events";
 import { pushLeadToCrm } from "@/lib/integrations/crm";
 import { canInviteToBook, visitTextConsent } from "./booking";
-import { withBookingHint } from "./booking-rules";
+import { intakeSummary } from "./intake";
+import { isDanger, withBookingHint } from "./booking-rules";
+import { SAFETY_ADVICE } from "./safety";
 import { reviewRoute } from "./reviews";
 
 const MINUTE = 60_000;
@@ -134,6 +139,17 @@ async function liveAppointment(job: Job): Promise<Appointment | null> {
   return appt;
 }
 
+/** Who told this customer "on my way" in the last few hours, while that visit is still open. */
+async function technicianOnTheWay(lead: Lead): Promise<string | null> {
+  const sent = must(
+    await adminDb().from("lead_events").select("data").eq("lead_id", lead.id).eq("type", "on_my_way").gte("created_at", new Date(Date.now() - 3 * 60 * MINUTE).toISOString()).order("created_at", { ascending: false }).limit(1),
+    "the on-my-way text",
+  ) as Array<{ data: { appointment?: string } }> | null;
+  if (!sent?.[0]?.data.appointment) return null;
+  const visit = must(await adminDb().from("appointments").select("status, technician_id").eq("id", sent[0].data.appointment).maybeSingle(), "the visit") as Pick<Appointment, "status" | "technician_id"> | null;
+  return visit?.status === "scheduled" ? visit.technician_id : null;
+}
+
 function visitVars(appt: Appointment | null, tz: string): Record<string, string> {
   return appt ? { visit: fmtVisitWindow(appt.starts_at, appt.ends_at, tz), visit_kind: APPT_LABEL[appt.kind] } : {};
 }
@@ -214,7 +230,9 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     const route = await reviewRoute(org, lead, job.payload.appointmentId ?? null);
     if ("skip" in route) return { kind: "skipped", result: route.skip };
     channel = route.channel;
-  } else if (lead.status === "booked" || lead.status === "lost") return { kind: "skipped", result: `lead ${lead.status}` };
+  } else if (lead.status === "lost" || (lead.status === "booked" && !(purpose === "quote_followup" && job.payload.quoteId))) {
+    return { kind: "skipped", result: `lead ${lead.status}` };
+  }
   if (isFollowup && lead.automation !== "active") return { kind: "skipped", result: "automation paused (handed off)" };
   if (purpose === "followup") {
     const engaged =
@@ -224,7 +242,8 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     if (engaged) return { kind: "skipped", result: "lead already engaged" };
   }
   if (purpose === "quote_followup") {
-    if (lead.status !== "quote_sent") return { kind: "skipped", result: "lead no longer at quote stage" };
+    // Booked with a quote still open: it was sent after the booking. Quotes from before it were settled then.
+    if (lead.status !== "quote_sent" && lead.status !== "booked") return { kind: "skipped", result: "lead no longer at quote stage" };
     if (job.payload.quoteId) {
       const q = must(await adminDb().from("quotes").select("status, responded_at").eq("id", job.payload.quoteId).maybeSingle(), "the quote");
       if (!q) return { kind: "skipped", result: "quote deleted" };
@@ -300,6 +319,8 @@ async function customerMessage(job: Job, org: Organization, settings: OrgSetting
     body = renderTemplate(settings.templates[`${templateKey}_body`] ?? "", vars);
     if (!body) return { kind: "skipped", result: `template ${templateKey}_body is empty` };
     if (purpose === "review" && !body.includes(settings.reviews.url!)) body = `${body}\n\n${settings.reviews.url}`;
+    // First thing they read, whatever the business's own template says.
+    if (purpose === "ack" && isDanger(lead.message)) body = `${SAFETY_ADVICE}\n\n${body}`;
     res = await sendEmail({ to: lead.email!, from: customerEmailSender(org, env.defaultEmailFrom()), subject, text: body });
   }
 
@@ -418,6 +439,8 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   const aiCall = reason === "ai_call" ? (await findCall(lead.id, job.payload.callSid ?? ""))?.data ?? null : null;
   if (reason === "ai_call" && !aiCall) return { kind: "skipped", result: "call not found" };
   const aiVisit = aiCall ? await visitFromCall(aiCall) : null;
+  const intake = reason === "intake" ? await intakeSummary(lead) : null;
+  if (reason === "intake" && !intake) return { kind: "skipped", result: "no answers by text" };
   const minutes = Math.round((Date.now() - new Date(lead.created_at).getTime()) / MINUTE);
   const { data: lastReply } = await adminDb()
     .from("messages")
@@ -459,6 +482,9 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     const { data: m } = await adminDb().from("messages").select("error").eq("provider_id", job.payload.messageSid ?? "").maybeSingle();
     undelivered = (m as { error: string | null } | null) ?? { error: null };
   }
+  const quote = reason === "quote_accepted" || reason === "quote_declined" ? (must(await adminDb().from("quotes").select("*").eq("id", job.payload.quoteId ?? "").maybeSingle(), "the quote") as Quote | null) : null;
+  if (!quote && (reason === "quote_accepted" || reason === "quote_declined")) return { kind: "skipped", result: "quote deleted" };
+  const choice = quote?.chosen_option != null ? quote.options[quote.chosen_option] : null;
   let assigner = "Someone";
   if (job.payload.assigner) {
     const { data: a } = await adminDb().from("memberships").select("full_name, email").eq("org_id", org.id).eq("user_id", job.payload.assigner).maybeSingle();
@@ -473,10 +499,15 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     error: undelivered ? deliveryProblem(undelivered.error) : lastFail?.[0]?.last_error ?? "provider error",
     waited: job.payload.since ? Math.max(1, Math.round((Date.now() - new Date(job.payload.since).getTime()) / MINUTE)) : minutes,
     ...visitVars(appt, org.timezone),
+    quote: quote?.title ?? "",
+    quote_choice: choice ? `${choice.label}${choice.amount != null ? ` at ${exactPrice(choice.amount)}` : ""}` : "",
+    quote_reason: quote?.decline_reason ? DECLINE_LABEL[quote.decline_reason].toLowerCase() : "",
     seconds: String(voicemail?.seconds ?? ""),
     transcript: transcriptLine(voicemail),
     address: lead.address ? `Address: ${lead.address}.` : "No address yet.",
-    summary: aiCall ? callSummary(aiCall, lead, aiVisit ? `${APPT_LABEL[aiVisit.kind]}, ${fmtVisitWindow(aiVisit.starts_at, aiVisit.ends_at, org.timezone)}` : null, aiCall.callback && aiCall.callback !== lead.phone ? formatUsPhone(aiCall.callback) : null) : "",
+    ...(intake?.name ? { name: intake.name } : {}),
+    ...(intake?.address ? { address: `Address: ${intake.address}.` } : {}),
+    summary: intake ? intake.summary : aiCall ? callSummary(aiCall, lead, aiVisit ? `${APPT_LABEL[aiVisit.kind]}, ${fmtVisitWindow(aiVisit.starts_at, aiVisit.ends_at, org.timezone)}` : null, aiCall.callback && aiCall.callback !== lead.phone ? formatUsPhone(aiCall.callback) : null) : "",
   });
   const templateKey = {
     new_lead: "staff_new_lead",
@@ -495,15 +526,19 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
     visit_booked: "staff_visit_booked",
     visit_moved: "staff_visit_moved",
     ai_call: "staff_ai_call",
+    intake: "staff_intake",
+    quote_accepted: "staff_quote_accepted",
+    quote_declined: "staff_quote_declined",
   }[reason];
-  const textback = reason === "missed_call" ? await textbackNote(org, settings, lead) : "";
+  const textback = reason !== "missed_call" ? "" : job.payload.noText ? "ENQOR had stopped this call and didn't text them." : await textbackNote(org, settings, lead);
   let body = renderTemplate(settings.templates[templateKey] ?? "", { ...vars, textback });
   if (textback) body = withTextbackLine(body, textback);
+  if (reason === "visit_booked" && appt?.note?.startsWith("Booked online")) body = body.replace("Booked by text", "Booked online");
 
   // Assigned leads: the assignee gets the alerts about their lead (not the whole team).
   // Otherwise: after hours, urgent leads go to on-call staff; escalations go to owners/admins.
   const open = isBusinessOpen(new Date(), org.timezone, settings.businessHours);
-  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered", "visit_booked", "visit_moved", "ai_call"].includes(reason);
+  const toAssignee = lead.assigned_to && ["new_lead", "missed_call", "unanswered", "customer_reply", "assigned", "opted_out", "voicemail", "undelivered", "visit_booked", "visit_moved", "ai_call", "intake", "quote_accepted", "quote_declined"].includes(reason);
   let people: Membership[];
   const taskOwner = task?.assigned_to ?? lead.assigned_to;
   if (job.payload.to) people = await resolveTarget(org, lead, job.payload.to, open);
@@ -513,6 +548,11 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   else if (reason === "escalation") people = await recipients(org, { adminsOnly: true });
   else if (!open && lead.urgency === "emergency") people = await recipients(org, { onCallOnly: true });
   else people = await recipients(org, {});
+  // "The gate code is 4411" has to reach the technician who is driving there, whoever owns the lead.
+  if (reason === "customer_reply") {
+    const driving = await technicianOnTheWay(lead);
+    if (driving && !people.some((m) => m.user_id === driving)) people = [...people, ...(await recipients(org, {})).filter((m) => m.user_id === driving)];
+  }
   if (!people.length) people = await recipients(org, { adminsOnly: true });
   if (!people.length) {
     await raiseAlert({ orgId: org.id, leadId: lead.id, jobId: job.id, severity: "warning", kind: "no_recipients", message: "No staff are set up to receive alerts." });
@@ -520,7 +560,9 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
   }
 
   let sent = 0;
+  let pushed = 0;
   const errors: string[] = [];
+  const note = { title: org.name, body: pushBody(body), url: `/leads/${lead.id}`, tag: `lead-${lead.id}` };
   // Until carriers approve the number for texting, staff texts would bounce: email them instead.
   const smsLive = settings.texting.live;
   for (const p of people) {
@@ -548,14 +590,16 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
         }),
       );
     }
+    // On top of texts and emails, to each device where this person turned alerts on.
+    sends.push(pushToUser(p.user_id, note).then((n) => void (pushed += n)));
     const results = await Promise.allSettled(sends);
     results.forEach((r) => r.status === "rejected" && errors.push(String((r.reason as Error)?.message ?? r.reason)));
   }
-  if (!sent && errors.length) throw new Error(`All staff alerts failed: ${errors[0]}`);
+  if (!sent && !pushed && errors.length) throw new Error(`All staff alerts failed: ${errors[0]}`);
   if (errors.length) {
     await raiseAlert({ orgId: org.id, leadId: lead.id, jobId: job.id, severity: "warning", kind: "partial_notify", message: `Some staff alerts failed: ${errors[0]}` });
   }
-  await logEvent(lead, "staff_notified", { reason, recipients: sent });
+  await logEvent(lead, "staff_notified", { reason, recipients: sent, ...(pushed ? { devices: pushed } : {}) });
   // Webhooks get the voicemail once, at this point, when the transcript has (usually) arrived.
   if (voicemail) {
     await emitIntegrationEvent(lead, "voicemail_ready", {
@@ -565,7 +609,7 @@ async function staffNotify(job: Job, org: Organization, settings: OrgSettings, l
       transcript_status: voicemail.transcript_status,
     });
   }
-  return { kind: "done", result: `notified ${sent}` };
+  return { kind: "done", result: `notified ${sent}${pushed ? `, ${pushed} on phones` : ""}` };
 }
 
 // ---------------------------------------------------------------------------

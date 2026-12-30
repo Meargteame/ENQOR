@@ -16,7 +16,7 @@ Do these in order. Each step says what to check. `docs/DEPLOY.md` has the longer
 
 ## 2. Run all migrations
 
-There are 24 files in `supabase/migrations/`. They must run **in filename order**.
+There are 31 files in `supabase/migrations/`. They must run **in filename order**.
 
 - With the Supabase CLI (easiest):
   ```
@@ -25,11 +25,37 @@ There are 24 files in `supabase/migrations/`. They must run **in filename order*
   supabase db push
   ```
   If `supabase link` complains about a missing config, run `supabase init` first.
-- Without the CLI: open **SQL Editor**, paste `enqor-all-migrations.sql` (one folder up from the repo; if you made it before 2026-12-22, add the newest file to the end) and run it once. Or paste each file in filename order (`20261202000000_init.sql` first, `20261222000000_no_client_reads.sql` last).
+- Without the CLI: open **SQL Editor**, paste `enqor-all-migrations.sql` (one folder up from the repo; if you made it before 2026-12-22, add the newest file to the end) and run it once. Or paste each file in filename order (`20261202000000_init.sql` first, `20261228000800_blocked_numbers.sql` last).
 
 **Already live and only adding the sales CRM?** Run just `supabase/migrations/20261219000100_sales_crm.sql` in the SQL Editor (it creates the five private `sales_*` tables behind `/crm`).
 
 **Already live from before 2026-12-22?** Run just `supabase/migrations/20261222000000_no_client_reads.sql`. It removes signed-in users' direct read access to the tables, which the app never uses. It changes no data, can run before or after the deployment, and the file ends its notes with how to undo it. Afterwards sign in and open Leads: everything should look the same.
+
+**Adding the inbox?** Run `supabase/migrations/20261228000100_inbox.sql` (two functions and an index, no data changed). Inbox shows in the menu as soon as it has run; before that it stays hidden.
+
+**Adding ad tracking?** Run `supabase/migrations/20261228000200_ad_sources.sql` (adds two tables). Integrations → Ad tracking and the ads table in Reports work as soon as it has run. Each ad number is bought in the business's own Twilio account, with Voice and SMS.
+
+**Adding lead emails?** (Angi, Thumbtack, Yelp, Google Local Services, Facebook)
+1. Run `supabase/migrations/20261228000300_lead_mail.sql` (adds two tables).
+2. In Resend → Domains, add `in.enqor.site`, turn on **Receiving**, and add the MX record it shows to that subdomain only. Don't change the MX record of `enqor.site` itself, or your own email stops.
+3. In Resend → Webhooks, add `https://www.enqor.site/api/email/inbound?token=<INBOUND_EMAIL_SECRET>` for the event `email.received`.
+4. In Vercel set `INBOUND_EMAIL_DOMAIN` to `in.enqor.site`, and `RESEND_INBOUND_API_KEY` to a Resend key with full access (a sending-only key can't read email). Redeploy.
+5. Check it: Integrations → Lead emails, copy the address, forward a lead email to it. It appears on that page within a minute.
+
+**Adding customer import?** Run `supabase/migrations/20261228000400_customer_import.sql` (one table, four empty columns on customers, one function). Customers → Import customers appears as soon as it has run.
+
+**Adding win-back texts?** These are marketing texts, so do the first two steps before the third:
+1. Change three lines on the legal pages (`src/app/(marketing)/legal/content.ts`, and the copies in `docs/legal/`), and have a lawyer look at them. The Terms say ENQOR isn't for "marketing blasts", and the SMS Terms say "We do not send marketing or promotional texts". Suggested: "You will send marketing texts only to your own customers who agreed to them in writing, and keep proof", and "A business may send you an occasional offer or reminder, only if you agreed to marketing texts from it. Reply STOP to end them."
+2. Each business that wants them needs a Twilio registration that covers marketing (see "Win-back texts" in `docs/a2p-registration.md`). Without it phone companies can block the number, missed-call texts included.
+3. Run `supabase/migrations/20261228000500_winback.sql` after the customer import file (two tables, two functions). Customers → Win-back texts appears for owners and admins as soon as it has run.
+
+**Adding maintenance plans?** Run `supabase/migrations/20261228000600_maintenance_plans.sql` after the win-back file (two tables, one function). Customers → Maintenance plans appears as soon as it has run. Reminders stay off until an owner ticks "Send reminders" there; before that, add the reminder sample to the business's text registration (`docs/a2p-registration.md`).
+
+**Adding quote pages?** Run `supabase/migrations/20261228000700_quote_pages.sql` after the maintenance plans file (four columns on quotes). Until it has run, quotes can only be marked as sent. Before a business texts its first quote link, check that its text registration has the quote sample and "Embedded links: Yes" (`docs/a2p-registration.md`).
+
+**Adding blocked callers?** Run `supabase/migrations/20261228000800_blocked_numbers.sql` (one table, one index, no data changed). "Block this caller" on leads and Settings → Calls → Blocked callers appear as soon as it has run. Then call the ENQOR number from a blocked phone once: it should not ring.
+
+**Turning on phone alerts?** First run `supabase/migrations/20261228000000_push_devices.sql` (adds one table). Then run `npx web-push generate-vapid-keys` once, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in Vercel, and redeploy. Until both keys are set the feature stays hidden. Check it in Settings → Team and alerts → Turn on alerts → Send a test.
 
 **Check:** **Table Editor** lists `organizations`, `leads`, `jobs`, `opt_outs`, `error_groups`, `system_status`, `ops_actions`, `webhook_endpoints`, `integration_credentials`, `rate_limits`, `contact_locks`, `invitations` and `sales_companies`, and every table shows **RLS enabled**.
 
@@ -92,9 +118,17 @@ Supabase's built-in sender is limited to a few emails an hour and is for testing
    <p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email">Sign in to ENQOR</a></p>
    ```
 
+   In **Reset Password**, use this line instead (it opens the page for choosing a new password):
+
+   ```html
+   <p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery">Choose a new ENQOR password</a></p>
+   ```
+
    Why: the default link (`{{ .ConfirmationURL }}`) only works in the exact browser that asked for it. Opened on a phone, in another browser or Chrome profile, or after an email scanner touched it, it fails with "That sign-in link didn't work". The token link works anywhere, once. The Site URL in step 4 must be `https://www.enqor.site`.
 
-**Check:** sign in at `/login` with your own email. The link arrives from your domain and opens the app. Then try it the hard way: request a link on your computer and open the email on your phone. It should sign the phone in.
+6. **Passwords:** Supabase → **Authentication → Sign In / Providers → Email**: keep **Confirm email** on (team invitations and accounts are matched by email address, so an unconfirmed one must never get in) and set **Minimum password length** to `8`.
+
+**Check:** at `/login`, choose **Forgot password?**, set a password from the email, sign out and sign in with it. Then ask for a sign-in link with your own email. The link arrives from your domain and opens the app. Then try it the hard way: request a link on your computer and open the email on your phone. It should sign the phone in.
 
 ## 5. Make the job runner run every minute
 
@@ -125,7 +159,7 @@ Each business uses **its own** Twilio account and connects it to ENQOR in one st
    - **Mobile to ring** (keep-your-number mode): enter the customer's mobile. Left empty it rings the *owner's* mobile from Team, and until you hand over ownership that is you.
    - **Your other phone lines:** list the customer's other numbers, so a forwarded call that shows one of them isn't texted.
    - **Backup if ENQOR can't be reached:** in the customer's Twilio, create a TwiML Bin with the text shown there, paste its address and save. Then check the number in Twilio shows it under "Primary handler fails". Businesses connected before this existed: do the same.
-3. **Settings → Team:** add the customer as **Admin**. They get an email with a link to `/login`, where they ask for a sign-in link.
+3. **Settings → Team:** add the customer as **Admin**. They get an email with a link to `/login`, where they ask for a sign-in link. They can set a password with **Forgot password?**.
 4. **Public sign-up: kept ON (owner decision, 2026-12-19).** Anyone can create an account and a business. To close it later: Supabase → **Authentication → Sign In / Providers → "Allow new users to sign up"** → off (team members added in Settings still get in).
 5. Send a test enquiry from the business's form (`/f/<key>`, shown in Settings) and check it appears.
 6. Once A2P is approved: call the Twilio number from a mobile that isn't in Team, don't answer at the office, and check the text-back arrives. In keep-your-number mode, call the main number instead, check that the lead shows the number you called from (if its history says "the phone system showed one of your own numbers", ask the phone company to pass the caller's number on), then ring the texting number back and check the mobile rings and 1 connects you. (Texts from a number in Team are saved as team notes, not customers.)

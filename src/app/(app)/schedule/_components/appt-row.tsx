@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { APPT_LABEL, APPT_STATUS_LABEL, type Appointment } from "@/lib/types";
+import { SubmitButton } from "@/components/submit-button";
+import { ETA_MINUTES, isVisitToday, type OnTheWay } from "@/lib/workflows/on-my-way-rules";
 import { Select, type SelectOption } from "@/components/select";
 import { AssigneeAvatar, type People } from "../../leads/_components/shared";
-import { appointmentStatusAction, moveAppointmentAction, reassignAppointmentAction } from "../../actions";
+import { appointmentStatusAction, moveAppointmentAction, onMyWayAction, reassignAppointmentAction } from "../../actions";
 import { ApptKindTile, DateLeaf, WINDOWS, dayKey, dayLabel, windowLabel } from "./appt-bits";
 
 const pillMenu =
@@ -28,6 +30,8 @@ export function ApptRow({
   techOptions,
   lead,
   showDay = true,
+  canText = false,
+  onWay,
 }: {
   appt: Appointment;
   now: Date;
@@ -36,15 +40,20 @@ export function ApptRow({
   techOptions: SelectOption[];
   lead?: { id: string; name: string; address?: string | null; phone?: string | null } | null;
   showDay?: boolean;
+  /** Texting is on and this customer can be texted: shows "On my way" on the day. */
+  canText?: boolean;
+  onWay?: OnTheWay;
 }) {
   const scheduled = appt.status === "scheduled";
   const overdue = scheduled && new Date(appt.ends_at).getTime() < now.getTime();
   const when = `${showDay ? `${dayLabel(appt.starts_at, now, tz)} · ` : ""}${windowLabel(appt.starts_at, appt.ends_at, tz)}`;
+  const time = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date(iso));
   return (
-    <li className={`flex flex-wrap items-center gap-3 px-4 py-3 sm:flex-nowrap ${scheduled ? "" : "opacity-60"}`}>
+    <li className={`flex flex-wrap items-center gap-3 px-4 py-3 ${scheduled ? "" : "opacity-60"}`}>
       <DateLeaf iso={appt.starts_at} tz={tz} muted={!scheduled} />
       <ApptKindTile kind={appt.kind} />
-      <div className="min-w-0 flex-1">
+      {/* In a narrow card (the lead page) the buttons move to their own line instead of squeezing this. */}
+      <div className="min-w-0 flex-1 basis-[180px] sm:basis-[260px]">
         <div className="flex items-center gap-2">
           <span className={`truncate text-[14px] ${scheduled ? "text-ink" : "text-muted line-through"}`} style={{ fontWeight: 500 }}>
             {lead ? (
@@ -84,10 +93,36 @@ export function ApptRow({
             </>
           ) : null}
         </div>
+        {onWay && scheduled ? (
+          <p className="text-[13px] text-positive">
+            On the way{onWay.eta ? `, about ${onWay.eta} min` : ""} · texted <span className="num whitespace-nowrap">{time(onWay.at)}</span>
+          </p>
+        ) : null}
       </div>
 
       {scheduled ? (
-        <div className="flex flex-none items-center gap-1.5">
+        <div className="flex w-full flex-none flex-wrap items-center gap-1.5 sm:ml-auto sm:w-auto sm:flex-nowrap">
+          {canText && isVisitToday(appt, now, tz) ? (
+            // The key closes the menu once the text has gone.
+            <details key={onWay?.at ?? "not-sent"} className="relative">
+              <summary className={onWay ? pillMenu : "btn-primary btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden"}>
+                {onWay ? "New time" : "On my way"}
+                <Caret />
+              </summary>
+              <div className={`${menu} left-0 w-[232px] p-3 sm:left-auto`}>
+                <p className="mb-2 text-[13px] text-muted">Text the customer: about how long?</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[...ETA_MINUTES, null].map((m) => (
+                    <form key={m ?? "none"} action={onMyWayAction.bind(null, appt.id, m)}>
+                      <SubmitButton pending="…" className="num h-9 w-full rounded-full text-[13px] text-muted shadow-[inset_0_0_0_1px_var(--color-line)] hover:bg-ink hover:text-white">
+                        {m ? `${m} min` : "No time"}
+                      </SubmitButton>
+                    </form>
+                  ))}
+                </div>
+              </div>
+            </details>
+          ) : null}
           <details className="relative">
             <summary className={pillMenu}>
               Move

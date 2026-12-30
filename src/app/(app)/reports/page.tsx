@@ -11,9 +11,13 @@ import { PanelHead } from "./_components/panel-head";
 import { Funnel } from "./_components/funnel";
 import { RoiCard, SummaryCard } from "./_components/roi-card";
 import { QuoteStats, type QuoteFigures } from "./_components/quote-stats";
+import { AdTable } from "./_components/ad-table";
+import { adRows, type Origin } from "@/lib/ad-source-rules";
+import { adNumbers } from "@/lib/ad-sources";
 import { TeamTable, type TeamRow } from "./_components/team-table";
 import { toPeople } from "../leads/_components/shared";
 import { quoteLow } from "@/lib/workflows/rules";
+import { isStopped } from "@/lib/workflows/spam-calls";
 import { previewWeeklySummaryAction, saveRoiCostAction, setWeeklySummaryAction } from "../actions";
 
 export const metadata: Metadata = { title: "Reports" };
@@ -38,7 +42,7 @@ type LeadRow = Pick<
   | "booked_at"
 >;
 type MsgRow = { lead_id: string | null; direction: "inbound" | "outbound"; automated: boolean; created_at: string };
-type CallRow = { missed: boolean; recovered_at: string | null; lead_id: string | null; created_at: string; first_callback_at: string | null };
+type CallRow = { to_number: string; dial_status: string | null; missed: boolean; recovered_at: string | null; lead_id: string | null; created_at: string; first_callback_at: string | null };
 
 function median(xs: number[]): number | null {
   if (!xs.length) return null;
@@ -92,7 +96,8 @@ function measure(leads: LeadRow[], msgsInWindow: MsgRow[], callsInWindow: CallRo
     firstReply: median(leads.filter((l) => l.first_response_at).map((l) => ms(l.created_at, l.first_response_at!))),
     firstPerson: median(leads.filter((l) => l.first_human_contact_at).map((l) => ms(l.created_at, l.first_human_contact_at!))),
     firstAuto: median(firstAuto),
-    autoSent: msgsInWindow.filter((m) => m.direction === "outbound" && m.automated).length,
+    // Win-back texts belong to no lead and have their own page.
+    autoSent: msgsInWindow.filter((m) => m.lead_id && m.direction === "outbound" && m.automated).length,
     missed,
     missedReached: missed.filter((c) => c.recovered_at).length,
   };
@@ -139,7 +144,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const since = new Date(prevStart).toISOString();
   const db = adminDb();
 
-  const [allLeads, allMsgs, allCalls] = await Promise.all([
+  const [allLeads, allMsgs, everyCall] = await Promise.all([
     fetchAll<LeadRow>((a, b) =>
       db
         .from("leads")
@@ -160,9 +165,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         .range(a, b),
     ),
     fetchAll<CallRow>((a, b) =>
-      db.from("calls").select("missed, recovered_at, lead_id, created_at, first_callback_at").eq("org_id", org.id).gte("created_at", since).order("created_at").range(a, b),
+      db.from("calls").select("to_number, dial_status, missed, recovered_at, lead_id, created_at, first_callback_at").eq("org_id", org.id).gte("created_at", since).order("created_at").range(a, b),
     ),
   ]);
+
+  // Junk calls ENQOR stopped aren't calls the business got.
+  const allCalls = everyCall.filter((c) => !isStopped(c.dial_status));
 
   // ---- Module 6 data: 12-week trend, quotes, people ----------------------------------------
   const WEEKS = 12;
@@ -196,6 +204,10 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     ),
     db.from("weekly_summaries").select("created_at").eq("org_id", org.id).order("created_at", { ascending: false }).limit(1).then((r) => r.data?.[0] ?? null),
   ]);
+
+  // Null until ad tracking's migration has run: the panel then stays away.
+  const numbers = await adNumbers(org.id);
+  const origins = numbers ? await fetchAll<Origin>((a, b) => db.from("lead_origins").select("lead_id, number_id, name").eq("org_id", org.id).gte("created_at", startIso).order("created_at").range(a, b)) : [];
 
   const byLead = new Map<string, MsgRow[]>();
   for (const m of allMsgs) if (m.lead_id) byLead.set(m.lead_id, [...(byLead.get(m.lead_id) ?? []), m]);
@@ -360,6 +372,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       .sort((a, b) => b[1] - a[1])
       .map(([k, v]) => ({ key: k, label: DECLINE_LABEL[k as DeclineReason] ?? nice(k), value: v })),
   };
+
+  const ads = numbers && adRows(numbers, origins, cur.leads.map((l) => ({ id: l.id, status: l.status, value: value(l) })), allCalls.filter((c) => inCur(c.created_at)), days);
 
   // ---- By teammate ------------------------------------------------------------------------
   const people = toPeople(memberRows);
@@ -668,6 +682,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <QuoteStats q={quoteFigures} days={days} />
 
       <TeamTable rows={teamRows} days={days} target={settings.slaMinutes * 60_000} />
+
+      {ads ? <AdTable rows={ads} days={days} canEdit={canEdit} /> : null}
 
       <div>
         <section className="panel" aria-labelledby="src-h">

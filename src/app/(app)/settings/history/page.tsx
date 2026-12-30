@@ -25,7 +25,7 @@ const FILTERS = [
   { key: "settings", label: "Settings", actions: ["settings.changed"] },
   { key: "team", label: "Team", actions: ["team.invited", "team.updated", "team.removed"] },
   { key: "deleted", label: "Deletions", actions: ["lead.deleted", "team.removed"] },
-  { key: "customers", label: "Customers", actions: ["customer.updated"] },
+  { key: "customers", label: "Customers", actions: ["customer.updated", "customer.imported", "winback.changed", "plan.changed"] },
 ] as const;
 
 /** What each kind of entry looks like: tile colour and icon path. */
@@ -53,6 +53,7 @@ const FIELD: Record<string, string> = {
   "settings.quietHours.end": "Quiet hours end",
   "settings.assignment.mode": "Automatic assignment",
   "settings.emergencyKeywords": "Urgent words",
+  "settings.calls.keyCheck": "New callers press a key",
   "settings.quotes.validDays": "Quotes valid for (days)",
   "settings.quotes.nudgeDays": "Quote nudge after (days)",
   "settings.weeklySummary.enabled": "Weekly email",

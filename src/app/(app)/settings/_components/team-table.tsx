@@ -12,6 +12,8 @@ export type TeamRow = {
   role: "owner" | "admin" | "staff";
   notifySms: boolean;
   notifyEmail: boolean;
+  /** Has turned on phone alerts on at least one device (each person does that on the device itself). */
+  notifyPush: boolean;
   onCall: boolean;
   /** The person's own on-call switch (used when there's no weekly schedule). */
   onCallSwitch: boolean;
@@ -45,7 +47,7 @@ export function TeamTable({ rows, orgName }: { rows: TeamRow[]; orgName: string 
       <tbody>
         {rows.map((m) => {
           const isOpen = open === m.id;
-          const alerts = [m.notifySms && "Text", m.notifyEmail && "Email", m.onCall && "On call", m.inRotation && "Gets new leads"].filter(Boolean) as string[];
+          const alerts = [m.notifySms && "Text", m.notifyEmail && "Email", m.notifyPush && "Phone", m.onCall && "On call", m.inRotation && "Gets new leads"].filter(Boolean) as string[];
           return (
             <Fragment key={m.id}>
               <tr className={`border-b border-line align-middle ${isOpen ? "bg-paper" : "hover:bg-paper"}`}>

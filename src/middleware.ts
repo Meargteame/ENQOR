@@ -1,10 +1,14 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { whoIsSignedIn } from "@/lib/sign-in";
 
-const PUBLIC_PREFIXES = ["/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms", "/refunds", "/login", "/auth", "/api", "/f/", "/widget.js", "/_next", "/favicon", "/icon"];
+const PUBLIC_PREFIXES = ["/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms", "/refunds", "/login", "/auth", "/api", "/f/", "/q/", "/widget.js", "/_next", "/favicon", "/icon", "/apple-icon", "/manifest.webmanifest", "/sw.js"];
 
 /** Marketing pages served while the app isn't connected to Supabase yet. */
 const LANDING_PATHS = ["/", "/features", "/pricing", "/trust", "/privacy", "/terms", "/sms-terms", "/refunds", "/login"];
+
+const TRY_AGAIN = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="4"><title>One moment</title></head>
+<body style="font:16px/1.5 system-ui,sans-serif;color:#1a1a1a;max-width:32rem;margin:20vh auto;padding:0 1.25rem"><h1 style="font-size:1.5rem;font-weight:500">One moment</h1><p>ENQOR couldn't check your sign-in just now. You're still signed in, and this page tries again every few seconds.</p></body></html>`;
 
 export async function middleware(request: NextRequest) {
   // Landing-only mode: with no Supabase keys configured (e.g. the first Vercel deploy), serve the
@@ -44,10 +48,14 @@ export async function middleware(request: NextRequest) {
     },
   );
 
-  const { data } = await supabase.auth.getUser();
+  const { user, unsure } = await whoIsSignedIn(supabase.auth);
   const path = request.nextUrl.pathname;
   const isPublic = path === "/" || PUBLIC_PREFIXES.some((p) => path.startsWith(p));
-  if (!data.user && !isPublic) {
+  if (unsure && !isPublic) {
+    // Nobody gets in unchecked, but they aren't signed out either: the page tries again by itself.
+    return new NextResponse(TRY_AGAIN, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "retry-after": "4", "cache-control": "no-store" } });
+  }
+  if (!user && !isPublic) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);

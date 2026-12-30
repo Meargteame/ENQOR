@@ -11,7 +11,7 @@ export const TASK_SECTIONS: Array<{ id: string; title: string; hint?: string }> 
 
 export const DEFAULT_TASKS: Array<{ key: string; section: string; title: string; how?: string }> = [
   { key: "watch", section: "today", title: "Watch all 5 videos once", how: "In ENQOR-mvp/video/out. Check the voice says ENQOR right and nothing looks wrong." },
-  { key: "signin", section: "today", title: "Sign in once with your usual email", how: "Ask for a sign-in link at enqor.site/login and open it. Confirms the email template works." },
+  { key: "signin", section: "today", title: "Sign in once with your usual email", how: "Ask for a sign-in link at enqor.site/login and open it (or use your password). Confirms the email template works." },
   { key: "youtube", section: "today", title: "Upload the tour video to YouTube as Unlisted", how: "enqor-tour-16x9.mp4 → YouTube → Create → Upload → Visibility: Unlisted. Paste the link in CRM Settings." },
   { key: "address", section: "today", title: "Add your mailing address in CRM Settings", how: "US email law (CAN-SPAM) needs one in every cold email. A PO box is fine." },
 

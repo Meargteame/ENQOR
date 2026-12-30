@@ -47,6 +47,20 @@ export function openSlots(now: Date, tz: string, booking: BookingSettings, taken
   return out;
 }
 
+/** Open times by day, for the booking page. `date` is the business's own calendar day. */
+export type SlotDay = { date: string; weekday: string; short: string; long: string; slots: Array<Slot & { label: string }> };
+export function slotDays(open: Slot[], tz: string): SlotDay[] {
+  const out: SlotDay[] = [];
+  for (const s of open) {
+    const at = new Date(s.startsAt);
+    const date = dateToZonedInput(at, tz).slice(0, 10);
+    const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: tz, ...o }).format(at);
+    if (out.at(-1)?.date !== date) out.push({ date, weekday: part({ weekday: "short" }), short: part({ month: "short", day: "numeric" }), long: part({ weekday: "long", month: "long", day: "numeric" }), slots: [] });
+    out.at(-1)!.slots.push({ ...s, label: fmtVisitWindow(s.startsAt, s.endsAt, tz).split(", ").pop()! });
+  }
+  return out;
+}
+
 /** The next few times to put in one text: the soonest ones not shown yet, at most two on any day. */
 export function pickOffer(open: Slot[], shown: string[], tz: string): Slot[] {
   const perDay = new Map<string, number>();

@@ -29,6 +29,7 @@ import {
   withContactLock,
 } from "./engine";
 import { cleanName, guessServiceType, urgentReason } from "./rules";
+import { safetyLine } from "./safety";
 import {
   OFFER_HOURS,
   isDanger,
@@ -103,7 +104,7 @@ export async function handleBookingText(org: Organization, leadId: string, msg: 
   // Gas or carbon monoxide: no booking for a day, just the safety line. The team is alerted as usual.
   if (isDanger(msg.body)) {
     await logEvent(lead, "safety_line", { sid: msg.sid }, "customer");
-    return { reply: `${org.name}: if you smell gas or a carbon monoxide alarm is going off, leave the home now and call 911 or your gas utility. We've alerted our team. Reply STOP to opt out.`, handled: false };
+    return { reply: safetyLine(org), handled: false };
   }
 
   const all = ((must(
@@ -138,19 +139,33 @@ export async function handleBookingText(org: Organization, leadId: string, msg: 
     return null;
   }
   if (isDanger(lead.message)) return null;
+
+  // A missed call says nothing about the job, so the first text that does decides which visit gets booked:
+  // "a quote for a new furnace" is an estimate, not a service call.
+  const about = guessServiceType(msg.body);
+  if (lead.service_type === "other" && about !== "other") {
+    must(await adminDb().from("leads").update({ service_type: about }).eq("id", lead.id), "the kind of job");
+    lead.service_type = about;
+  }
   if (wantsToBook(msg.body)) return makeOffer(org, lead, msg, { lead: "pick a visit time." });
 
   // They described a job a visit would fix, and nobody has picked the conversation up yet: offer times once,
   // on top of the usual alert. Urgent messages are left to the on-call person.
   const { emergencyKeywords } = settingsOf(org);
-  const describesJob = ["repair", "replacement", "maintenance"].includes(guessServiceType(msg.body));
+  const describesJob = ["repair", "replacement", "maintenance"].includes(about);
   const untouched = lead.status === "new" && !lead.first_human_contact_at && !lead.handed_off_at && lead.urgency !== "emergency";
-  if (describesJob && untouched && !events.length && !urgentReason(msg.body, emergencyKeywords)) {
+  if (describesJob && untouched && !events.length && !urgentReason(msg.body, emergencyKeywords) && !(await askingQuestions(lead.id))) {
     const r = await makeOffer(org, lead, msg, { lead: "thanks, we've got your message. Want to pick a visit time now?", quietIfFull: true });
     // Their own words still go to the team, so this one isn't "handled". A brand-new lead has its own alert.
     return r && { ...r, handled: isNew };
   }
   return null;
+}
+
+/** Questions by text (intake.ts) has started, so this may be an answer. Its last text invites them to book. */
+async function askingQuestions(leadId: string): Promise<boolean> {
+  const rows = must(await adminDb().from("lead_events").select("type").eq("lead_id", leadId).eq("type", "intake_asked").limit(1), "the questions so far") as unknown[] | null;
+  return Boolean(rows?.length);
 }
 
 /** The next visit this customer booked themselves by text, if it's still ahead. */
@@ -193,7 +208,7 @@ async function makeOffer(
 /** Did the list they first got say they'd also be asked how it went? Only that wording counts as a yes to it. */
 const reviewsPromised = (events: StateEvent[]) => Boolean(events.find((e) => e.type === "booking_offered" && e.data.full)?.data.reviews);
 
-const KIND: Partial<Record<Lead["service_type"], ApptKind>> = { replacement: "estimate", maintenance: "maintenance" };
+export const VISIT_KIND: Partial<Record<Lead["service_type"], ApptKind>> = { replacement: "estimate", maintenance: "maintenance" };
 
 /** Puts the picked time on the schedule, unless someone else got it first. One booking at a time per business. */
 async function pick(org: Organization, lead: Lead, msg: { sid: string }, slot: Slot, move: string | null, promised: boolean): Promise<BookingReply | null> {
@@ -209,7 +224,7 @@ async function pick(org: Organization, lead: Lead, msg: { sid: string }, slot: S
 
     if (move) return moveVisit(org, lead, msg, slot, move);
 
-    const kind = KIND[lead.service_type] ?? "service";
+    const kind = VISIT_KIND[lead.service_type] ?? "service";
     if (!appt) {
       const { data, error } = await db
         .from("appointments")
@@ -250,7 +265,7 @@ async function pick(org: Organization, lead: Lead, msg: { sid: string }, slot: S
  * to them, so "first person to reach them" stays empty and Reports don't count it as the team's speed.
  * An urgent lead keeps its 10-minute clock: a visit on Thursday doesn't replace a call tonight.
  */
-async function afterBooking(lead: Lead, kind: ApptKind, by: "text" | "phone" = "text") {
+export async function afterBooking(lead: Lead, kind: ApptKind, by: "text" | "phone" | "web" = "text") {
   if (lead.urgency === "emergency" || !["new", "contacted", "qualified"].includes(lead.status)) return;
   const status = kind === "estimate" ? "qualified" : "booked";
   if (lead.status !== status) {
@@ -277,7 +292,7 @@ async function moveVisit(org: Organization, lead: Lead, msg: { sid: string }, sl
   return { reply, handled: true };
 }
 
-async function alertTeam(org: Organization, lead: Lead, appt: Appointment, reason: "visit_booked" | "visit_moved", move = "") {
+export async function alertTeam(org: Organization, lead: Lead, appt: Appointment, reason: "visit_booked" | "visit_moved", move = "") {
   await enqueue({
     orgId: org.id,
     leadId: lead.id,
@@ -312,8 +327,8 @@ export async function visitTextConsent(leadId: string, appointmentId: string): P
   const rows = (must(await adminDb().from("lead_events").select("type, actor, data").eq("lead_id", leadId).in("type", ["appointment_booked", "visit_texts_agreed"]), "what they agreed to") ?? []) as StateEvent[];
   const mine = rows.filter((e) => e.actor === "customer" && e.data.appointment === appointmentId);
   const own = mine.find((e) => e.type === "appointment_booked");
-  // Booking on a call says nothing about texts: that takes its own yes, asked out loud.
-  const agreed = own?.data.by === "phone" ? mine.some((e) => e.type === "visit_texts_agreed") : Boolean(own);
+  // Booking on a call or on the web page says nothing about texts: that takes its own yes, asked out loud or ticked.
+  const agreed = own?.data.by === "phone" || own?.data.by === "web" ? mine.some((e) => e.type === "visit_texts_agreed") : Boolean(own);
   return { visit: agreed, review: Boolean(own?.data.reviews) };
 }
 
@@ -327,7 +342,7 @@ export async function bookByPhone(org: Organization, lead: Lead, slot: Slot, cal
     const mine = must(await db.from("appointments").select("*").eq("lead_id", lead.id).eq("status", "scheduled").eq("starts_at", slot.startsAt).limit(1), "their visits") as Appointment[] | null;
     if (mine?.[0]) return mine[0];
     if (!(await findOpenSlots(org)).some((s) => s.startsAt === slot.startsAt && s.endsAt === slot.endsAt)) return null;
-    const kind = KIND[lead.service_type] ?? "service";
+    const kind = VISIT_KIND[lead.service_type] ?? "service";
     const { data, error } = await db
       .from("appointments")
       .insert({ org_id: org.id, lead_id: lead.id, customer_id: lead.customer_id ?? null, kind, starts_at: slot.startsAt, ends_at: slot.endsAt, note: "Booked on a call with the AI assistant", notify_customer: true })

@@ -5,6 +5,8 @@ import { canSeeLead } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
 import type { Appointment, Lead } from "@/lib/types";
 import { EmptyState, PageHeader, SegmentedLinks, StatTiles, fmtPhone } from "@/components/ui";
+import { settingsOf } from "@/lib/workflows/engine";
+import { onTheWay } from "@/lib/workflows/on-my-way";
 import { dateToZonedInput, zonedInputToDate } from "@/lib/workflows/rules";
 import { AssigneeAvatar, toPeople } from "../leads/_components/shared";
 import { ApptRow } from "./_components/appt-row";
@@ -47,13 +49,15 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
 
   const leadIds = [...new Set(appts.map((a) => a.lead_id))];
   const { data: leadRows } = leadIds.length
-    ? await db.from("leads").select("id, name, phone, email, address, assigned_to").in("id", leadIds)
-    : { data: [] as Array<Pick<Lead, "id" | "name" | "phone" | "email" | "address" | "assigned_to">> };
+    ? await db.from("leads").select("id, name, phone, email, address, assigned_to, automation").in("id", leadIds)
+    : { data: [] as Array<Pick<Lead, "id" | "name" | "phone" | "email" | "address" | "assigned_to" | "automation">> };
   if (!perms.allLeads) {
     const visible = new Set((leadRows ?? []).filter((l) => canSeeLead(perms, user.id, l)).map((l) => l.id));
     appts = appts.filter((a) => a.technician_id === user.id || visible.has(a.lead_id));
   }
-  const leads = new Map((leadRows ?? []).map((l) => [l.id, { id: l.id, name: l.name || fmtPhone(l.phone) || l.email || "Unknown caller", address: l.address, phone: l.phone }]));
+  const texting = settingsOf(org).texting.live;
+  const onWay = await onTheWay(org.id, appts.filter((a) => dayKey(a.starts_at, tz) === today));
+  const leads = new Map((leadRows ?? []).map((l) => [l.id, { id: l.id, name: l.name || fmtPhone(l.phone) || l.email || "Unknown caller", address: l.address, phone: l.phone, canText: texting && Boolean(l.phone) && l.automation !== "stopped" }]));
 
   const needsOutcome = appts.filter((a) => new Date(a.ends_at).getTime() < now.getTime());
   const upcoming = appts.filter((a) => new Date(a.ends_at).getTime() >= now.getTime());
@@ -71,7 +75,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const list = (items: Appointment[], showDay: boolean) => (
     <ul className="divide-y divide-rule rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)]">
       {items.map((a) => (
-        <ApptRow key={a.id} appt={a} now={now} tz={tz} people={people} techOptions={techOptions} lead={leads.get(a.lead_id)} showDay={showDay} />
+        <ApptRow key={a.id} appt={a} now={now} tz={tz} people={people} techOptions={techOptions} lead={leads.get(a.lead_id)} canText={leads.get(a.lead_id)?.canText} onWay={onWay.get(a.id)} showDay={showDay} />
       ))}
     </ul>
   );

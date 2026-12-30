@@ -259,7 +259,7 @@ export function ReviewPanel({
             {otherEnquiries
               ? `They have ${otherEnquiries} other ${otherEnquiries === 1 ? "enquiry" : "enquiries"}, so their customer record stays until the last one is deleted.`
               : "Their customer record goes too."}{" "}
-            If they opted out of texts, their number stays on that list so they are never texted again. Delete copies in your CRM and voicemail recordings in Twilio there.
+            If they opted out of texts, their number stays on that list so they are never texted again, and a blocked number stays blocked. Delete copies in your CRM, and voicemail recordings and photos in Twilio, there.
           </p>
           <form action={actions.remove}>
             <SubmitButton

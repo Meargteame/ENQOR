@@ -384,7 +384,7 @@ describe("opening a client after the first payment", () => {
     await openClientSetup(CO, "2027-01-05", op, create);
     expect(c).toMatchObject({ org_id: ORG, paid_since: "2027-01-05", price: 299, stage: "pilot" });
     expect(db.rows("memberships")).toMatchObject([{ org_id: ORG, role: "admin", email: "ana@riverahvac.com" }]);
-    expect(emails[0].text).toContain("/login?email=ana%40riverahvac.com");
+    expect(emails[0].text).toContain("/login?mode=link&email=ana%40riverahvac.com");
     await openClientSetup(CO, "2027-01-09", op, create);
     expect(made).toBe(1);
     expect(c.paid_since).toBe("2027-01-05");

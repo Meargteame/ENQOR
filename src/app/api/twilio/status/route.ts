@@ -3,6 +3,8 @@ import { forbidden, readTwilio, twilioMayActFor } from "@/lib/http/twilio";
 import { runDueJobs } from "@/lib/workflows/runner";
 import { adminDb } from "@/lib/supabase/admin";
 import { enqueue, raiseAlert } from "@/lib/workflows/engine";
+import { planUndelivered } from "@/lib/workflows/plans";
+import { winbackUndelivered } from "@/lib/workflows/winback";
 
 /** Delivery receipts for outbound SMS. */
 export async function POST(req: Request) {
@@ -18,7 +20,14 @@ export async function POST(req: Request) {
     .eq("provider_id", p.MessageSid)
     .select("org_id, lead_id, audience, to_addr")
     .maybeSingle();
-  if (data && (status === "failed" || status === "undelivered")) {
+  const bounced = data && (status === "failed" || status === "undelivered");
+  // A campaign can hit dozens of landlines: those are counted on its page instead of raising an alert each.
+  if (bounced && !data.lead_id && data.audience === "customer" && (await winbackUndelivered(data.org_id, p.MessageSid, p.ErrorCode ? `Twilio ${p.ErrorCode}` : null))) {
+    return new NextResponse(null, { status: 204 });
+  }
+  // A plan reminder still raises the alert: someone who pays for tune-ups needs a call instead.
+  if (bounced && !data.lead_id) await planUndelivered(data.org_id, p.MessageSid, p.ErrorCode ? `Twilio ${p.ErrorCode}` : null);
+  if (bounced) {
     await raiseAlert({
       orgId: data.org_id,
       leadId: data.lead_id,

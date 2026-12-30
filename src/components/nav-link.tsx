@@ -141,6 +141,16 @@ const ICONS: Record<string, { tile: string; body: React.ReactNode; line: React.R
       </>
     ),
   },
+  inbox: {
+    tile: "bg-[#dbe6fb] text-[#1246cc]",
+    body: <path d="M3 4.5h14a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H9L5 18v-3.5H3A1.5 1.5 0 0 1 1.5 13V6A1.5 1.5 0 0 1 3 4.5Z" />,
+    line: (
+      <>
+        <path d="M3 4.5h14a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H9L5 18v-3.5H3A1.5 1.5 0 0 1 1.5 13V6A1.5 1.5 0 0 1 3 4.5Z" />
+        <path d="M5.5 8.2h9M5.5 11h5.5" />
+      </>
+    ),
+  },
   mail: {
     tile: "bg-[#dbe6fb] text-[#1246cc]",
     body: <rect x="2.5" y="4.5" width="15" height="11" rx="2.2" />,
@@ -189,6 +199,8 @@ export function NavLink({
   return (
     <Link
       href={href}
+      // Nothing useful can be prepared ahead for these pages, and each try costs a sign-in check.
+      prefetch={false}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={`group flex h-10 items-center gap-3 rounded-[12px] px-1.5 text-[14px] transition-colors ${

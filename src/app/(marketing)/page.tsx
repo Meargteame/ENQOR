@@ -86,7 +86,7 @@ const FAQ: Array<[string, string]> = [
   ],
   [
     "Do I need to install anything?",
-    "No. ENQOR runs in the browser on a phone or a desk computer. Your team signs in with an emailed link, no password.",
+    "No. ENQOR runs in the browser on a phone or a desk computer. Your team signs in with an email and password, or an emailed link.",
   ],
 ];
 

@@ -31,7 +31,8 @@ const Body = z.object({
   source: z.enum(LEAD_SOURCES).optional().nullable(),
   sms_consent: z.union([z.boolean(), z.literal("on"), z.literal("true"), z.literal("false")]).optional(),
   consent_text: z.string().max(1000).optional().nullable(),
-  page_url: z.string().max(500).optional().nullable(),
+  // Links from ads get long (click IDs). A long link must never cost the business an enquiry.
+  page_url: z.string().transform((u) => u.slice(0, 4000)).optional().nullable(),
   website: z.string().optional().nullable(), // honeypot: real people leave it empty
   captcha: z.string().max(2048).optional().nullable(), // Turnstile token, when the captcha is on
 });
@@ -111,7 +112,8 @@ export async function POST(req: Request) {
     source: keyOrg ? b.source ?? "web_form" : "web_form",
     smsConsent: consent,
     consentText: consent ? b.consent_text ?? null : null,
-    consentSource: consent ? `web_form:${b.page_url ?? req.headers.get("referer") ?? "unknown"}` : null,
+    consentSource: consent ? `web_form:${(b.page_url ?? req.headers.get("referer") ?? "unknown").slice(0, 500)}` : null,
+    origin: { url: b.page_url ?? req.headers.get("referer") },
   });
 
   // Send the acknowledgement and staff alert now instead of waiting for the next cron tick.

@@ -1,9 +1,12 @@
 import { fmtDateTime } from "@/components/ui";
+import { exactPrice } from "@/lib/quote-page-rules";
 import { TimeChip } from "./timecode";
+import { openingMessage } from "../../_lib/timeline";
+import { Photos, type PhotoSet } from "./photos";
 
 export type TimelineItem =
-  | { at: string; kind: "event"; type: string; data: Record<string, unknown>; who: string | null }
-  | { at: string; kind: "message"; direction: string; channel: string; body: string; status: string; automated: boolean; subject: string | null }
+  | { at: string; kind: "event"; type: string; data: Record<string, unknown>; who: string | null; photos?: PhotoSet }
+  | { at: string; kind: "message"; direction: string; channel: string; body: string; status: string; automated: boolean; subject: string | null; photos?: PhotoSet }
   | { at: string; kind: "staff"; channel: string; to: string; who: string | null };
 
 /** Consecutive staff alerts fold into one line. */
@@ -14,6 +17,7 @@ const EVENT_TEXT: Record<string, string> = {
   duplicate_enquiry: "Got in touch again — merged into this lead",
   missed_call: "Missed call",
   voicemail: "Voicemail",
+  photos: "Photos",
   ai_call: "The AI assistant took this call",
   visit_texts_agreed: "Said yes on the call to texts about this visit",
   crm_synced: "Sent to the CRM",
@@ -26,6 +30,7 @@ const EVENT_TEXT: Record<string, string> = {
   reply_unanswered: "Reply not answered in time: escalated",
   quote_drafted: "Quote drafted",
   quote_sent: "Quote sent",
+  quote_viewed: "They opened the quote",
   quote_accepted: "Quote accepted",
   quote_declined: "Quote declined",
   quote_expired: "Quote expired: follow-ups stopped",
@@ -58,8 +63,16 @@ const EVENT_TEXT: Record<string, string> = {
   appointments_cancelled: "Upcoming visits cancelled",
   booking_offered: "Offered visit times",
   booking_details: "Address added from their text",
+  intake_asked: "Asked for details by text",
+  intake_done: "Questions by text finished",
   safety_line: "Mentioned gas or carbon monoxide: sent the safety line",
   review_requested: "Asked for a review",
+  winback_answered: "Answered your win-back text",
+  plan_answered: "Answered your tune-up reminder",
+  plan_visit_done: "Next tune-up on their plan",
+  conversation_done: "Marked as needing no reply",
+  number_blocked: "Blocked this number",
+  number_unblocked: "Unblocked this number",
 };
 
 const AI_OUTCOME: Record<string, string> = {
@@ -79,11 +92,13 @@ const KEY_EVENTS = new Set([
   "duplicate_enquiry",
   "missed_call",
   "voicemail",
+  "photos",
   "ai_call",
   "status_changed",
   "note",
   "contact_attempt",
   "quote_sent",
+  "quote_viewed",
   "quote_accepted",
   "quote_declined",
   "quote_expired",
@@ -98,6 +113,10 @@ const KEY_EVENTS = new Set([
   "flagged_urgent",
   "safety_line",
   "review_requested",
+  "winback_answered",
+  "plan_answered",
+  "number_blocked",
+  "number_unblocked",
 ]);
 const label = (s: unknown) => String(s).replace(/_/g, " ");
 
@@ -165,8 +184,9 @@ export function Conversation({
   createdAt,
   tz,
   firstName,
-  enquiry,
+  enquiry: firstEnquiry,
   composer,
+  height = "xl:h-[calc(100dvh-2rem)]",
 }: {
   leadId: string;
   items: TimelineItem[];
@@ -176,7 +196,10 @@ export function Conversation({
   /** What they wrote when they first got in touch, shown as their first message. */
   enquiry: { message: string | null; source: string };
   composer: React.ReactNode;
+  /** How tall it is on wide screens, where the messages scroll inside it. */
+  height?: string;
 }) {
+  const enquiry = { ...firstEnquiry, message: openingMessage(firstEnquiry.message, items) };
   const start = new Date(createdAt).getTime();
   const off = (iso: string) => new Date(iso).getTime() - start;
   const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric" });
@@ -198,7 +221,7 @@ export function Conversation({
   return (
     <section
       aria-labelledby="conv-h"
-      className="flex min-w-0 flex-col rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)] xl:sticky xl:top-4 xl:h-[calc(100dvh-2rem)] xl:max-h-[60rem] [&:has(#cv-msg:checked)_[data-minor]]:hidden"
+      className={`flex min-w-0 flex-col rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)] xl:sticky xl:top-4 ${height} xl:max-h-[60rem] [&:has(#cv-msg:checked)_[data-minor]]:hidden`}
     >
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
         <div className="flex items-baseline gap-2.5">
@@ -310,6 +333,17 @@ function ThreadRow({
         </div>
       );
     }
+    if (row.type === "photos" && row.photos) {
+      return (
+        <div className="mx-auto w-full max-w-[30rem] rounded-[14px] bg-[#fffbea] px-4 py-3 shadow-[inset_0_0_0_1px_#f1e7b8]">
+          <div className="mb-2 flex items-center justify-between gap-3 text-[12px] text-[#7a6a1f]">
+            <span>From the team{row.who ? ` · ${row.who}` : ""}</span>
+            <TimeChip ms={off(row.at)} title={time} />
+          </div>
+          <Photos leadId={leadId} set={row.photos} />
+        </div>
+      );
+    }
     if (row.type === "voicemail" && row.data.call_sid) {
       const secs = Number(row.data.seconds ?? 0);
       const transcript = typeof row.data.transcript === "string" ? row.data.transcript : null;
@@ -393,6 +427,7 @@ function ThreadRow({
     >
       {row.subject ? <div className="mb-1" style={{ fontWeight: 500 }}>{row.subject}</div> : null}
       {row.body}
+      {row.photos ? <div className={row.body ? "mt-2 mb-1" : "my-1"}><Photos leadId={leadId} set={row.photos} /></div> : null}
     </Bubble>
   );
 }
@@ -446,7 +481,7 @@ function Bubble({
         <span className="num">{time}</span>
         <span className="hidden sm:inline-flex">{chip}</span>
       </div>
-      <div className={`rounded-[18px] px-4 py-2.5 text-[15px] ${side === "right" ? "rounded-br-md" : "rounded-bl-md"} leading-6 whitespace-pre-wrap break-words ${fill}`}>{children}</div>
+      <div className={`max-w-full rounded-[18px] px-4 py-2.5 text-[15px] ${side === "right" ? "rounded-br-md" : "rounded-bl-md"} leading-6 whitespace-pre-wrap wrap-anywhere ${fill}`}>{children}</div>
     </div>
   );
 }
@@ -467,7 +502,7 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
       </span>
     );
   if (type.startsWith("quote_") && data.title) {
-    const usd = (n: unknown) => (typeof n === "number" ? `$${n.toLocaleString("en-US")}` : null);
+    const usd = (n: unknown) => (typeof n === "number" ? exactPrice(n) : null);
     const price =
       type === "quote_accepted"
         ? [data.option, usd(data.amount)].filter(Boolean).join(" at ")
@@ -482,6 +517,7 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
       <span className="text-faint">
         : <span className="text-ink">{String(data.title)}</span>
         {price ? ` · ${price}` : ""}
+        {data.by === "web" ? ` · online${data.name ? `, by ${String(data.name)}` : ""}` : ""}
       </span>
     );
   }
@@ -489,8 +525,11 @@ function EventDetail({ type, data }: { type: string; data: Record<string, unknow
   if (type === "consent_cleared" && data.reason === "number_changed") return <span className="text-faint">: their phone number was changed</span>;
   if (type === "duplicate_enquiry" && data.message) return <span className="block text-ink">{String(data.message)}</span>;
   if ((type === "appointment_booked" || type === "appointment_moved") && data.by === "text") return <span className="text-faint">: by the customer, by text</span>;
+  if (type === "appointment_booked" && data.by === "web") return <span className="text-faint">: by the customer, on your booking page</span>;
   if (type === "appointment_booked" && data.by === "phone") return <span className="text-faint">: on the call with the AI assistant</span>;
   if (type === "review_requested") return <span className="text-faint">: by {data.channel === "email" ? "email" : "text"}</span>;
+  if (type === "plan_visit_done") return <span className="text-faint">: {new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(String(data.next)))}</span>;
+  if (type === "winback_answered" || type === "plan_answered") return <span className="block text-ink">{String(data.text ?? "")}</span>;
   if (type === "crm_synced") return <span className="text-faint">: {data.provider === "jobber" ? "Jobber" : "Housecall Pro"}</span>;
   return null;
 }

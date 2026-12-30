@@ -25,7 +25,7 @@ export interface WeekStats {
   quotesWon: number;
   quotesWonValue: number;
   tasksOverdue: number;
-  /** Visits customers booked themselves by text, and review requests sent. */
+  /** Visits customers booked themselves, and review requests sent. */
   bookedByText?: number;
   reviewsAsked?: number;
 }
@@ -120,7 +120,7 @@ export function renderWeeklySummary(org: Pick<Organization, "name" | "timezone">
   ];
   if (s.notReached) lines.push(`Still waiting for a first call: ${s.notReached}`);
   if (s.missedCalls) lines.push(`Missed calls: ${s.missedCalls}, ${s.missedReached} reached since`);
-  if (s.bookedByText) lines.push(`Visits customers booked by text: ${s.bookedByText}`);
+  if (s.bookedByText) lines.push(`Visits customers booked themselves: ${s.bookedByText}`);
   if (s.reviewsAsked) lines.push(`Review requests sent: ${s.reviewsAsked}`);
   if (s.openQuotes || s.quotesWon) {
     lines.push("");

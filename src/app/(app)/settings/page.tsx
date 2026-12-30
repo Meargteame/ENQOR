@@ -4,9 +4,12 @@ import { Select } from "@/components/select";
 import { requireMember } from "@/lib/auth";
 import { isOperator } from "@/lib/ops";
 import { adminDb } from "@/lib/supabase/admin";
+import { must } from "@/lib/supabase/must";
+import { pushPublicKey } from "@/lib/integrations/push";
 import { env, isSimulated } from "@/lib/env";
 import { backupTwiml, backupUrlFor } from "@/lib/integrations/twilio-account";
 import { callbackPhone } from "@/lib/workflows/call-screening";
+import { blockedNumbers } from "@/lib/workflows/spam-calls";
 import { captchaSiteKey } from "@/lib/http/captcha";
 import { DEFAULT_SETTINGS, resolveSettings, type Day, type Sequence } from "@/lib/settings";
 import type { Membership } from "@/lib/types";
@@ -35,15 +38,17 @@ import {
 import { SettingsNav, type NavItem } from "./_components/settings-nav";
 import { HoursEditor } from "./_components/hours-editor";
 import { TemplateEditor } from "./_components/template-editor";
+import { PhoneAlerts } from "./_components/phone-alerts";
 import { TeamTable, type TeamRow } from "./_components/team-table";
 import { CopyButton } from "./_components/copy-button";
 import { CallForwardingGuide } from "./_components/call-forwarding";
 import { SequenceEditor, type EditStep } from "./_components/sequence-editor";
 import { UrgentWords } from "./_components/urgent-words";
 import { BookingTimes } from "./_components/booking-fields";
-import { saveBooking, saveReviews } from "./growth-actions";
+import { saveBooking, saveIntake, saveReviews } from "./growth-actions";
 import { findOpenSlots } from "@/lib/workflows/booking";
 import { offerText, pickOffer } from "@/lib/workflows/booking-rules";
+import { askText, closingText } from "@/lib/workflows/intake-rules";
 import { EscalationLadder, OnCallSchedule } from "./_components/escalation-editor";
 import { AssigneeAvatar, toPeople } from "../leads/_components/shared";
 import { localParts, onCallDay, scheduledOnCall } from "@/lib/workflows/rules";
@@ -121,10 +126,14 @@ export default async function SettingsPage() {
   const embed = `<iframe src="${formUrl}" title="Request service" style="width:100%;height:1500px;border:0"></iframe>`;
   const webhooks = `A call comes in     POST ${base}/api/twilio/voice\nA message comes in  POST ${base}/api/twilio/sms`;
 
-  const returnMobile = await callbackPhone(org);
+  const [returnMobile, blocked] = await Promise.all([callbackPhone(org), blockedNumbers(org.id)]);
   const backupXml = backupTwiml({ name: org.name, mode: s.calls.mode, officePhone: org.office_phone, mobile: returnMobile });
 
   const scheduledNow = scheduledOnCall(new Date(), org.timezone, s.onCall);
+  const pushKey = pushPublicKey();
+  const pushDevices = pushKey
+    ? ((must(await adminDb().from("push_devices").select("id, user_id, endpoint, label, created_at").in("user_id", members.map((m) => m.user_id)).order("created_at"), "the devices") ?? []) as Array<{ id: string; user_id: string; endpoint: string; label: string; created_at: string }>)
+    : [];
   const teamRows: TeamRow[] = members.map((m) => {
     const isYou = m.user_id === user.id;
     return {
@@ -135,6 +144,7 @@ export default async function SettingsPage() {
       role: m.role,
       notifySms: m.notify_sms,
       notifyEmail: m.notify_email,
+      notifyPush: pushDevices.some((d) => d.user_id === m.user_id),
       // With the weekly schedule on, the per-person switch is ignored: show who the schedule says instead.
       onCall: s.onCall.useSchedule ? scheduledNow === m.user_id : m.on_call,
       onCallSwitch: m.on_call,
@@ -168,6 +178,11 @@ export default async function SettingsPage() {
     visit: "Thu, Dec 3, 8-10 AM",
     visit_kind: "Repair visit",
     address: "Address: 12 Oak St, Austin.",
+    summary: 'Needs: "AC is leaking".',
+    quote_link: `${base}/q/example`,
+    quote: "Furnace replacement",
+    quote_choice: "Better at $8,900",
+    quote_reason: "price",
     review_link: s.reviews.url ?? "https://g.page/r/example/review",
     transcript: "“Hi, our AC stopped blowing cold this morning, please call me back.”",
   };
@@ -205,7 +220,8 @@ export default async function SettingsPage() {
     ...(isAdmin
       ? [
           { id: "sequences", label: "Follow-ups", group: "Automation" },
-          { id: "booking", label: "Booking by text", group: "Automation" },
+          { id: "intake", label: "Questions by text", group: "Automation" },
+          { id: "booking", label: "Booking", group: "Automation" },
           { id: "reviews", label: "Reviews", group: "Automation" },
           { id: "messages", label: "Messages", group: "Automation" },
           { id: "urgent", label: "Urgent words", group: "Automation" },
@@ -225,6 +241,15 @@ export default async function SettingsPage() {
   const bookingPreview = nextTimes.length
     ? offerText({ company: org.name, slots: nextTimes, tz: org.timezone, feeNote: s.booking.feeNote, lead: "pick a visit time.", reviews: s.reviews.enabled })
     : null;
+  // The whole conversation, word for word, from the same functions that write the real texts.
+  const intakePreview: Array<["us" | "them", string]> = [
+    ["them", "My AC is leaking"],
+    ["us", askText({ company: org.name, ask: "address" })],
+    ["them", "12 Oak St, Austin"],
+    ["us", askText({ company: org.name, ask: "name" })],
+    ["them", "Dana Whitfield"],
+    ["us", closingText({ company: org.name, firstName: "Dana", when: "shortly", urgent: false, complete: true })],
+  ];
   const widget = `<script src="${base}/widget.js" data-key="${org.public_key}" async></script>`;
 
   const saveNote = "Saves business, hours and response rules together.";
@@ -362,6 +387,20 @@ export default async function SettingsPage() {
                         hint="Some phone systems forward a call showing one of your own lines instead of the caller's number. List them, separated by commas, and ENQOR won't text them. Your office phone is already covered."
                       />
                     </div>
+                    {blocked ? (
+                      <div className="space-y-3 bg-white px-5 pt-4 pb-5">
+                        <Toggle
+                          name="key_check"
+                          defaultChecked={s.calls.keyCheck}
+                          title="Ask new callers to press a key"
+                          hint="Stops most recorded calls. Callers you don't know hear “press any key” before the call goes on; customers and earlier leads don't. Someone who hangs up still counts as a missed call. Someone who stays on without pressing is stopped, and listed so you can check."
+                        />
+                        <p className="text-[13px] text-muted">
+                          {blocked.length ? <span className="num">{blocked.length} {blocked.length === 1 ? "number" : "numbers"} blocked. </span> : null}
+                          <Link href="/settings/blocked" className="link">Blocked callers and stopped calls</Link>
+                        </p>
+                      </div>
+                    ) : null}
                     <RuleRow id="quiet_days" title="Warn when calls stop for" hint="Working days without a single call, in case your phone company dropped the forwarding. ENQOR support is told, and it shows on Activity. 0 turns it off.">
                       <UnitInput id="quiet_days" name="quiet_days" min={0} defaultValue={s.calls.quietDays ?? 0} unit="days" />
                     </RuleRow>
@@ -464,18 +503,66 @@ export default async function SettingsPage() {
           ) : null}
 
           {isAdmin ? (
-            <Section id="booking" title="Booking by text" note="A missed caller replies BOOK, gets up to three open times and picks one with a number. The visit goes on your Schedule and your team is alerted, day or night.">
+            <Section id="intake" title="Questions by text" note="When a missed caller writes back, ENQOR asks what's wrong, the address and the name, one at a time. Your team gets the answers in one alert before calling.">
+              <form action={saveIntake}>
+                <Panel footer={<Footer note="Only new conversations use the change."><SubmitButton>Save questions</SubmitButton></Footer>}>
+                  <div className="divide-y divide-line">
+                    <div className="px-5 py-4">
+                      <Toggle
+                        name="intake_on"
+                        defaultChecked={s.intake.enabled}
+                        title="Ask callers for details by text"
+                        hint="ENQOR skips anything it already knows and stops as soon as someone on your team replies, or the customer asks for a person. No heat and no cooling alert your team at once. Gas and carbon monoxide get the safety line and no questions."
+                      />
+                    </div>
+                    <div className="px-5 py-4">
+                      <div className="label">An example</div>
+                      <div className="flex max-w-[34rem] flex-col gap-2">
+                        {intakePreview.map(([who, line]) => (
+                          <p key={line} className={`px-4 py-2.5 text-[15px] leading-6 whitespace-pre-wrap text-ink ${who === "us" ? "mr-8 self-start rounded-[18px] rounded-bl-md bg-[#eaf0fd]" : "ml-8 self-end rounded-[18px] rounded-br-md bg-paper"}`}>
+                            <span className="sr-only">{who === "us" ? "ENQOR: " : "Customer: "}</span>
+                            {line}
+                          </p>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-[13px] text-muted">If they stop answering, your team gets what they said after 5 minutes. The callback clock keeps running throughout.</p>
+                      {s.texting.live ? null : <p className="mt-2 text-[13px] text-muted">Starts working once texting is approved for your number (Calls, above).</p>}
+                    </div>
+                  </div>
+                </Panel>
+              </form>
+            </Section>
+          ) : null}
+
+          {isAdmin ? (
+            <Section id="booking" title="Booking" note="Customers pick one of your open times themselves, by text or on your booking page. The visit goes on your Schedule and your team is alerted, day or night.">
               <form action={saveBooking}>
-                <Panel footer={<Footer note="Only new texts use the change."><SubmitButton>Save booking</SubmitButton></Footer>}>
+                <Panel footer={<Footer note="Customers see the change right away."><SubmitButton>Save booking</SubmitButton></Footer>}>
                   <div className="divide-y divide-line">
                     <div className="px-5 py-4">
                       <Toggle
                         name="booking_on"
                         defaultChecked={s.booking.enabled}
                         title="Let customers book a visit by text"
-                        hint="ENQOR can't see other calendars, so set aside times you keep free for these visits. Gas and carbon monoxide messages never get a booking, only the safety line and your team's alert."
+                        hint="A missed caller replies BOOK, gets up to three open times and picks one with a number."
                       />
                     </div>
+                    <div className="px-5 py-4">
+                      <Toggle
+                        name="booking_online"
+                        defaultChecked={s.booking.online}
+                        title="Let customers book a visit online"
+                        hint="A page with your open times. Your enquiry form and the button on your website link to it."
+                      />
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <div className="num flex h-9 min-w-0 flex-1 items-center rounded-[8px] border border-control bg-paper px-3 text-[14px] text-ink"><span className="truncate">{`${formUrl}/book`}</span></div>
+                        <div className="flex gap-2">
+                          <CopyButton text={`${formUrl}/book`} />
+                          {s.booking.online ? <a href={`/f/${org.public_key}/book`} target="_blank" rel="noopener" className="btn-secondary btn-sm">Open</a> : null}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="px-5 py-3 text-[13px] text-muted">ENQOR can&apos;t see other calendars, so set aside times you keep free for these visits. Gas and carbon monoxide messages never get a booking, only the safety line and your team&apos;s alert.</p>
                     <BookingTimes booking={s.booking} />
                     <RuleRow id="booking_per" title="Visits per window" hint="How many visits one window can hold. Visits your team adds to the Schedule count too.">
                       <UnitInput id="booking_per" name="booking_per" min={1} defaultValue={s.booking.perWindow} unit="visits" />
@@ -487,11 +574,11 @@ export default async function SettingsPage() {
                       <UnitInput id="booking_ahead" name="booking_ahead" min={1} defaultValue={s.booking.daysAhead} unit="days" />
                     </RuleRow>
                     <div className="grid gap-x-5 gap-y-4 px-5 py-4 md:grid-cols-2">
-                      <Field label="Price line (optional)" name="booking_fee" defaultValue={s.booking.feeNote ?? ""} placeholder="The visit is $89" hint="Added to the list of times in your words, so nobody is surprised at the door." />
+                      <Field label="Price line (optional)" name="booking_fee" defaultValue={s.booking.feeNote ?? ""} placeholder="The visit is $89" hint="Shown with the times in your words, so nobody is surprised at the door." />
                       <Field label="Days off (optional)" name="booking_off" defaultValue={s.booking.daysOff.map((d) => d.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$2/$3/$1")).join(", ")} placeholder="12/25/2026, 01/01/2027" hint="Holidays and days you're closed, separated by commas." />
                     </div>
                     <div className="px-5 py-4">
-                      <div className="label">What a customer would get right now</div>
+                      <div className="label">What a customer would get by text right now</div>
                       {bookingPreview ? (
                         <p className="max-w-[34rem] rounded-[18px] rounded-bl-md bg-[#eaf0fd] px-4 py-2.5 text-[15px] leading-6 whitespace-pre-wrap text-ink">{bookingPreview}</p>
                       ) : (
@@ -642,6 +729,14 @@ export default async function SettingsPage() {
                 ) : null
               }
             >
+              {pushKey ? (
+                <PhoneAlerts
+                  publicKey={pushKey}
+                  devices={pushDevices
+                    .filter((d) => d.user_id === user.id)
+                    .map((d) => ({ id: d.id, endpoint: d.endpoint, label: d.label, added: new Date(d.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: org.timezone }) }))}
+                />
+              ) : null}
               <TeamTable rows={teamRows} orgName={org.name} />
             </Panel>
           </Section>
@@ -741,6 +836,7 @@ export default async function SettingsPage() {
                     <div className="flex-1 space-y-4 p-5">
                       <Field label="Text from" name="from" type="tel" defaultValue="(512) 555-0100" />
                       <Field label="Message" name="body" defaultValue="Hi, our AC stopped working, can someone come today?" />
+                      <label className="flex items-center gap-2.5 text-[14px] text-ink"><input type="checkbox" name="photo" className="h-4 w-4 accent-black" /> With a photo</label>
                     </div>
                     <Footer>
                       <SubmitButton className="btn-secondary" pending="Simulating…">Simulate an inbound text</SubmitButton>
@@ -788,6 +884,7 @@ const ICON: Record<string, { tile: string; d: string }> = {
   hours: { tile: "bg-[#d9f1ef] text-[#0f6e66]", d: "M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z" },
   rules: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M3 4.5h10M3 8h6M3 11.5h8M12 8.5v5M9.5 11l2.5 2.5 2.5-2.5" },
   sequences: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M9 1.8 3.5 9h4L7 14.2 12.5 7h-4Z" },
+  intake: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6.5l-3 2.5V11H4a1.5 1.5 0 0 1-1.5-1.5ZM6.6 5.4a1.4 1.4 0 1 1 1.9 1.3c-.4.2-.5.4-.5.8M8 9v.1" },
   booking: { tile: "bg-[#d9f1ef] text-[#0f6e66]", d: "M3.6 3h8.8A1.6 1.6 0 0 1 14 4.6v7.8a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 12.4V4.6A1.6 1.6 0 0 1 3.6 3ZM2 6.5h12M5.2 1.8v2.4M10.8 1.8v2.4M5.6 10l1.6 1.6 3.2-3.2" },
   reviews: { tile: "bg-[#ecf3d2] text-[#557200]", d: "m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5Z" },
   messages: { tile: "bg-[#efe9fb] text-[#5b3cc4]", d: "M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6.5l-3 2.5V11H4a1.5 1.5 0 0 1-1.5-1.5Z" },

@@ -2,7 +2,8 @@
  * ENQOR "Text us" button for a business's own website.
  *   <script src="https://www.enqor.site/widget.js" data-key="..." async></script>
  * Optional: data-label="Get help", data-color="#0b5cff", data-side="left".
- * It loads nothing else, sets no cookies and reads nothing on the page. The form opens in a frame from ENQOR.
+ * It loads nothing else, sets no cookies and reads nothing on the page. From the page's address it reads only the
+ * campaign tags (utm_source and so on), and keeps them for this tab, so the business knows which ad worked. The form opens in a frame from ENQOR.
  */
 (function () {
   var me = document.currentScript || document.querySelector("script[data-key][src*='/widget.js']");
@@ -17,6 +18,22 @@
   var rgb = [1, 3, 5].map(function (i) { return parseInt(color.slice(i, i + 2), 16); });
   var ink = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 150 ? "#1e1e1e" : "#ffffff";
   var side = me.getAttribute("data-side") === "left" ? "left" : "right";
+
+  // Ad visitors often look around before they write, so the tags of the page they landed on are kept for this tab.
+  function adTags() {
+    var out = "";
+    try {
+      out = new URLSearchParams();
+      var q = new URLSearchParams(location.search);
+      ["utm_source", "utm_medium", "utm_campaign"].forEach(function (k) { if (q.get(k)) out.set(k, q.get(k).slice(0, 80)); });
+      // Only that there was a click ID, not the ID itself.
+      ["gclid", "gbraid", "wbraid", "msclkid", "fbclid"].forEach(function (k) { if (q.get(k)) out.set(k, "1"); });
+      if (String(out)) sessionStorage.setItem("enqor-ad", String(out));
+      else return sessionStorage.getItem("enqor-ad") || "";
+    } catch { /* storage blocked: this page's own tags still count. Nothing here may stop the button. */ }
+    return String(out);
+  }
+  var ad = adTags();
 
   function start() {
     var host = document.createElement("div");
@@ -56,7 +73,7 @@
         // Loaded on the first press, so the button costs the website nothing until someone uses it.
         frame = document.createElement("iframe");
         frame.title = label;
-        frame.src = origin + "/f/" + encodeURIComponent(key) + "?embed=1";
+        frame.src = origin + "/f/" + encodeURIComponent(key) + "?embed=1" + (ad ? "&" + ad : "");
         panel.insertBefore(frame, close);
       }
       panel.hidden = !on;

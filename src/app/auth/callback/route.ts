@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { trustPassword } from "@/lib/first-sign-in";
 import { userDb } from "@/lib/supabase/server";
 
 /**
@@ -18,7 +19,7 @@ export async function GET(req: Request) {
     console.warn("sign-in link rejected by Supabase", linkError ?? "no code");
     return to(linkError === "otp_expired" ? "/login?link=expired" : "/login?link=failed");
   }
-  const { error } = await db.auth.exchangeCodeForSession(code);
+  const { data, error } = await db.auth.exchangeCodeForSession(code);
   if (error) {
     // Clicked twice, or a second tab already finished signing in: just go in.
     if ((await db.auth.getUser()).data.user) return to("/leads");
@@ -27,5 +28,9 @@ export async function GET(req: Request) {
     const otherBrowser = /verifier/i.test(`${error.code ?? ""} ${error.message}`);
     return to(otherBrowser ? "/login?link=browser" : "/login?link=failed");
   }
-  return to("/leads");
+  // "Forgot password?" links: signed in, now choose the new password.
+  const reset = (data as { redirectType?: string | null } | null)?.redirectType === "recovery";
+  const trust = await trustPassword(db, data?.user, req);
+  if (trust === "failed") return to("/login?mode=forgot&link=failed");
+  return to(reset || trust === "choose" ? "/set-password" : "/leads");
 }

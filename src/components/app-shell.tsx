@@ -63,11 +63,12 @@ function Search({ id }: { id: string }) {
   );
 }
 
-function Nav({ waiting, alerts, tasksDue, visitsToday, showReports = true, showSetup = false, onNavigate }: { waiting: number; alerts: number; tasksDue: number; visitsToday: number; showReports?: boolean; showSetup?: boolean; onNavigate?: () => void }) {
+function Nav({ inbox, waiting, alerts, tasksDue, visitsToday, showReports = true, showSetup = false, onNavigate }: { inbox: number | null; waiting: number; alerts: number; tasksDue: number; visitsToday: number; showReports?: boolean; showSetup?: boolean; onNavigate?: () => void }) {
   return (
     <nav className="flex flex-col gap-0.5" aria-label="Main">
       {showSetup ? <NavLink href="/setup" icon="activity" onNavigate={onNavigate}>Setup</NavLink> : null}
       <NavLink href="/leads" icon="leads" count={waiting} countTone="wait" onNavigate={onNavigate}>Leads</NavLink>
+      {inbox !== null ? <NavLink href="/inbox" icon="inbox" count={inbox} countTone="wait" onNavigate={onNavigate}>Inbox</NavLink> : null}
       <NavLink href="/tasks" icon="tasks" count={tasksDue} countTone="wait" onNavigate={onNavigate}>Tasks</NavLink>
       <NavLink href="/schedule" icon="schedule" count={visitsToday} onNavigate={onNavigate}>Schedule</NavLink>
       <NavLink href="/quotes" icon="quotes" onNavigate={onNavigate}>Quotes</NavLink>
@@ -78,6 +79,16 @@ function Nav({ waiting, alerts, tasksDue, visitsToday, showReports = true, showS
       <NavLink href="/settings" icon="settings" onNavigate={onNavigate}>Settings</NavLink>
     </nav>
   );
+}
+
+/** Signing out also stops alerts on this device, so customer details don't keep showing on a shared one. */
+function stopAlertsThenSubmit(e: React.FormEvent<HTMLFormElement>) {
+  if (!("serviceWorker" in navigator)) return;
+  e.preventDefault();
+  const form = e.currentTarget;
+  const stop = navigator.serviceWorker.getRegistration().then(async (r) => (await r?.pushManager?.getSubscription())?.unsubscribe());
+  // Signing out must work even if the browser is slow to answer.
+  Promise.race([stop, new Promise((done) => setTimeout(done, 2000))]).catch(() => {}).finally(() => form.submit());
 }
 
 export function AppShell(props: {
@@ -91,6 +102,8 @@ export function AppShell(props: {
   showReports?: boolean;
   /** A paid client whose texting isn't live yet. */
   showSetup?: boolean;
+  /** Conversations waiting for a person; null hides the inbox. */
+  inbox: number | null;
   waiting: number;
   oldestWaitingAt: string | null;
   oldestWaitingId: string | null;
@@ -133,7 +146,7 @@ export function AppShell(props: {
         <div className="truncate text-[13px] text-ink" title={props.email} style={{ fontWeight: 500 }}>{props.email}</div>
         <div className="mt-0.5 text-[12px] text-faint capitalize">{props.role}</div>
       </div>
-      <form action="/auth/signout" method="post">
+      <form action="/auth/signout" method="post" onSubmit={stopAlertsThenSubmit}>
         <button
           className="grid h-8 w-8 place-items-center rounded-lg text-faint transition-colors hover:bg-[#efebe3] hover:text-ink"
           aria-label="Sign out"
@@ -161,7 +174,7 @@ export function AppShell(props: {
           <Search id="side-search" />
         </div>
         <div className="mt-6 mb-1.5 px-2.5 text-[12px] text-faint">Workspace</div>
-        <Nav waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} showSetup={props.showSetup} />
+        <Nav inbox={props.inbox} waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} showSetup={props.showSetup} />
         <div className="mt-auto border-t border-line pt-3">{account}</div>
       </aside>
 
@@ -192,7 +205,7 @@ export function AppShell(props: {
           <div id="mobile-menu" className="fixed inset-x-0 top-14 bottom-0 z-30 flex flex-col gap-4 overflow-y-auto bg-white px-3 py-4 lg:hidden">
             <OrgSwitcher orgs={props.orgs} currentId={props.currentOrgId} action={props.switchOrg} />
             <Search id="mobile-search" />
-            <Nav waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} showSetup={props.showSetup} onNavigate={() => setOpen(false)} />
+            <Nav inbox={props.inbox} waiting={props.waiting} alerts={props.alerts} tasksDue={props.tasksDue} visitsToday={props.visitsToday} showReports={props.showReports} showSetup={props.showSetup} onNavigate={() => setOpen(false)} />
             <div className="mt-auto border-t border-line pt-3">{account}</div>
           </div>
         ) : null}

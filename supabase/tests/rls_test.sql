@@ -273,4 +273,248 @@ do $$ begin
 exception when check_violation then null; end $$;
 delete from public.invitations;
 
+-- Phone alerts: devices are server only
+insert into public.push_devices(user_id, endpoint, p256dh, auth) values ('00000000-0000-0000-0000-00000000000a', 'https://fcm.googleapis.com/fcm/send/x', 'k', 'a');
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  perform 1 from public.push_devices;
+  raise exception 'push: a signed-in user could read devices';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  insert into public.push_devices(user_id, endpoint, p256dh, auth) values ('00000000-0000-0000-0000-00000000000a', 'https://fcm.googleapis.com/fcm/send/y', 'k', 'a');
+  raise exception 'push: a signed-in user could add a device directly';
+exception when insufficient_privilege then null; end $$;
+reset role;
+delete from public.push_devices;
+
+-- Ad tracking: server only, one business per number, and a lead's ad goes with the lead
+insert into public.tracking_numbers(id, org_id, phone, name) values ('70000000-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-00000000000a', '+16145550190', 'Google Ads');
+do $$ declare l uuid; begin
+  insert into public.leads(org_id, phone) values ('10000000-0000-0000-0000-00000000000a', '+16145550191') returning id into l;
+  insert into public.lead_origins(lead_id, org_id, number_id, name) values (l, '10000000-0000-0000-0000-00000000000a', '70000000-0000-0000-0000-00000000000a', 'Google Ads');
+  begin
+    insert into public.tracking_numbers(org_id, phone, name) values ('10000000-0000-0000-0000-00000000000b', '+16145550190', 'Theirs');
+    raise exception 'ads: two businesses share a number';
+  exception when unique_violation then null; end;
+  begin
+    update public.lead_origins set org_id = '10000000-0000-0000-0000-00000000000b' where lead_id = l;
+    raise exception 'ads: a lead''s ad was filed under another business';
+  exception when foreign_key_violation then null; end;
+  delete from public.tracking_numbers;
+  if (select number_id is not null or name <> 'Google Ads' from public.lead_origins where lead_id = l) then raise exception 'ads: removing a number lost the ad name'; end if;
+  delete from public.leads where id = l;
+  if exists (select 1 from public.lead_origins where lead_id = l) then raise exception 'ads: a deleted lead left its ad behind'; end if;
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+do $$ begin perform 1 from public.tracking_numbers; raise exception 'ads: a signed-in user could read ad numbers'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform 1 from public.lead_origins; raise exception 'ads: a signed-in user could read lead origins'; exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- Lead emails: server only, no email twice, and a lead's email goes with the lead
+do $$ declare l uuid; begin
+  insert into public.lead_mailboxes(org_id, token) values ('10000000-0000-0000-0000-00000000000a', 'abcdefgh2345');
+  if (select text_back from public.lead_mailboxes) then raise exception 'lead mail: texting is on by default'; end if;
+  insert into public.leads(org_id, phone) values ('10000000-0000-0000-0000-00000000000a', '+16145550192') returning id into l;
+  insert into public.lead_mails(org_id, provider_id, sender, outcome, lead_id) values ('10000000-0000-0000-0000-00000000000a', 'm1', 'angi', 'lead', l);
+  begin
+    insert into public.lead_mails(org_id, provider_id, sender) values ('10000000-0000-0000-0000-00000000000a', 'm1', 'angi');
+    raise exception 'lead mail: the same email twice';
+  exception when unique_violation then null; end;
+  begin
+    insert into public.lead_mails(org_id, provider_id, sender, lead_id) values ('10000000-0000-0000-0000-00000000000b', 'm2', 'angi', l);
+    raise exception 'lead mail: filed under another business''s lead';
+  exception when foreign_key_violation then null; end;
+  delete from public.leads where id = l;
+  if exists (select 1 from public.lead_mails) then raise exception 'lead mail: a deleted lead left its email behind'; end if;
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+do $$ begin perform 1 from public.lead_mailboxes; raise exception 'lead mail: a signed-in user could read addresses'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform 1 from public.lead_mails; raise exception 'lead mail: a signed-in user could read emails'; exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- Customer import: undo removes only customers nobody has touched, and only in the right business
+do $$ declare i uuid; kept uuid; edited uuid; n int; begin
+  insert into public.customer_imports(org_id, file_name) values ('10000000-0000-0000-0000-00000000000a', 'old.csv') returning id into i;
+  insert into public.customers(org_id, import_id, name) values ('10000000-0000-0000-0000-00000000000a', i, 'Untouched');
+  insert into public.customers(org_id, import_id, name) values ('10000000-0000-0000-0000-00000000000a', i, 'Called') returning id into kept;
+  insert into public.customers(org_id, import_id, name, created_at, updated_at) values ('10000000-0000-0000-0000-00000000000a', i, 'Edited', now() - interval '1 day', now()) returning id into edited;
+  insert into public.leads(org_id, customer_id, phone) values ('10000000-0000-0000-0000-00000000000a', kept, '+16145550193');
+  begin
+    insert into public.customers(org_id, import_id, name) values ('10000000-0000-0000-0000-00000000000b', i, 'Theirs');
+    raise exception 'import: a customer filed under another business''s import';
+  exception when foreign_key_violation then null; end;
+  if public.undo_customer_import('10000000-0000-0000-0000-00000000000b', i) <> 0 then raise exception 'import: another business undid it'; end if;
+  n := public.undo_customer_import('10000000-0000-0000-0000-00000000000a', i);
+  if n <> 1 or not exists (select 1 from public.customers where id = kept) or not exists (select 1 from public.customers where id = edited) then raise exception 'import: undo removed the wrong customers (%)', n; end if;
+  delete from public.leads where customer_id = kept;
+  delete from public.customers where id in (kept, edited);
+  delete from public.customer_imports where id = i;
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+do $$ begin perform 1 from public.customer_imports; raise exception 'import: a signed-in user could read imports'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.undo_customer_import('10000000-0000-0000-0000-00000000000a', gen_random_uuid()); raise exception 'import: a signed-in user could undo one'; exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- Win-back: one open campaign, nobody twice, results count each lead once, and undoing an import keeps who was texted
+do $$ declare o uuid := '10000000-0000-0000-0000-00000000000a'; i uuid; c uuid; c2 uuid; a uuid; b uuid; r record; begin
+  insert into public.customer_imports(org_id, file_name) values (o, 'w.csv') returning id into i;
+  insert into public.customers(org_id, import_id, name, phone) values (o, i, 'Texted', '+16145550301') returning id into a;
+  insert into public.customers(org_id, import_id, name, phone) values (o, i, 'Waiting', '+16145550302') returning id into b;
+  insert into public.winback_campaigns(org_id, name, body, registered_by) values (o, 'Tune-up', 'Hi', 'Sam') returning id into c;
+  begin
+    insert into public.winback_campaigns(org_id, name, body, registered_by, status) values (o, 'Two', 'Hi', 'Sam', 'paused');
+    raise exception 'win-back: two open campaigns';
+  exception when unique_violation then null; end;
+  insert into public.winback_texts(org_id, campaign_id, customer_id, phone, status, sent_at, consent_at, answer) values (o, c, a, '+16145550301', 'sent', now() - interval '5 days', now(), 'reply');
+  insert into public.winback_texts(org_id, campaign_id, customer_id, phone, consent_at) values (o, c, b, '+16145550302', now());
+  begin
+    insert into public.winback_texts(org_id, campaign_id, customer_id, phone, consent_at) values (o, c, b, '+16145550301', now());
+    raise exception 'win-back: the same number twice';
+  exception when unique_violation then null; end;
+  begin
+    insert into public.winback_texts(org_id, campaign_id, customer_id, phone) values (o, c, b, '+16145550303');
+    raise exception 'win-back: a text with no consent on it';
+  exception when not_null_violation then null; end;
+  begin
+    insert into public.winback_texts(org_id, campaign_id, customer_id, phone, consent_at) values ('10000000-0000-0000-0000-00000000000b', c, b, '+16145550304', now());
+    raise exception 'win-back: filed under another business''s campaign';
+  exception when foreign_key_violation then null; end;
+  insert into public.leads(org_id, customer_id, phone, status, job_value, created_at) values (o, a, '+16145550301', 'booked', 400, now() - interval '4 days');
+  insert into public.leads(org_id, customer_id, phone, created_at) values (o, a, '+16145550301', now() - interval '3 days');
+  insert into public.leads(org_id, customer_id, phone, status, job_value, created_at) values (o, a, '+16145550301', 'booked', 999, now() - interval '9 days');
+  select * into r from public.winback_stats(o);
+  if (r.waiting, r.sent, r.replied, r.leads, r.booked, r.value) is distinct from (1, 1, 1, 2, 1, 400::numeric) then raise exception 'win-back: wrong results %', r; end if;
+  if exists (select 1 from public.winback_stats('10000000-0000-0000-0000-00000000000b')) then raise exception 'win-back: another business''s results'; end if;
+  delete from public.leads where customer_id = a;
+  if public.undo_customer_import(o, i) <> 1 or not exists (select 1 from public.customers where id = a) then raise exception 'win-back: undo removed someone who was texted'; end if;
+  delete from public.customers where id = a;
+  if exists (select 1 from public.winback_texts) then raise exception 'win-back: a deleted customer left texts behind'; end if;
+  delete from public.winback_campaigns; delete from public.customer_imports where id = i;
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+do $$ begin perform 1 from public.winback_campaigns; raise exception 'win-back: a signed-in user could read campaigns'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform 1 from public.winback_texts; raise exception 'win-back: a signed-in user could read texts'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.winback_stats('10000000-0000-0000-0000-00000000000a'); raise exception 'win-back: a signed-in user could read results'; exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- Maintenance plans: one open plan per customer, one reminder per tune-up, consent needs a source, and an import undo keeps members
+do $$ declare o uuid := '10000000-0000-0000-0000-00000000000a'; i uuid; a uuid; b uuid; p uuid; begin
+  insert into public.customer_imports(org_id, file_name) values (o, 'p.csv') returning id into i;
+  insert into public.customers(org_id, import_id, name, phone) values (o, i, 'Member', '+16145550401') returning id into a;
+  insert into public.customers(org_id, import_id, name, phone) values (o, i, 'Not a member', '+16145550402') returning id into b;
+  insert into public.maintenance_plans(org_id, customer_id, name, started_on, renews_on, next_visit_on) values (o, a, 'Plan', '2026-01-01', '2027-01-01', '2026-07-01') returning id into p;
+  begin
+    insert into public.maintenance_plans(org_id, customer_id, name, started_on, renews_on, next_visit_on) values (o, a, 'Two', '2026-01-01', '2027-01-01', '2026-07-01');
+    raise exception 'plans: two open plans for one customer';
+  exception when unique_violation then null; end;
+  begin
+    insert into public.maintenance_plans(org_id, customer_id, name, started_on, renews_on, next_visit_on) values ('10000000-0000-0000-0000-00000000000b', b, 'X', '2026-01-01', '2027-01-01', '2026-07-01');
+    raise exception 'plans: another business''s customer';
+  exception when foreign_key_violation then null; end;
+  begin
+    update public.maintenance_plans set texts_ok_at = now() where id = p;
+    raise exception 'plans: a yes to texts with no source';
+  exception when check_violation then null; end;
+  insert into public.plan_reminders(org_id, plan_id, customer_id, due_on, channel, to_addr) values (o, p, a, '2026-07-01', 'sms', '+16145550401');
+  begin
+    insert into public.plan_reminders(org_id, plan_id, customer_id, due_on, channel, to_addr) values (o, p, a, '2026-07-01', 'email', 'a@b.test');
+    raise exception 'plans: reminded twice about one tune-up';
+  exception when unique_violation then null; end;
+  if public.undo_customer_import(o, i) <> 1 or not exists (select 1 from public.customers where id = a) then raise exception 'plans: undo removed a member'; end if;
+  update public.maintenance_plans set ended_at = now() where id = p;
+  insert into public.maintenance_plans(org_id, customer_id, name, started_on, renews_on, next_visit_on) values (o, a, 'Again', '2026-01-01', '2027-01-01', '2026-07-01');
+  delete from public.customers where id = a;
+  if exists (select 1 from public.maintenance_plans) or exists (select 1 from public.plan_reminders) then raise exception 'plans: a deleted customer left a plan behind'; end if;
+  delete from public.customer_imports where id = i;
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+do $$ begin perform 1 from public.maintenance_plans; raise exception 'plans: a signed-in user could read plans'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform 1 from public.plan_reminders; raise exception 'plans: a signed-in user could read reminders'; exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- Inbox: who is waiting for a person
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-00000000000a';
+  me uuid := '00000000-0000-0000-0000-00000000000a';
+  s timestamptz := now() - interval '1 day';
+  before int; form uuid; thanks uuid; typed uuid; mine uuid; r record;
+begin
+  before := public.inbox_waiting(o, s);
+  -- Filled in the form, only an automatic reply so far.
+  insert into public.leads(org_id, source, message) values (o, 'web_form', 'No heat') returning id into form;
+  insert into public.lead_events(org_id, lead_id, type, actor, data, created_at) values (o, form, 'created', 'customer', '{"source":"web_form"}', now() - interval '50 min');
+  insert into public.messages(org_id, lead_id, direction, channel, to_addr, body, automated, created_at) values (o, form, 'outbound', 'sms', '+1', 'We got it', true, now() - interval '49 min');
+  -- Answered by a person, then wrote twice more.
+  insert into public.leads(org_id, source) values (o, 'sms') returning id into thanks;
+  insert into public.messages(org_id, lead_id, direction, channel, to_addr, body, automated, created_at) values
+    (o, thanks, 'inbound', 'sms', '+1', 'hi', false, now() - interval '40 min'), (o, thanks, 'outbound', 'sms', '+1', 'hello', false, now() - interval '30 min'),
+    (o, thanks, 'inbound', 'sms', '+1', 'ok', false, now() - interval '20 min'), (o, thanks, 'inbound', 'sms', '+1', 'bye', false, now() - interval '10 min');
+  -- Typed in by the team: nobody is waiting.
+  insert into public.leads(org_id, source) values (o, 'manual') returning id into typed;
+  insert into public.lead_events(org_id, lead_id, type, actor, data) values (o, typed, 'created', 'user', '{"source":"manual"}');
+  if public.inbox_waiting(o, s) <> before + 2 then raise exception 'inbox: expected 2 more waiting, got %', public.inbox_waiting(o, s) - before; end if;
+  select * into r from public.inbox_threads(o, s) t where t.lead_id = thanks;
+  if r.waiting_since <> now() - interval '20 min' or r.last_at <> now() - interval '10 min' then raise exception 'inbox: wait is not counted from the first unanswered message'; end if;
+  if not exists (select 1 from public.inbox_threads(o, s) t where t.lead_id = typed and t.waiting_since is null) then raise exception 'inbox: a lead the team typed in counts as waiting'; end if;
+  if exists (select 1 from public.inbox_threads(o, s, null, true) t where t.lead_id = typed) then raise exception 'inbox: the waiting list shows an answered lead'; end if;
+  -- "No reply needed" and a logged call end the wait; a note does not.
+  insert into public.lead_events(org_id, lead_id, type, actor) values (o, thanks, 'conversation_done', 'user'), (o, form, 'note', 'user');
+  if public.inbox_waiting(o, s) <> before + 1 then raise exception 'inbox: no reply needed did not end the wait, or a note did'; end if;
+  insert into public.lead_events(org_id, lead_id, type, actor) values (o, form, 'contact_attempt', 'user');
+  if public.inbox_waiting(o, s) <> before then raise exception 'inbox: a logged call did not end the wait'; end if;
+  -- Staff limited to their own leads, and other businesses.
+  insert into public.leads(org_id, source, assigned_to) values (o, 'missed_call', me) returning id into mine;
+  insert into public.lead_events(org_id, lead_id, type, actor) values (o, mine, 'missed_call', 'system');
+  if not exists (select 1 from public.inbox_threads(o, s, me) t where t.lead_id = mine) then raise exception 'inbox: my own lead is missing'; end if;
+  if exists (select 1 from public.inbox_threads(o, s, '00000000-0000-0000-0000-00000000000b') t where t.lead_id = mine) then raise exception 'inbox: shows a lead assigned to someone else'; end if;
+  if exists (select 1 from public.inbox_threads('10000000-0000-0000-0000-00000000000b', s) t where t.lead_id in (form, thanks, typed, mine)) then raise exception 'inbox: shows another business'; end if;
+  delete from public.leads where id in (form, thanks, typed, mine);
+end $$;
+set role authenticated;
+do $$ begin
+  perform public.inbox_waiting('10000000-0000-0000-0000-00000000000a', now());
+  raise exception 'inbox: a signed-in user could read it directly';
+exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- Quote pages: every quote has its own secret link, which nobody signed in can read or change directly.
+do $$
+declare o uuid := '10000000-0000-0000-0000-00000000000a'; l uuid; a text; b text;
+begin
+  insert into public.leads(org_id, source) values (o, 'manual') returning id into l;
+  insert into public.quotes(org_id, lead_id) values (o, l) returning link_token into a;
+  insert into public.quotes(org_id, lead_id) values (o, l) returning link_token into b;
+  if a = b or a !~ '^[0-9a-f]{32}$' then raise exception 'quotes: links are not separate secrets'; end if;
+  begin
+    insert into public.quotes(org_id, lead_id, link_token) values (o, l, a);
+    raise exception 'quotes: two quotes share a link';
+  exception when unique_violation then null; end;
+  delete from public.leads where id = l;
+end $$;
+set role authenticated;
+do $$ begin
+  perform link_token from public.quotes limit 1;
+  raise exception 'quotes: a signed-in user could read the links directly';
+exception when insufficient_privilege then null; end $$;
+reset role;
+
+-- Blocked numbers: per business, once each, and nobody signed in can read or change them directly.
+insert into public.blocked_numbers(org_id, phone) values ('10000000-0000-0000-0000-00000000000a', '+16145550901'), ('10000000-0000-0000-0000-00000000000b', '+16145550901');
+do $$ begin
+  insert into public.blocked_numbers(org_id, phone) values ('10000000-0000-0000-0000-00000000000a', '+16145550901');
+  raise exception 'blocked numbers: the same number twice';
+exception when unique_violation then null; end $$;
+set role authenticated;
+do $$ begin perform 1 from public.blocked_numbers; raise exception 'blocked numbers: a signed-in user could read them'; exception when insufficient_privilege then null; end $$;
+do $$ begin insert into public.blocked_numbers(org_id, phone) values ('10000000-0000-0000-0000-00000000000a', '+16145550902'); raise exception 'blocked numbers: a signed-in user could add one'; exception when insufficient_privilege then null; end $$;
+reset role;
+delete from public.blocked_numbers;
+
 select 'ALL RLS TESTS PASSED' as result;

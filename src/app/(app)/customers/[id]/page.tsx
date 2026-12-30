@@ -7,8 +7,11 @@ import { adminDb } from "@/lib/supabase/admin";
 import { SERVICE_LABEL, SOURCE_LABEL, type Customer, type Lead } from "@/lib/types";
 import { Badge, StatTiles, StatusBadge, fmtPhone, money } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
-import { saveCustomer } from "../../actions";
+import { isOptedOut } from "@/lib/workflows/engine";
+import { planOf } from "@/lib/workflows/plans";
+import { saveCustomer, setMarketingConsent } from "../../actions";
 import { LeadAvatar, ServiceIcon, SourceIcon } from "../../leads/_components/shared";
+import { PlanPanel } from "./plan-panel";
 import { STATUS_DOT, fmtDay, summarize } from "../_components/shared";
 
 export const metadata: Metadata = { title: "Customer" };
@@ -24,6 +27,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   const leads = ((leadRows ?? []) as Lead[]).filter((l) => canSeeLead(perms, user.id, l));
   if (!perms.allLeads && !leads.length) notFound();
   const s = summarize(leads);
+  // The columns arrive with the import's migration.
+  const consent = perms.editCustomers && "marketing_ok_at" in c;
+  const [stopped, plan] = await Promise.all([consent && c.phone ? isOptedOut(org.id, c.phone) : false, perms.editCustomers ? planOf(org.id, c.id) : undefined]);
   const title = c.name || fmtPhone(c.phone) || c.email || "Unknown customer";
 
   return (
@@ -68,6 +74,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                   </li>
                 ) : null}
                 {c.address ? <li>{c.address}</li> : null}
+                {c.last_service_on ? <li>Last service <span className="num">{fmtDay(`${c.last_service_on}T12:00:00Z`, org.timezone)}</span></li> : null}
+                {plan ? <li>On a maintenance plan</li> : null}
+                {c.marketing_ok_at ? <li title={c.marketing_ok_source ?? undefined}>Agreed to marketing texts</li> : null}
                 <li className="text-faint">Customer since {fmtDay(s.first ?? c.created_at, org.timezone)}</li>
               </ul>
             </div>
@@ -141,6 +150,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
           )}
         </section>
 
+        <div className="space-y-6">
+        {plan !== undefined ? <PlanPanel customer={c} plan={plan} org={org} stopped={stopped} /> : null}
         {/* Details */}
         <section aria-labelledby="det-h" className="rounded-[18px] bg-surface shadow-[0_0_0_1px_var(--color-line)]">
           <form action={saveCustomer.bind(null, c.id)}>
@@ -181,6 +192,28 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
             </fieldset>
           </form>
         </section>
+        {consent ? (
+          <section aria-labelledby="mkt-h" className="rounded-[18px] bg-surface p-5 shadow-[0_0_0_1px_var(--color-line)]">
+            <h2 id="mkt-h" className="h2">Marketing texts</h2>
+            {stopped ? (
+              <p className="mt-1 text-[14px] text-muted">They replied STOP, so they get no texts. Only they can undo that, by texting START.</p>
+            ) : c.marketing_ok_at ? (
+              <form action={setMarketingConsent.bind(null, c.id)}>
+                <p className="mt-1 text-[14px] text-ink">Agreed on {fmtDay(c.marketing_ok_at, org.timezone)}</p>
+                {c.marketing_ok_source ? <p className="mt-0.5 text-[14px] text-muted">{c.marketing_ok_source}</p> : null}
+                <div className="mt-4"><SubmitButton className="btn-secondary btn-sm" pending="Removing…">Remove</SubmitButton></div>
+              </form>
+            ) : (
+              <form action={setMarketingConsent.bind(null, c.id)}>
+                <p className="mt-1 mb-3 text-[14px] text-muted">No yes on file, so they get no win-back texts. Add one only if they agreed in writing.</p>
+                <label htmlFor="mkt-how" className="label">How did they agree?</label>
+                <input id="mkt-how" name="how" required maxLength={200} className="input" placeholder="Signed our service agreement, June 2025" />
+                <div className="mt-3"><SubmitButton className="btn-secondary btn-sm" pending="Saving…">Record their yes</SubmitButton></div>
+              </form>
+            )}
+          </section>
+        ) : null}
+        </div>
       </div>
     </div>
   );
