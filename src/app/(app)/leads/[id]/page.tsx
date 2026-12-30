@@ -5,13 +5,17 @@ import { notFound } from "next/navigation";
 import { requireMember } from "@/lib/auth";
 import { canSeeLead } from "@/lib/permissions";
 import { adminDb } from "@/lib/supabase/admin";
+import { originOf } from "@/lib/ad-sources";
+import { SITES } from "@/lib/lead-mail-rules";
+import { mailBehind } from "@/lib/workflows/lead-mail";
 import { resolveSettings } from "@/lib/settings";
-import { APPT_KINDS, APPT_LABEL, SOURCE_LABEL, TASK_KINDS, TASK_LABEL, type Appointment, type Lead, type Quote, type Task } from "@/lib/types";
+import { APPT_KINDS, APPT_LABEL, sourceInText, TASK_KINDS, TASK_LABEL, type Appointment, type Lead, type Quote, type Task } from "@/lib/types";
 import { Badge, Meter, StatusBadge, fmtDuration, fmtPhone, money } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import { Select } from "@/components/select";
 import { AssigneeAvatar, toPeople } from "../_components/shared";
 import { TaskRow } from "../../tasks/_components/task-row";
+import { onTheWayByVisit } from "@/lib/workflows/on-my-way-rules";
 import { ApptRow } from "../../schedule/_components/appt-row";
 import { ApptForm } from "../../schedule/_components/appt-form";
 import { ApptKindIcon, dayPresets } from "../../schedule/_components/appt-bits";
@@ -37,16 +41,22 @@ import {
   sendSmsAction,
   setAutomationAction,
   updateLeadDetails,
+  blockCallerAction,
+  unblockCallerAction,
 } from "../../actions";
-import { Conversation, type TimelineItem } from "./_components/conversation";
+import { Conversation } from "./_components/conversation";
 import { ReviewPanel } from "./_components/review-panel";
 import { Journey } from "./_components/journey";
 import { Composer } from "./_components/composer";
+import { buildTimeline } from "../_lib/timeline";
 import { StatusForm } from "@/components/status-form";
 import { CallOutcomePrompt } from "./_components/call-outcome";
 import { CallButton } from "@/components/call-button";
 import { LeadMenu } from "./_components/lead-menu";
 import { QuotesPanel } from "./_components/quotes-panel";
+import { env } from "@/lib/env";
+import { quotePagesReady } from "@/lib/workflows/quote-page";
+import { blockState } from "@/lib/workflows/spam-calls";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -93,10 +103,21 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const missedCalls = (calls ?? []).filter((c) => c.missed);
   const { data: apptRows } = await db.from("appointments").select("*").eq("lead_id", lead.id).order("starts_at", { ascending: true });
   const appts = (apptRows ?? []) as Appointment[];
+  // Null until the blocked numbers migration has run.
+  const [ad, siteMail, numberBlocked] = await Promise.all([originOf(org.id, lead.id), mailBehind(org.id, lead.id), lead.phone ? blockState(org.id, lead.phone) : null]);
+  const onWay = onTheWayByVisit(events ?? [], appts);
   const upcomingAppts = appts.filter((a) => a.status === "scheduled");
   const pastAppts = appts.filter((a) => a.status !== "scheduled").slice(-3);
   const { data: quoteRows } = await db.from("quotes").select("*").eq("lead_id", lead.id).order("created_at", { ascending: true });
   const quotes = (quoteRows ?? []) as Quote[];
+  // Where ENQOR can send a quote's link. Null until the quote pages migration has run.
+  const quoteRoutes = (await quotePagesReady(org.id))
+    ? {
+        sms: lead.phone && lead.automation !== "stopped" && settings.texting.live ? fmtPhone(lead.phone) : null,
+        smsWhy: !lead.phone ? null : lead.automation === "stopped" ? "They opted out of texts." : !settings.texting.live ? "Texting isn’t approved for your number yet." : null,
+        email: lead.email,
+      }
+    : null;
   const lastContactAt =
     [...evs].reverse().find((e) => e.actor_user_id && ["contact_attempt", "manual_sms"].includes(e.type))?.created_at ?? null;
   const nextNudge: Record<string, { at: string; channel: string }> = {};
@@ -109,8 +130,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   // Review request: already sent, waiting to go out, or ready to be asked for by hand.
   const reviewAsked = [...evs].reverse().find((e) => e.type === "review_requested")?.created_at ?? null;
   const reviewDue = ((jobs ?? []) as Array<{ status: string; run_at: string; payload: { purpose?: string } }>).find((j) => j.status === "pending" && j.payload?.purpose === "review")?.run_at ?? null;
+  const canBlock = numberBlocked === false && perms.closeLeads && !upcomingAppts.length && !siblings.some((x) => x.status === "booked") && lead.status !== "booked";
   const showReview = settings.reviews.enabled && Boolean(settings.reviews.url) && (Boolean(reviewAsked || reviewDue) || (lead.status === "booked" && !upcomingAppts.length));
-  const showQuotes = quotes.length > 0 || !["new", "booked", "lost"].includes(lead.status);
+  const showQuotes = quotes.length > 0 || !["new", "lost"].includes(lead.status);
   const techOptions = [
     { value: "", label: "No one yet", icon: <AssigneeAvatar person={null} size={20} showEmpty /> },
     ...Object.values(people).map((p) => ({ value: p.id, label: p.name, icon: <AssigneeAvatar person={p} size={20} /> })),
@@ -131,30 +153,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     const m = members?.find((x) => x.user_id === uid);
     return m ? m.full_name || m.email : null;
   };
-  const memberByAddr = (addr: string) => {
-    const m = members?.find((x) => x.phone === addr || x.email === addr);
-    return m ? m.full_name || m.email : null;
-  };
 
-  const timeline: TimelineItem[] = [
-    ...(events ?? [])
-      .filter((e) => !["auto_message_sent", "manual_sms", "staff_notified"].includes(e.type))
-      .map((e) => ({ at: e.created_at, kind: "event" as const, type: e.type, data: e.data ?? {}, who: nameOf(e.actor_user_id) })),
-    ...(messages ?? []).map((m) =>
-      m.audience === "staff"
-        ? { at: m.created_at, kind: "staff" as const, channel: m.channel, to: m.to_addr, who: memberByAddr(m.to_addr) }
-        : {
-            at: m.created_at,
-            kind: "message" as const,
-            direction: m.direction,
-            channel: m.channel,
-            body: m.body,
-            status: m.status,
-            automated: m.automated,
-            subject: m.subject,
-          },
-    ),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+  const timeline = buildTimeline(events ?? [], messages ?? [], members ?? []);
 
   const lostAt = [...((events ?? []) as Array<{ type: string; data: Record<string, unknown> | null; created_at: string }>)]
     .reverse()
@@ -222,8 +222,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                 {missedCalls.length ? (
                   missedCalls.some((c) => c.recovered_at) ? <Badge tone="positive">Recovered</Badge> : lead.status !== "lost" ? <Badge tone="warning">Missed call</Badge> : null
                 ) : null}
-                <Badge tone={optedOut ? "negative" : lead.automation === "active" ? "info" : "warning"}>
-                  {optedOut ? "Opted out of texts" : lead.automation === "active" ? "Automation on" : "Automation paused"}
+                <Badge tone={numberBlocked || optedOut ? "negative" : lead.automation === "active" ? "info" : "warning"}>
+                  {numberBlocked ? "Blocked" : optedOut ? "Opted out of texts" : lead.automation === "active" ? "Automation on" : "Automation paused"}
                 </Badge>
               </div>
             </div>
@@ -235,6 +235,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                 <li className="min-w-0 break-all"><a className="link" href={`mailto:${lead.email}`}>{lead.email}</a></li>
               ) : null}
               {lead.address ? <li>{lead.address}</li> : null}
+              {siteMail?.link && siteMail.site ? <li><a href={siteMail.link} target="_blank" rel="noopener noreferrer" className="link">Answer on {SITES[siteMail.site].name}</a></li> : null}
+              {ad ? <li>From ad: <span className="text-ink">{ad}</span></li> : null}
               {!lead.phone && !lead.email && !lead.address ? <li className="text-faint">No contact details yet</li> : null}
             </ul>
             {lead.customer_id ? (
@@ -298,11 +300,35 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                     </SubmitButton>
                   </form>
                 ) : null}
+                {canBlock ? (
+                  <form action={blockCallerAction.bind(null, lead.id)}>
+                    <SubmitButton
+                      className="flex h-9 w-full items-center rounded-md px-3 text-left text-[14px] text-negative hover:bg-paper disabled:opacity-50"
+                      pending="Blocking…"
+                      confirm={`Block ${fmtPhone(lead.phone)}? Their calls won't ring, their texts won't be answered, and this lead closes as spam. You can unblock them any time.`}
+                    >
+                      Block this caller
+                    </SubmitButton>
+                  </form>
+                ) : null}
               </LeadMenu>
             </div>
           </div>
         </div>
       </header>
+
+      {numberBlocked ? (
+        <section aria-label="Blocked number" className="panel flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <p className="text-[14px] text-ink">
+            <b style={{ fontWeight: 600 }}>{fmtPhone(lead.phone)} is blocked.</b> Their calls don&apos;t ring and their texts aren&apos;t answered.
+          </p>
+          {perms.closeLeads ? (
+            <form action={unblockCallerAction.bind(null, lead.id)}>
+              <SubmitButton className="btn-secondary btn-sm" pending="Unblocking…">Unblock</SubmitButton>
+            </form>
+          ) : null}
+        </section>
+      ) : null}
 
       {showCallPrompt ? (
         <CallOutcomePrompt name={title} calledAt={myCall!.created_at} now={nowDate.getTime()} tries={openCallback?.attempts ?? 0} action={bind(logAttemptAction)} />
@@ -354,7 +380,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               <h3 id="status-h" className="text-[14px] text-ink" style={{ fontWeight: 500 }}>Move this lead</h3>
               <span className="text-[12px] text-faint">The dot marks where it is now</span>
             </div>
-            <StatusForm action={bind(changeStatusAction)} current={lead.status} primary={Boolean(lead.handed_off_at)} canClose={perms.closeLeads} />
+            <StatusForm key={lead.status} action={bind(changeStatusAction)} current={lead.status} primary={Boolean(lead.handed_off_at)} canClose={perms.closeLeads} />
           </Journey>
         </div>
 
@@ -365,13 +391,14 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             createdAt={lead.created_at}
             tz={org.timezone}
             firstName={firstName}
-            enquiry={{ message: lead.message, source: SOURCE_LABEL[lead.source].toLowerCase() }}
+            enquiry={{ message: lead.message, source: sourceInText(lead.source) }}
             composer={
               <Composer
                 firstName={firstName}
                 placeholder={`Hi ${lead.name?.split(" ")[0] ?? "there"}, this is ${org.name}…`}
                 canText={Boolean(lead.phone) && !optedOut}
                 cantTextReason={!lead.phone ? "No mobile number on this lead." : "They opted out of texts."}
+                photoAsk={`Hi ${lead.name?.split(" ")[0] ?? "there"}, could you text us a photo of the unit and the label on it? It helps us bring the right parts.`}
                 actions={{ text: bind(sendSmsAction), note: bind(addNoteAction), call: bind(logAttemptAction) }}
               />
             }
@@ -381,6 +408,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         <div className="min-w-0 space-y-5 xl:col-start-1 xl:row-start-2">
         {showQuotes ? (
           <QuotesPanel
+            routes={quoteRoutes}
+            baseUrl={env.baseUrl()}
             quotes={quotes}
             now={nowDate}
             tz={org.timezone}
@@ -388,7 +417,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             nudgeDays={settings.quotes.nudgeDays}
             lastContactAt={lastContactAt}
             nextNudge={nextNudge}
-            closed={lead.status === "lost" || lead.status === "booked"}
+            closed={lead.status === "lost"}
             actions={{
               save: bind(saveQuoteAction),
               send: (q) => sendQuoteAction.bind(null, lead.id, q),
@@ -415,7 +444,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           {upcomingAppts.length || pastAppts.length ? (
             <ul className="divide-y divide-rule border-t border-line">
               {[...upcomingAppts, ...pastAppts].map((a) => (
-                <ApptRow key={a.id} appt={a} now={nowDate} tz={org.timezone} people={people} techOptions={techOptions} />
+                <ApptRow key={a.id} appt={a} now={nowDate} tz={org.timezone} people={people} techOptions={techOptions} canText={Boolean(lead.phone) && !optedOut && settings.texting.live} onWay={onWay.get(a.id)} />
               ))}
             </ul>
           ) : null}

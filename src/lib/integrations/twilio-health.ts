@@ -3,6 +3,7 @@ import { adminDb } from "@/lib/supabase/admin";
 import { env, isProduction, baseUrlProblem } from "@/lib/env";
 import { sendEmail } from "@/lib/integrations/email";
 import { raiseAlert } from "@/lib/workflows/engine";
+import { adNumbers } from "@/lib/ad-sources";
 import { getCredentials } from "./credentials";
 import { twilioConnectionProblem } from "./twilio-account";
 
@@ -23,7 +24,7 @@ export async function checkTwilioConnections(): Promise<{ checked: number; broke
     if (!org || !creds?.account_sid || !creds.auth_token) continue;
     let problem: string | null;
     try {
-      problem = await twilioConnectionProblem({ sid: creds.account_sid, token: creds.auth_token }, org.sms_number, checkWebhooks);
+      problem = await twilioConnectionProblem({ sid: creds.account_sid, token: creds.auth_token }, org.sms_number, checkWebhooks, ((await adNumbers(org.id)) ?? []).map((n) => n.phone));
     } catch {
       continue; // Twilio unreachable for a moment: try again next hour rather than cry wolf
     }

@@ -1,4 +1,5 @@
-import { Badge, money } from "@/components/ui";
+import { Badge } from "@/components/ui";
+import { exactPrice } from "@/lib/quote-page-rules";
 import { QUOTE_STATUS_LABEL, type Quote, type QuoteStatus } from "@/lib/types";
 
 const DAY = 86_400_000;
@@ -68,7 +69,7 @@ export function OptionTiles({ quote, compact = false }: { quote: Pick<Quote, "op
               ) : null}
             </div>
             <div className={`num text-ink ${compact ? "text-[16px]" : "text-[20px]"}`} style={{ fontWeight: 600 }}>
-              {o.amount != null ? money(o.amount) : <span className="text-faint">No price</span>}
+              {o.amount != null ? exactPrice(o.amount) : <span className="text-faint">No price</span>}
             </div>
             {o.note && !compact ? <p className="mt-0.5 line-clamp-2 text-[12px] text-faint">{o.note}</p> : null}
           </li>

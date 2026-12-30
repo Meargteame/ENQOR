@@ -8,6 +8,8 @@ import { checkTwilioConnections } from "@/lib/integrations/twilio-health";
 import { checkQuietBusinesses } from "@/lib/workflows/quiet-calls";
 import { withinRateLimit } from "@/lib/http/rate-limit";
 import { runDueWebhookDeliveries } from "@/lib/integrations/webhooks";
+import { sendPlanReminders } from "@/lib/workflows/plans";
+import { sendWinbacks } from "@/lib/workflows/winback";
 import { runSalesDigest } from "@/lib/sales/digest";
 
 export const maxDuration = 60;
@@ -46,6 +48,16 @@ async function handle(req: Request) {
     await captureError(e, { kind: "cron", route: "/api/cron/run:webhooks" });
     return null;
   });
+  // Tune-up reminders to customers on a plan, then offers to past ones.
+  const reminders = await sendPlanReminders(started + 48_000).catch(async (e) => {
+    await captureError(e, { kind: "cron", route: "/api/cron/run:plans" });
+    return null;
+  });
+  // Win-back texts to past customers. After the queue: replies to people waiting come first.
+  const winbacks = await sendWinbacks(started + 50_000).catch(async (e) => {
+    await captureError(e, { kind: "cron", route: "/api/cron/run:winback" });
+    return null;
+  });
   // Once an hour: is every business's own Twilio connection still pointing here?
   let twilio: { checked: number; broken: number } | null = null;
   if (Date.now() - started < 50_000 && (await withinRateLimit("cron:twilio-health", 1, 3600))) {
@@ -67,7 +79,7 @@ async function handle(req: Request) {
     await captureError(e, { kind: "cron", route: "/api/cron/run:sales-digest" });
     return null;
   });
-  return NextResponse.json({ processed, failed, sweptCalls, webhooks, twilio, quiet, salesDigest, ms: Date.now() - started });
+  return NextResponse.json({ processed, failed, sweptCalls, webhooks, reminders, winbacks, twilio, quiet, salesDigest, ms: Date.now() - started });
 }
 
 export const GET = handle;

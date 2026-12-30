@@ -59,13 +59,13 @@ const live = (org: Organization) => {
 };
 
 /** Reads a customer's text. Null means "a person should read this", exactly as without this feature. */
-export async function handleIntakeText(org: Organization, leadId: string, msg: { body: string; sid: string }, isNew: boolean): Promise<IntakeReply | null> {
+export async function handleIntakeText(org: Organization, leadId: string, msg: { body: string; sid: string; photoOnly?: boolean }, isNew: boolean): Promise<IntakeReply | null> {
   if (!live(org)) return null;
   // Two texts in a row ("my AC is leaking", "12 Oak St") arrive together: take them one at a time.
   return withContactLock(org.id, `intake:${leadId}`, () => step(org, leadId, msg, isNew));
 }
 
-async function step(org: Organization, leadId: string, msg: { body: string; sid: string }, isNew: boolean): Promise<IntakeReply | null> {
+async function step(org: Organization, leadId: string, msg: { body: string; sid: string; photoOnly?: boolean }, isNew: boolean): Promise<IntakeReply | null> {
   const lead = await loadLead(leadId);
   if (!lead?.phone || lead.automation === "stopped" || (await isOptedOut(org.id, lead.phone))) return null;
   const events = ((must(
@@ -90,6 +90,8 @@ async function step(org: Organization, leadId: string, msg: { body: string; sid:
   const last = events.find((e) => e.type.startsWith("intake_"));
   if (last) {
     const open = last.type === "intake_asked" && Date.now() - new Date(last.created_at).getTime() < OPEN_FOR_MS;
+    // A picture can show the problem, but it isn't an address or a name: leave that question open for their next text.
+    if (msg.photoOnly && last.data.ask !== "problem") return null;
     return open ? answer(org, lead, msg, last.data as Data) : null;
   }
   return start(org, lead, msg, isNew, events);

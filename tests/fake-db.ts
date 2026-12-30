@@ -21,6 +21,7 @@ const DEFAULTS: Record<string, () => Row> = {
   quotes: () => ({
     id: randomUUID(), title: "Quote", options: [], chosen_option: null, status: "draft", sent_at: null, expires_at: null,
     responded_at: null, decided_at: null, decline_reason: null, customer_id: null, created_by: null,
+    link_token: randomUUID().replace(/-/g, ""), details: null, viewed_at: null, accepted_name: null,
   }),
   appointments: () => ({ id: randomUUID(), kind: "service", note: null, technician_id: null, customer_id: null, status: "scheduled", notify_customer: false, created_by: null }),
   tasks: () => ({
@@ -34,6 +35,16 @@ const DEFAULTS: Record<string, () => Row> = {
   jobs: () => ({ id: randomUUID(), status: "pending", attempts: 0, max_attempts: 4, last_error: null, locked_at: null, dedupe_key: null, result: null }),
   alerts: () => ({ resolved_at: null, severity: "error" }),
   sales_companies: () => ({ id: randomUUID() }),
+  tracking_numbers: () => ({ id: randomUUID(), monthly_cost: null }),
+  lead_origins: () => ({ number_id: null, utm_source: null, utm_medium: null, utm_campaign: null }),
+  customer_imports: () => ({ id: randomUUID(), added: 0, updated: 0, rows: 0, done_at: null, undone_at: null }),
+  winback_campaigns: () => ({ id: randomUUID(), status: "sending", pause_reason: null, ended_at: null }),
+  winback_texts: () => ({ id: randomUUID(), status: "pending", reason: null, attempts: 0, claimed_at: null, sent_at: null, provider_id: null, answer: null }),
+  maintenance_plans: () => ({ id: randomUUID(), price: null, billed: "year", visits_per_year: 2, last_visit_on: null, texts_ok_at: null, texts_ok_source: null, ended_at: null }),
+  plan_reminders: () => ({ id: randomUUID(), status: "sending", reason: null, attempts: 1, sent_at: null, provider_id: null, consent: null, answer: null }),
+  lead_mailboxes: () => ({ text_back: false }),
+  lead_mails: () => ({ id: randomUUID(), outcome: "new", site: null, link: null, code: null, lead_id: null }),
+  push_devices: () => ({ id: randomUUID(), label: "Device", last_ok_at: null }),
 };
 
 const UNIQUE: Record<string, string[][]> = {
@@ -42,9 +53,17 @@ const UNIQUE: Record<string, string[][]> = {
   messages: [["provider_id"]],
   calls: [["call_sid"]],
   opt_outs: [["org_id", "phone", "channel"]],
+  blocked_numbers: [["org_id", "phone"]],
   organizations: [["sms_number"], ["public_key"]],
   memberships: [["org_id", "user_id"]],
   sales_settings: [["id"]],
+  push_devices: [["endpoint"]],
+  tracking_numbers: [["phone"]],
+  lead_origins: [["lead_id"]],
+  lead_mailboxes: [["org_id"], ["token"]],
+  lead_mails: [["org_id", "provider_id"]],
+  winback_texts: [["campaign_id", "phone"], ["provider_id"]],
+  plan_reminders: [["plan_id", "due_on"], ["provider_id"]],
 };
 
 export class FakeDb {
@@ -147,7 +166,7 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
   delete() { this.op = "delete"; return this; }
 
   // Also reads into JSON columns: "payload->lead->>id".
-  eq(c: string, v: unknown) { const path = c.split(/->>?/); this.filters.push((r) => path.reduce<any>((x, k) => x?.[k], r) === v); return this; } // eslint-disable-line @typescript-eslint/no-explicit-any
+  eq(c: string, v: unknown) { const path = c.split(/->>?/); this.filters.push((r) => path.reduce<any>((x, k) => x?.[k], r) === v || (c.includes("->>") && String(path.reduce<any>((x, k) => x?.[k], r)) === v)); return this; } // eslint-disable-line @typescript-eslint/no-explicit-any
   neq(c: string, v: unknown) { this.filters.push((r) => r[c] !== v); return this; }
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
   is(c: string, v: null) { this.filters.push((r) => (r[c] ?? null) === v); return this; }
@@ -195,7 +214,7 @@ class Query implements PromiseLike<{ data: any; error: any; count?: number }> { 
       const list = Array.isArray(this.payload) ? this.payload : [this.payload!];
       for (const p of list) {
         const row = this.db.insertRow(t, p);
-        if (this.db.conflict(t, row)) return { data: null, error: { message: "duplicate key" } };
+        if (this.db.conflict(t, row)) return { data: null, error: { code: "23505", message: "duplicate key" } };
         this.db.rows(t).push(row);
         out.push(row);
       }

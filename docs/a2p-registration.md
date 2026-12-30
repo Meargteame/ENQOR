@@ -77,13 +77,22 @@ If it turns on **Questions by text** (Settings → Questions by text), add this 
 If it turns on **Reviews**, add this one with its real link. A link a reviewer never saw is a common reason for filtering:
    > Hi Maria, thanks for choosing [BUSINESS]. How did we do? You can leave a review here: https://g.page/r/…/review Reply STOP to opt out.
 
+**Win-back texts** (Customers → Win-back texts) are marketing. A registration for Customer Care and Account Notification doesn't cover them. Before the first campaign, register the **Marketing** use as well (as a sub-use of a Mixed campaign, or its own campaign), add this sample, and describe how customers agreed to *marketing* texts, because the consent wording below only covers their own request:
+   > Hi Maria, [BUSINESS] here. It's time for your yearly tune-up. Reply YES and we'll call to book it. Reply STOP to opt out.
+
+If it turns on **tune-up reminders** (Customers → Maintenance plans), add this one. It goes only to customers on a plan who agreed to texts about it, so describe that agreement too (for example a line on the plan's sign-up form):
+   > Hi Maria, [BUSINESS] here. The tune-up on your maintenance plan is due. Reply YES and we'll call to book it. Reply STOP to opt out.
+
 A business that is already approved and turns either on later should first check that its approved samples and description cover it. Twilio doesn't say which category review requests belong to, so ask Twilio support if unsure.
+
+If the business will **text its quotes** (the "Text" choice when sending a quote), add:
+   > Hi Maria, [BUSINESS] here. Your quote is ready. You can read it and accept it here: https://www.enqor.site/q/4f0c… Reply with any questions. Reply STOP to opt out.
 
 If the form allows a sixth, add a team alert, so the link isn't a surprise:
    > New enquiry: Maria Lopez (No heat) via Website form. (512) 555-0142 https://www.enqor.site/leads/8f3c…
 
 ### Message contents (checkboxes)
-- Embedded links: **Yes.** Customer texts contain no links by default (a review request, if switched on, has the link to the business's own review page), but the alerts to the business's own team link to the request in ENQOR (`https://www.enqor.site/leads/…`) and go out from the same number. Declaring "No" and then sending links is a common reason for filtering.
+- Embedded links: **Yes.** Automatic customer texts contain no links by default (a review request, if switched on, has the link to the business's own review page). A quote the team texts has the link to that customer's quote (`https://www.enqor.site/q/…`), and the alerts to the business's own team link to the request in ENQOR (`https://www.enqor.site/leads/…`) and go out from the same number. Declaring "No" and then sending links is a common reason for filtering.
 - Embedded phone numbers: **No** (unless the business adds its number to a template)
 - Age-gated content: **No**. Direct lending / loans: **No**
 

@@ -8,6 +8,7 @@ import { AppShell } from "@/components/app-shell";
 import { SubmitButton } from "@/components/submit-button";
 import { InvitationBanner } from "@/components/invitation-banner";
 import { pendingInvitations } from "@/lib/invitations";
+import { inboxWaiting } from "@/lib/inbox";
 import { resolveSettings } from "@/lib/settings";
 import Link from "next/link";
 
@@ -34,7 +35,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     const local = dateToZonedInput(new Date(), org.timezone).slice(0, 10);
     return zonedInputToDate(`${local}T00:00`, org.timezone)!.toISOString();
   })();
-  const [{ count: openAlerts }, { count: waiting, data: oldest }, { count: tasksDue }, { count: visitsToday }, invitations] = await Promise.all([
+  const [{ count: openAlerts }, { count: waiting, data: oldest }, { count: tasksDue }, { count: visitsToday }, invitations, inbox] = await Promise.all([
     db.from("alerts").select("id", { count: "exact", head: true }).eq("org_id", org.id).is("resolved_at", null),
     waitingQuery().order("created_at", { ascending: true }).limit(1),
     db
@@ -53,6 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       .gte("starts_at", startOfToday)
       .lte("starts_at", endOfToday),
     pendingInvitations(user.email),
+    inboxWaiting(org.id, perms, user.id),
   ]);
 
   const banners = (
@@ -104,6 +106,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       email={user.email ?? ""}
       role={membership.role}
       showReports={perms.reports}
+      inbox={inbox}
       waiting={waiting ?? 0}
       oldestWaitingAt={oldest?.[0]?.created_at ?? null}
       oldestWaitingId={oldest?.[0]?.id ?? null}

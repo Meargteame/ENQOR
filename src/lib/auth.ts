@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { userDb } from "@/lib/supabase/server";
@@ -6,26 +7,27 @@ import { adminDb } from "@/lib/supabase/admin";
 import type { Lead, Membership, Organization } from "@/lib/types";
 import { assertCan, canSeeLead, permsFor, type Permission } from "@/lib/permissions";
 import { UserError } from "@/lib/errors";
+import { whoIsSignedIn } from "@/lib/sign-in";
+import { must } from "@/lib/supabase/must";
 
 export const ORG_COOKIE = "enqor_org";
 
-export async function requireUser() {
+/** Checked once per page load, however many parts of the page ask. */
+export const requireUser = cache(async () => {
   const db = await userDb();
-  const { data } = await db.auth.getUser();
-  if (!data.user) redirect("/login");
-  return data.user;
-}
+  const { user, unsure } = await whoIsSignedIn(db.auth);
+  if (unsure) throw new Error("ENQOR couldn't check your sign-in just now. You're still signed in: try again in a moment.");
+  if (!user) redirect("/login");
+  return user;
+});
 
 /** All organizations the signed-in user belongs to (an agency user may manage several clients). */
-export async function myOrgs(): Promise<Array<Membership & { organizations: Organization }>> {
+export const myOrgs = cache(async (): Promise<Array<Membership & { organizations: Organization }>> => {
   const user = await requireUser();
-  const { data } = await adminDb()
-    .from("memberships")
-    .select("*, organizations(*)")
-    .eq("user_id", user.id)
-    .order("created_at");
+  // "Couldn't look" must not read as "belongs to no business", which would send them to set one up.
+  const data = must(await adminDb().from("memberships").select("*, organizations(*)").eq("user_id", user.id).order("created_at"), "your businesses");
   return (data ?? []) as Array<Membership & { organizations: Organization }>;
-}
+});
 
 /** Current user + selected organization. Redirects to onboarding if they have none. */
 export async function requireMember(opts: { admin?: boolean; can?: Permission } = {}) {

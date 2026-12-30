@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { SubmitButton } from "@/components/submit-button";
 
 type Action = (fd: FormData) => Promise<void>;
@@ -20,14 +20,24 @@ export function Composer({
   placeholder,
   canText,
   cantTextReason,
+  photoAsk,
   actions,
 }: {
   firstName: string;
   placeholder: string;
   canText: boolean;
   cantTextReason: string;
+  /** Ready-made text asking for a photo, put in the box to edit and send. */
+  photoAsk: string;
   actions: { text: Action; note: Action; call: Action };
 }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  const askForPhoto = () => {
+    const el = box.current;
+    if (!el) return;
+    el.value = el.value.trim() ? `${el.value.trimEnd()} ${photoAsk.replace(/^Hi [^,]+, c/, "C")}` : photoAsk;
+    el.focus();
+  };
   const [mode, setMode] = useState<Mode>(canText ? "text" : "note");
   const tabs: Array<{ key: Mode; label: string; id?: string; icon: React.ReactNode }> = [
     {
@@ -75,10 +85,13 @@ export function Composer({
           <form action={actions.text} key="text">
             <label htmlFor="sms-body" className="sr-only">Text {firstName}</label>
             <div className="flex items-end gap-2 rounded-[16px] border border-control bg-white p-1.5 pl-3.5 transition-colors focus-within:border-ink">
-              <textarea id="sms-body" name="body" rows={2} required className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-6 text-ink placeholder:text-faint focus:outline-none" placeholder={placeholder} />
+              <textarea ref={box} id="sms-body" name="body" rows={2} required className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-6 text-ink placeholder:text-faint focus:outline-none" placeholder={placeholder} />
               <SubmitButton className="btn-primary h-9 flex-none" pending="Sending…">Send</SubmitButton>
             </div>
-            <p className="mt-1.5 px-1 text-[12px] text-faint">From your business number. Sending stops the automatic follow-ups.</p>
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[12px] text-faint">
+              <p>From your business number. Sending stops the automatic follow-ups.</p>
+              <button type="button" onClick={askForPhoto} className="text-muted underline underline-offset-2 hover:text-ink">Ask for a photo</button>
+            </div>
           </form>
         ) : (
           <p className="flex items-center gap-2 rounded-[12px] bg-paper px-3.5 py-3 text-[13px] text-muted">

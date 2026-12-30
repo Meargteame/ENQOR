@@ -41,9 +41,12 @@ export interface StaffPermissions {
   deleteLeads: boolean;
 }
 
-/** Customers pick a visit time by text, from windows the business set aside. */
+/** Customers pick a visit time by text or on the booking page, from windows the business set aside. */
 export interface BookingSettings {
+  /** By text. */
   enabled: boolean;
+  /** On the hosted booking page. */
+  online: boolean;
   days: Day[];
   /** Arrival windows offered on those days, local time. */
   windows: Window[];
@@ -56,6 +59,12 @@ export interface BookingSettings {
   feeNote: string | null;
   /** Dates nobody can book, "2026-12-25". */
   daysOff: string[];
+}
+
+export interface PlanSettings {
+  remind: boolean;
+  /** How long before the due date the reminder goes. */
+  leadDays: number;
 }
 
 /** One message asking for a review after a finished visit. Everyone is asked, never only the happy ones. */
@@ -136,6 +145,8 @@ export interface OrgSettings {
      * (press 1 to take it) before voicemail. The office can't be rung: it would forward straight back.
      */
     callbackRing?: boolean;
+    /** Callers the business doesn't know press any key first, which recorded calls can't. Off by default. */
+    keyCheck?: boolean;
     /** Which mobile to ring. Null = the owner's (or an admin's) mobile from Team. */
     callbackPhone?: string | null;
     /**
@@ -162,6 +173,8 @@ export interface OrgSettings {
   intake: IntakeSettings;
   aiAnswering: AiAnsweringSettings;
   reviews: ReviewSettings;
+  /** Tune-up reminders to customers on a maintenance plan. */
+  plans: PlanSettings;
   templates: Record<string, string>;
   sequences: {
     newLead: Sequence;
@@ -199,10 +212,11 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   roi: { monthlyCost: null },
   staff: { allLeads: true, reports: true, closeLeads: true, editCustomers: true, deleteLeads: false },
   assignment: { mode: "off" },
-  calls: { mode: "ring_office", voicemail: true, callbackRing: true, callbackPhone: null, backupUrl: null, ownNumbers: [], quietDays: 3 },
+  calls: { mode: "ring_office", voicemail: true, callbackRing: true, keyCheck: false, callbackPhone: null, backupUrl: null, ownNumbers: [], quietDays: 3 },
   texting: { live: true },
   booking: {
     enabled: false,
+    online: false,
     days: ["mon", "tue", "wed", "thu", "fri"],
     windows: [["08:00", "10:00"], ["10:00", "12:00"], ["12:00", "14:00"], ["14:00", "16:00"]],
     perWindow: 1,
@@ -213,6 +227,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
   },
   intake: { enabled: false },
   reviews: { enabled: false, url: null, delayHours: 3 },
+  plans: { remind: false, leadDays: 14 },
   aiAnswering: { enabled: false, monthlyCalls: 100, facts: null },
   emergencyKeywords: ["no heat", "no cool", "no ac", "not cooling", "not heating", "gas smell", "smell gas", "smells like gas", "smelling gas", "smell of gas", "gas odor", "gas leak", "leaking gas", "carbon monoxide", "co alarm", "co detector", "no hot water", "emergency", "urgent", "urgently"],
   templates: {
@@ -238,6 +253,10 @@ export const DEFAULT_SETTINGS: OrgSettings = {
       "Hi {{first_name}},\n\nJust checking in on the quote we sent. If you have questions about what's included, timing or financing, reply to this email and we'll help.\n\n{{company}}",
     quote_3_sms:
       "Hi {{first_name}}, {{company}} here. Would you like to go ahead with the quote we sent? Reply here with any questions. Reply STOP to opt out.",
+    quote_link_sms: "Hi {{first_name}}, {{company}} here. Your quote is ready. You can read it and accept it here: {{quote_link}} Reply with any questions. Reply STOP to opt out.",
+    quote_link_email_subject: "Your quote from {{company}}",
+    quote_link_email_body:
+      "Hi {{first_name}},\n\nYour quote is ready. You can read it and accept it here:\n{{quote_link}}\n\nIf you have any questions, reply to this email.\n\n{{company}}",
     staff_new_lead:
       "New {{urgency_word}}enquiry: {{name}} ({{service}}) via {{source}}. {{phone}} {{link}}",
     staff_unanswered:
@@ -250,12 +269,16 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     staff_appointment: "New visit for you: {{visit_kind}} at {{name}}, {{visit}}. {{link}}",
     appt_confirm_sms: "Hi {{first_name}}, you're booked with {{company}}: {{visit_kind}}, {{visit}}. Reply here if anything changes. Reply STOP to opt out.",
     appt_reminder_sms: "Hi {{first_name}}, a reminder from {{company}}: we'll see you {{visit}}. Reply here if you need to change it. Reply STOP to opt out.",
+    on_my_way_sms: "Hi {{first_name}}, {{technician}} from {{company}} is on the way {{eta}}. Reply here if anything changes. Reply STOP to opt out.",
+    on_my_way_update_sms: "Hi {{first_name}}, an update from {{company}}: {{technician}} is on the way {{eta}}. Reply here if anything changes. Reply STOP to opt out.",
     review_sms: "Hi {{first_name}}, thanks for choosing {{company}}. How did we do? You can leave a review here: {{review_link}} Reply STOP to opt out.",
     review_email_subject: "How did we do? {{company}}",
     review_email_body:
       "Hi {{first_name}},\n\nThanks for choosing {{company}}. How did we do? You can leave a review here:\n{{review_link}}\n\nIf anything isn't right, reply to this email and we'll look into it.\n\n{{company}}",
     staff_visit_booked: "{{urgency_word}}Booked by text: {{visit_kind}} with {{name}}, {{visit}}. {{address}} {{phone}} {{link}}",
     staff_visit_moved: "{{name}} moved their visit by text. New time: {{visit}}. {{address}} {{phone}} {{link}}",
+    staff_quote_accepted: "{{name}} accepted your quote online: {{quote}}, {{quote_choice}}. Call them to agree a date. {{phone}} {{link}}",
+    staff_quote_declined: "{{name}} said no to your quote online: {{quote}}. Reason: {{quote_reason}}. {{phone}} {{link}}",
     staff_customer_reply: "{{urgency_word}}{{name}} replied: \"{{reply}}\" {{link}}",
     staff_intake: "{{urgency_word}}{{name}} answered by text. {{summary}} {{address}} Call them back: {{phone}} {{link}}",
     staff_missed_call: "Missed call from {{phone}}{{name_suffix}}. {{textback}} Call them back: {{link}}",
@@ -293,6 +316,7 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
       mode: s.calls?.mode === "forwarded" ? "forwarded" : "ring_office",
       voicemail: s.calls?.voicemail !== false,
       callbackRing: s.calls?.callbackRing !== false,
+      keyCheck: s.calls?.keyCheck === true,
       callbackPhone: s.calls?.callbackPhone || null,
       backupUrl: s.calls?.backupUrl || null,
       ownNumbers: Array.isArray(s.calls?.ownNumbers) ? s.calls.ownNumbers : [],
@@ -302,6 +326,7 @@ export function resolveSettings(stored: Partial<OrgSettings> | null | undefined)
     booking: { ...DEFAULT_SETTINGS.booking, ...(s.booking ?? {}) },
     intake: { enabled: s.intake?.enabled === true },
     reviews: { ...DEFAULT_SETTINGS.reviews, ...(s.reviews ?? {}) },
+    plans: { ...DEFAULT_SETTINGS.plans, ...(s.plans ?? {}), remind: s.plans?.remind === true },
     aiAnswering: { ...DEFAULT_SETTINGS.aiAnswering, ...(s.aiAnswering ?? {}), enabled: s.aiAnswering?.enabled === true },
     quotes: { ...DEFAULT_SETTINGS.quotes, ...(s.quotes ?? {}) },
     weeklySummary: { ...DEFAULT_SETTINGS.weeklySummary, ...(s.weeklySummary ?? {}) },

@@ -107,7 +107,7 @@ describe("team invites (FIX-LIST G-3)", () => {
     expect(created).toEqual(["luis@riverahvac.com"]);
     expect(db.rows("memberships")).toEqual([expect.objectContaining({ org_id: ORG, user_id: "u-new", role: "staff", email: "luis@riverahvac.com" })]);
     expect(sentEmails[0]).toMatchObject({ to: "luis@riverahvac.com" });
-    expect(sentEmails[0].text).toContain("/login?email=luis%40riverahvac.com");
+    expect(sentEmails[0].text).toContain("/login?mode=link&email=luis%40riverahvac.com");
   });
 });
 

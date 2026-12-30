@@ -458,3 +458,23 @@ it("old saved settings without these sections get safe defaults", () => {
   expect(s.booking.enabled).toBe(false);
   expect(s.reviews).toEqual({ enabled: false, url: null, delayHours: 3 });
 });
+
+describe("a quote asked for by text", () => {
+  it("after a missed call books an estimate visit, and the lead waits for its quote", async () => {
+    booking();
+    await missedCall();
+    expect(await text("Hi, I need a quote for a new furnace")).toMatch(/pick a visit time/i);
+    expect(lead().service_type).toBe("replacement");
+    await text("1");
+    expect(visits()).toHaveLength(1);
+    expect(visits()[0].kind).toBe("estimate");
+    expect(lead().status).toBe("qualified");
+  });
+  it("doesn't change a job the team already named", async () => {
+    booking();
+    await missedCall();
+    lead().service_type = "maintenance";
+    await text("I need a quote for a new furnace");
+    expect(lead().service_type).toBe("maintenance");
+  });
+});

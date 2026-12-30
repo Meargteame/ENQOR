@@ -6,7 +6,7 @@ Use only these on marketing pages. Source files: `src/lib/settings.ts`, `src/lib
 ## What it is
 Lead capture and follow-up for heating and cooling (HVAC) companies. Every enquiry (missed call, text,
 website form, manual entry) becomes a lead with a reply already sent, the team alerted, and a callback
-clock running. Runs in the browser (desktop and phone). Sign-in is by emailed magic link, no password.
+clock running. Runs in the browser (desktop and phone). Sign-in is by email and password, or an emailed link.
 
 ## Price (2026-12-22)
 - $299 a month for one location, $149 a month for each extra location, no setup fee, month to month.
@@ -37,6 +37,14 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   listed. Such a call still becomes a lead and alerts the team, each on its own, but nobody is texted.
 - **Warning when calls stop (Settings → Calls, default 3 working days, 0 = off):** if a business that has had calls gets
   none for that long, its Activity page says so and the people running ENQOR get one email. Checked once an hour.
+- **Blocked callers (2026-12-29):** "Block this caller" on a lead (More menu) closes that number's open leads as spam. From then on its
+  calls are refused without ringing and its texts make no lead, alert or answer; win-back and tune-up texts skip it. Someone with a booked
+  job or a visit coming up can't be blocked from the lead. Settings → Calls → Blocked callers lists, adds and unblocks numbers, and shows calls stopped
+  in the last 30 days: "Make it a lead" unblocks the number and adds the call. STOP is still recorded, and a text about gas or carbon monoxide gets through.
+- **Press a key (off by default, Settings → Calls):** callers with no lead or customer record, and hidden numbers, hear "To continue, press any key
+  on your phone" twice (about 15 seconds). A key lets the call go on as usual. Silence ends it and lists it under stopped calls. Hanging up counts as
+  a missed call: the text and alert follow in about 5 minutes. It stops recorded calls, not people selling by phone.
+- Not covered: automatic lists of known spam numbers (a paid lookup), and enquiries from the website form, booking page or email.
 - **Voicemail (R-3, on by default, Settings → Calls):** every missed caller hears the apology, then "Or leave a
   message after the beep." and can talk for up to 2 minutes. The recording and Twilio's transcript (American
   English, 3–119 s recordings) appear on the lead with a player; the team gets "Voicemail from … (24s): “…”
@@ -88,9 +96,14 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 
 ## Quotes
 - Each lead can have quotes with up to 3 priced options (e.g. Good / Better / Best), a valid-until date
-  (default 30 days, set per quote) and a status: draft, sent, accepted, declined, expired. The business sends
-  the quote itself as usual; ENQOR records it, tracks it and follows up. ENQOR does not send the quote
-  document and cannot tell whether the customer opened it.
+  (default 30 days, set per quote) and a status: draft, sent, accepted, declined, expired.
+- Quote page (2026-12-29): the team texts or emails a private link from the lead, and the customer reads the quote (options, exact
+  prices, a details text of up to 2,000 characters), picks an option, types their name and accepts, or says no with a reason. A yes books
+  the lead at that price; a no leaves the lead open for the team. Either way the team gets an alert. The lead shows when it was first opened.
+- Anyone with the link can answer it. Only the last quote sent on a lead can be accepted, and not after its valid-until date. Every
+  option needs a price before ENQOR sends it. 60 tries an hour per visitor. "Preview" shows the team the page without counting.
+- A business can still send quotes its own way and press "Mark as sent"; ENQOR then tracks it and follows up.
+- Not covered: attached files, a drawn signature, deposits or payment, tax lines, picking an install date online, or quotes made in other tools.
 - "They said yes" books the lead at the chosen option's price. "They said no" records why (price, went with
   someone else, timing, not a fit, stopped responding, other) and can close the lead as lost.
 - Sent quotes expire automatically on their date. A quote is flagged "Needs a nudge" when there's been no
@@ -115,6 +128,11 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   A returning customer gets a new lead but the same customer, so their history (enquiries, quotes, booked
   jobs, lifetime value), equipment and notes stay together.
 
+- **Import (2026-12-28, Customers → Import customers; owners and admins):** past customers from a CSV file, up to 20,000 at a time,
+  with a preview and editable column matching. Excel files must be saved as CSV first. Someone already in ENQOR (same phone or email)
+  only gets missing details filled in; nothing is overwritten. An import can be undone, except for customers who got in touch or were
+  edited since. **Importing contacts nobody.** A yes/no column for marketing texts is stored only when the person importing confirms it.
+
 ## Assignment
 - Any teammate can assign a lead to someone on the team (or unassign it). The assignee gets a
   "you've been assigned" alert, and from then on the reminders and customer replies for that lead go to
@@ -138,11 +156,15 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - The technician gets an alert. If the customer gave SMS consent, they can get a confirmation text (sent outside
   quiet hours) and a reminder the day before (only when the visit is more than 12 hours away). Moving a visit
   sends a new confirmation; cancelled or moved visits never send stale texts.
+- On the day of a visit, "On my way" on the Schedule or the lead texts the customer who is coming and roughly when (10, 20, 30, 45
+  or 60 minutes, or no time). A person sends it, so it goes straight away; tapping again sends an updated time. ENQOR doesn't
+  track the technician's location. Needs texting switched on, and isn't shown for someone who opted out. For the next 3 hours the
+  customer's replies also alert that technician.
 - Booking a visit on a new lead marks it contacted. Losing a lead cancels its upcoming visits.
 - A Schedule page lists visits by day, with past visits that still need an outcome (done / no one home /
   cancelled) at the top.
 
-## Booking by text (2026-12-22, Settings → Booking by text, off by default)
+## Booking by text (2026-12-22, Settings → Booking, off by default)
 - The missed-call text, and the open/closed text replies, gain "Reply BOOK to pick a visit time." when there's a free time.
   BOOK (or "can I schedule a visit") gets up to three open arrival windows, at most two on one day. A number books it,
   MORE shows other times, CHANGE moves a visit the customer booked. ENQOR then asks for a name and address if it has none.
@@ -172,6 +194,16 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - Not covered: the answers aren't sent on to Jobber or Housecall Pro (new leads go there 2 minutes after the call), and the
   questions are in English only.
 
+## Online booking page (2026-12-29, Settings → Booking, off by default)
+- A page with the business's open times (`/f/{key}/book`). Customers pick a day and window, then give name, mobile and address. The
+  hosted form and the "Text us" button link to it. Same times and limits as booking by text, so the two can't sell one place twice.
+- The visit is on the Schedule, the lead becomes Booked (Qualified for a quote visit) and the team gets one alert. No heat and no
+  cooling can book too, are told to call for help today, and keep the 10-minute callback clock.
+- Confirmation and reminder texts only with the box ticked. Without it, a confirmation by email when they gave one. The page always shows the time.
+- Gas or carbon monoxide gets the safety advice and no visit. A number that already has a visit is passed to the team.
+- At most 8 tries an hour per visitor and 20 bookings an hour per business.
+- Not covered: changing or cancelling online (they call), choosing a technician, deposits, or other calendars.
+
 ## Review requests (2026-12-22, Settings → Reviews, off by default)
 - When a visit is marked done, one message with the business's own review link, 3 hours later by default, outside quiet
   hours and never on a Sunday. By text with consent, otherwise by email, otherwise not at all. At most once per customer in
@@ -181,6 +213,51 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 ## Text us button (2026-12-22, Settings → Enquiry sources)
 - One line of code puts a "Text us" button on the business's website. It opens a short form (message, name, mobile, the
   same unticked consent box), and the lead and text reply work as for the hosted form. It sets no cookies.
+
+## Ad tracking (2026-12-28, Integrations → Ad tracking)
+- A business can give each ad its own phone number, picked from its own Twilio account (ENQOR doesn't buy numbers). Calls and texts
+  to it work like the main number: they ring the office (or, for a business that forwards its own number to ENQOR, the mobile set for
+  returned calls), missed ones are texted back, and texts are answered from the main number.
+- Enquiry-form links can carry campaign tags (utm_source, utm_medium, utm_campaign). Clicks from Google, Microsoft and Facebook ads
+  are recognised by the ID those sites add. The Text us button passes on the tags of the page a visitor landed on, kept for that tab only.
+- Each lead shows the first ad known for it. Someone who rang an ad number in the last 30 days and is added by hand counts for that ad.
+- Reports shows calls, leads, booked jobs and value per ad, and the ad cost per booked job when a monthly cost is entered.
+  **Not covered:** reading spend from Google or Facebook, sending conversions back to them, or a different number per website visitor.
+
+## Lead emails (2026-12-28, Integrations → Lead emails)
+- Each business gets a private email address. New-lead emails from Google Local Services, Angi / HomeAdvisor, Thumbtack, Yelp and
+  Facebook that are forwarded to it become leads with that site as the source. Emails from other senders become a lead only when they
+  name a phone number or email for the customer.
+- It reads the email, nothing else: **no direct connection to these sites**, and ENQOR can't answer inside them. When the email has the
+  site's reply button, the lead page links to it. Details the site leaves out of its email (often the phone number) aren't there.
+- Anything that doesn't look like a lead (invoices, reviews, tips) is set aside on the same page for 30 days, with a button to add it.
+- **Texting these customers automatically is off** until an owner or admin turns it on and confirms the customers agreed to texts.
+  The team is alerted either way. A customer email address in the lead gets the usual email acknowledgement.
+- The sites don't publish their email layouts, so reading goes by labels. **Not yet checked against real emails from these sites.**
+
+## Win-back texts (2026-12-28, Customers → Win-back texts)
+- An owner or admin writes one text to past customers: everyone who agreed, or those not served for 6, 12 or 24 months. Nothing goes
+  out until they start it, and they must confirm their Twilio registration covers marketing texts.
+- **Only customers with a recorded yes to marketing texts**, from an import or written down on the customer's page with how they agreed.
+  Left out: anyone who opted out, was in touch or served in the last 30 days, has a visit booked, or had a win-back text in the last
+  30 days. Checked again just before each text. The consent each text relied on is kept with it.
+- 25, 50, 100 or 200 a day, during opening hours, never before 9 am, after 8 pm or on a Sunday. One campaign at a time, with Pause and Stop.
+- Every text names the business and ends with "Reply STOP to opt out". STOP also removes their yes to marketing texts.
+- A reply becomes a lead that shows the text it answers. "No thanks" is counted and creates no lead.
+- Results: sent, replied, said no, opted out, and jobs booked within 30 days of the text, with their value.
+- ENQOR pauses a campaign by itself when texts stop getting through. **Not covered:** emails, a series of texts, or links to a booking page.
+  **Not yet sent through a real Twilio number.**
+
+## Maintenance plans (2026-12-29, Customers → Maintenance plans)
+- Record who is on a plan: name, price per year or month, tune-ups a year, next tune-up, renewal date. One plan per customer.
+- The page shows how many are on a plan, what the plans are worth a year, whose tune-up is due and not booked, and which renew within 30 days.
+- **One reminder per tune-up** (off by default), 7, 14 or 30 days before, in opening hours, never before 9 am, after 8 pm or on a Sunday.
+  By text only with a recorded yes to texts about the plan and no STOP; otherwise by email; otherwise the page says to call.
+  Not sent when the visit is booked, the customer was in touch in the last 7 days, the plan ran out, or the date is over 60 days past.
+- A reply to the text becomes a lead that shows the reminder it answers. "Not now" is noted on the plan and creates no lead.
+- "Book visit" opens a lead for the team without messaging the customer. Marking a Maintenance visit done moves the plan to its next tune-up.
+- "Renewed" adds a year. Customers on a plan are left out of win-back texts.
+- **Not covered:** taking payments, telling customers their plan is about to renew, or importing a list of plans. **Not yet sent through a real Twilio number.**
 
 ## Texts and forms
 - Inbound texts and website-form enquiries create leads. Each business has a hosted enquiry page
@@ -210,6 +287,28 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
 - Missed target → team reminder ("Not contacted yet (15 min): …"). **30 minutes** later → escalation.
 - "Claim" (I'll handle this lead) hands the lead to one person and stops reminders for everyone else.
 - Logging a call, texting from the lead, or changing status cancels pending checks/follow-ups.
+
+## Inbox
+- One list of every conversation from the last 30 days: missed calls, voicemails, texts, emails and form enquiries. "Needs a
+  reply" shows people who got in touch after the last thing your team did, longest wait first. Automatic replies don't count as an answer.
+- Texting back, logging a call, booking a visit, sending a quote or changing the status takes someone off it, and so does
+  "No reply needed". New messages appear by themselves within about 20 seconds.
+- Staff limited to their own leads only see those and unassigned ones.
+
+## Photos by text
+- Customers can text photos (or a short video) to the business number: the unit, its label, an error code. They show on the
+  lead inside the conversation, next to what was written. A photo with no words still makes a lead and alerts the team.
+- "Ask for a photo" on a lead writes the request for you; nothing is sent until you press Send.
+- A teammate who answers an alert text with a photo adds it to that lead. Customers don't see it.
+- Photos stay in the business's own Twilio account; only teammates who may see the lead can open them. Works on its own, no
+  setting. Twilio charges the business for each picture message it receives. ENQOR can't send photos.
+
+## Phone alerts and the app
+- ENQOR installs on a phone or computer like an app (Add to Home Screen, or "Install the app" in Settings → Team).
+- Each person can turn on alerts per device in Settings → Team and alerts. Everything the team is alerted about by text or
+  email then also shows on that device's lock screen, even when ENQOR is closed; tapping it opens the lead. Free, on top
+  of texts and emails, and off until someone turns it on. Works while texting is still waiting for approval.
+- iPhone and iPad need iOS 16.4 or later and ENQOR added to the Home Screen first. Signing out turns alerts off on that device.
 
 ## Follow-ups
 - New-lead sequence: one follow-up text **24 hours** later if nobody has reached them (only with SMS consent).
@@ -263,7 +362,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by emailed ma
   removed in the app.
 - Deleting a lead removes it with its messages, notes, visits and quotes. If it was the customer's only enquiry, their
   customer record and number go too. A number that opted out always stays on the opt-out list. Not covered: copies
-  already sent to a CRM, recordings in the business's Twilio account, and the name in the change history.
+  already sent to a CRM, recordings and photos in the business's Twilio account, and the name in the change history.
 - Invitations are limited: 20 a day per business, 30 per person, 3 to one address.
 - API keys (Integrations page, owners and admins): a server can send enquiries with a key instead of the
   form key. Keys are shown once, stored hashed, and can be revoked at once.

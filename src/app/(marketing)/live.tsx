@@ -3,7 +3,6 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { guessServiceType, renderTemplate } from "@/lib/workflows/rules";
-import { browserDb } from "@/lib/supabase/client";
 
 const COMPANY = "Northside Heating & Air";
 const T = DEFAULT_SETTINGS.templates;
@@ -699,14 +698,14 @@ export function Calculator() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sign-up: real magic-link sign-in                                    */
+/* Sign-up: hands the email to /login, which asks for a password       */
 /* ------------------------------------------------------------------ */
 export function SignupForm() {
   const [email, setEmail] = useState("");
-  const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [state, setState] = useState<"idle" | "sending" | "error">("idle");
   const [error, setError] = useState("");
 
-  async function submit(e: React.FormEvent) {
+  function submit(e: React.FormEvent) {
     e.preventDefault();
     // Landing-only deploy (no Supabase keys yet): say so instead of failing.
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
@@ -715,28 +714,9 @@ export function SignupForm() {
       return;
     }
     setState("sending");
-    const { error } = await browserDb().auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
-    });
-    if (error) {
-      setError(error.message);
-      setState("error");
-    } else setState("sent");
-  }
-
-  if (state === "sent") {
-    return (
-      <div className="hm-done" role="status">
-        <p className="hm-h3">Check your email</p>
-        <p>
-          We sent a sign-in link to <b>{email}</b>. Open it in this browser, then name your business and set your hours.
-        </p>
-        <button type="button" className="hm-textbtn" onClick={() => setState("idle")}>
-          Use a different email
-        </button>
-      </div>
-    );
+    // Not in the address bar: it's a personal detail.
+    window.sessionStorage.setItem("signup-email", email);
+    window.location.assign("/login?mode=signup");
   }
 
   return (
@@ -755,7 +735,7 @@ export function SignupForm() {
         onChange={(e) => setEmail(e.target.value)}
       />
       <button type="submit" className="sq-btn sq-btn-dark sq-btn-lg" disabled={state === "sending"}>
-        {state === "sending" ? "Sending…" : "Email me a sign-in link"}
+        {state === "sending" ? "Opening…" : "Create my account"}
       </button>
       {state === "error" ? (
         <p role="alert" className="hm-err">

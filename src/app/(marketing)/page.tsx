@@ -71,7 +71,7 @@ const FAQ: Array<[string, string]> = [
   ],
   [
     "Do I need to install anything?",
-    "No. ENQOR runs in the browser on a phone or a desk computer. Your team signs in with an emailed link, no password.",
+    "No. ENQOR runs in the browser on a phone or a desk computer. Your team signs in with an email and password, or an emailed link.",
   ],
 ];
 
@@ -519,7 +519,7 @@ export default function Home() {
             Set it up before the next cold snap
           </h2>
           <p className="hm-hero-sub" data-reveal style={d(80)}>
-            Enter your work email. We&apos;ll send a sign-in link, no password. Name your business and set your hours, and we&apos;ll help you register your number for texting.
+            Enter your work email and choose a password. Name your business and set your hours, and we&apos;ll help you register your number for texting.
           </p>
           <div className="hm-close-form" data-reveal style={d(140)}>
             <SignupForm />

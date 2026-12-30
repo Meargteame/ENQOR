@@ -41,6 +41,7 @@ import {
   eraseLead,
   handleInboundEmail,
   handleInboundSms,
+  isOptedOut,
   logContactAttempt,
   logEvent,
   recordCallStarted,
@@ -48,6 +49,7 @@ import {
   recordTextConsent,
   staffConsent,
   rescheduleTask,
+  loadLead,
   reassignAppointment,
   saveQuote,
   sendQuote,
@@ -57,13 +59,18 @@ import {
   sendManualSms,
   setAutomation,
 } from "@/lib/workflows/engine";
+import { checkCanSend, deliverQuote, type SendBy } from "@/lib/workflows/quote-page";
 import { runDueJobs } from "@/lib/workflows/runner";
+import { DEMO_MEDIA } from "@/lib/workflows/photos";
+import { blockLead, unblockNumber } from "@/lib/workflows/spam-calls";
+import { sendOnMyWay } from "@/lib/workflows/on-my-way";
+import { forgetPlanTexts } from "@/lib/workflows/plans";
 import { requestReviewNow } from "@/lib/workflows/reviews";
 import { withinRateLimit } from "@/lib/http/rate-limit";
 import { actorOf, diff, logAudit } from "@/lib/audit";
 import { assertCan, canSeeLead, PERMISSIONS, type Perms } from "@/lib/permissions";
 import { deliverSummary, renderWeeklySummary, weekStats } from "@/lib/workflows/summary";
-import { cleanEmailSender, cleanKeywords, normalizeEmail, normalizePhone, zonedInputToDate } from "@/lib/workflows/rules";
+import { cleanEmailSender, cleanKeywords, formatUsPhone, normalizeEmail, normalizePhone, zonedInputToDate } from "@/lib/workflows/rules";
 import { UserError } from "@/lib/errors";
 import { isOperator } from "@/lib/ops";
 
@@ -236,6 +243,13 @@ export async function sendSmsAction(leadId: string, formData: FormData) {
   revalidatePath(`/leads/${leadId}`);
 }
 
+/** Inbox: "thanks!" and the like need no answer. */
+export async function finishConversationAction(leadId: string) {
+  const { lead, user } = await requireLead(leadId);
+  await logEvent(lead, "conversation_done", {}, "user", user.id);
+  revalidatePath("/inbox");
+}
+
 export async function setAutomationAction(leadId: string, state: "active" | "paused") {
   const { lead, user } = await requireLead(leadId);
   await setAutomation(lead, state, user.id);
@@ -272,6 +286,23 @@ export async function undoConsentAction(leadId: string) {
   const { lead, user } = await requireLead(leadId);
   if (!staffConsent(lead.consent_source)) throw new UserError("The customer gave this consent themselves. If they don't want texts any more, ask them to reply STOP.");
   await clearTextConsent(lead, user.id, "undone");
+  revalidatePath(`/leads/${leadId}`);
+}
+
+/** Junk caller: block the number and close their open leads as spam. */
+export async function blockCallerAction(leadId: string) {
+  const { org, lead, user, membership } = await requireLead(leadId, { can: "closeLeads" });
+  const phone = await blockLead(org, lead, user.id);
+  await logAudit({ orgId: org.id, actor: actorOf(user, membership), action: "settings.changed", targetType: "settings", targetId: "blocked", summary: `Blocked ${formatUsPhone(phone)} from a lead` });
+  revalidatePath("/", "layout");
+}
+
+export async function unblockCallerAction(leadId: string) {
+  const { org, lead, user, membership } = await requireLead(leadId, { can: "closeLeads" });
+  if (lead.phone && (await unblockNumber(org.id, lead.phone))) {
+    await logEvent(lead, "number_unblocked", {}, "user", user.id);
+    await logAudit({ orgId: org.id, actor: actorOf(user, membership), action: "settings.changed", targetType: "settings", targetId: "blocked", summary: `Unblocked ${formatUsPhone(lead.phone)} from a lead` });
+  }
   revalidatePath(`/leads/${leadId}`);
 }
 
@@ -400,6 +431,7 @@ export async function saveBusinessSettings(formData: FormData) {
       mode: str(formData, "call_mode") === "forwarded" ? "forwarded" : "ring_office",
       voicemail: formData.get("voicemail") === "on",
       callbackRing: formData.get("callback_ring") === "on",
+      keyCheck: formData.get("key_check") === "on",
       callbackPhone,
       backupUrl,
       ownNumbers,
@@ -562,7 +594,8 @@ export async function inviteMember(formData: FormData) {
   }
   let inviteEmailFailed = false;
   const inviter = membership.full_name || me.email || "Your team";
-  const signIn = `${env.baseUrl()}/login?email=${encodeURIComponent(email)}`;
+  // A new account has no password yet, so the page opens on the emailed link.
+  const signIn = `${env.baseUrl()}/login?${invited ? "" : "mode=link&"}email=${encodeURIComponent(email)}`;
   await sendEmail({
     to: email,
     subject: invited ? `${inviter} invited you to join ${org.name} on ENQOR` : `${inviter} added you to ${org.name} on ENQOR`,
@@ -572,7 +605,7 @@ export async function inviteMember(formData: FormData) {
       invited
         ? `${inviter} invited you to join ${org.name} on ENQOR. Sign in to accept or decline:`
         : `${inviter} added you to ${org.name} on ENQOR, where the team sees new enquiries and missed calls and who's calling them back.`,
-      ...(invited ? [] : ["", "To sign in, open this page and ask for a sign-in link (there's no password):"]),
+      ...(invited ? [] : ["", "To sign in, open this page and ask for a sign-in link. You can set a password later with \"Forgot password?\":"]),
       signIn,
       "",
       "If you weren't expecting this, you can ignore this email.",
@@ -662,6 +695,7 @@ export async function simulateInboundSms(formData: FormData) {
     to: org.sms_number ?? "+15550000000",
     body: str(formData, "body") ?? "Hi, is anyone available today?",
     sid: `SIMSMS-${crypto.randomUUID()}`,
+    media: formData.get("photo") === "on" ? [DEMO_MEDIA] : [],
   });
   await runDueJobs();
   revalidatePath("/", "layout");
@@ -683,8 +717,11 @@ export async function saveCustomer(customerId: string, formData: FormData) {
     notes: str(formData, "notes"),
   };
   const { data: before } = await adminDb().from("customers").select("*").eq("id", customerId).eq("org_id", org.id).maybeSingle();
-  const { error } = await adminDb().from("customers").update(patch).eq("id", customerId).eq("org_id", org.id);
+  // A yes to marketing texts was given for the old number.
+  const forget = before?.marketing_ok_at && before.phone !== patch.phone ? { marketing_ok_at: null, marketing_ok_source: null } : {};
+  const { error } = await adminDb().from("customers").update({ ...patch, ...forget }).eq("id", customerId).eq("org_id", org.id);
   if (error) throw new Error(`Could not save customer: ${error.message}`);
+  if (before && before.phone !== patch.phone) await forgetPlanTexts(org.id, customerId);
   if (before) {
     const changes = diff(Object.fromEntries(Object.keys(patch).map((k) => [k, before[k]])), patch);
     if (Object.keys(changes).length) {
@@ -701,6 +738,35 @@ export async function saveCustomer(customerId: string, formData: FormData) {
   }
   revalidatePath(`/customers/${customerId}`);
   revalidatePath("/customers");
+}
+
+/** Records, or takes back, a customer's yes to marketing texts (win-back texts need one). */
+export async function setMarketingConsent(customerId: string, formData: FormData) {
+  const { org, user, membership } = await requireMember({ can: "editCustomers" });
+  const db = adminDb();
+  const { data: c } = await db.from("customers").select("*").eq("id", customerId).eq("org_id", org.id).maybeSingle();
+  if (!c || !("marketing_ok_at" in c)) throw new UserError("Customer not found.");
+  const how = str(formData, "how")?.slice(0, 200) ?? null;
+  const agree = !c.marketing_ok_at;
+  if (agree) {
+    if (!c.phone) throw new UserError("Add their phone number first.");
+    if (!how) throw new UserError("Write how they agreed, for example \"signed the service agreement, June 2025\".");
+    if (await isOptedOut(org.id, c.phone)) throw new UserError("They replied STOP. Only they can turn texts back on, by texting START.");
+  }
+  const who = membership.full_name || user.email || "a teammate";
+  const patch = agree ? { marketing_ok_at: new Date().toISOString(), marketing_ok_source: `${how} (recorded by ${who})` } : { marketing_ok_at: null, marketing_ok_source: null };
+  const { error } = await db.from("customers").update(patch).eq("id", customerId).eq("org_id", org.id);
+  if (error) throw new Error(`Could not save their answer: ${error.message}`);
+  await logAudit({
+    orgId: org.id,
+    actor: actorOf(user, membership),
+    action: "customer.updated",
+    targetType: "customer",
+    targetId: customerId,
+    summary: `${agree ? "Recorded a yes to marketing texts from" : "Removed the yes to marketing texts from"} ${c.name || "a customer"}`,
+    changes: { marketing_texts: [c.marketing_ok_source ?? null, patch.marketing_ok_source] },
+  });
+  revalidatePath(`/customers/${customerId}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -817,6 +883,16 @@ export async function reassignAppointmentAction(apptId: string, formData: FormDa
   await reassignAppointment(appt, str(formData, "tech"), user.id);
   kick();
   revalidateVisits(appt.lead_id);
+}
+
+/** "On my way": one text to the customer, on the day of the visit. */
+export async function onMyWayAction(apptId: string, eta: number | null) {
+  const { appt, user, org } = await requireAppt(apptId);
+  const lead = await loadLead(appt.lead_id);
+  if (!lead) throw new UserError("Visit not found");
+  await sendOnMyWay(org, lead, appt, eta, user.id);
+  revalidateVisits(appt.lead_id);
+  revalidatePath("/inbox");
 }
 
 /** "Ask for a review" on a booked lead (work that never had a visit on the Schedule, or to ask sooner). */
@@ -991,6 +1067,12 @@ async function requireQuote(leadId: string, quoteId: string) {
   return { ...ctx, quote: data as Quote };
 }
 
+/** Text or email from ENQOR, or null when the team sent the quote themselves. */
+const sendBy = (fd: FormData): SendBy | null => {
+  const v = fd.get("via");
+  return v === "sms" || v === "email" ? v : null;
+};
+
 function revalidateQuotes(leadId: string) {
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/quotes");
@@ -1000,25 +1082,36 @@ function revalidateQuotes(leadId: string) {
 /** New quote or edited draft. The submit button decides: intent=send marks it sent, intent=draft keeps it. */
 export async function saveQuoteAction(leadId: string, formData: FormData) {
   const { lead, user, org } = await requireLead(leadId);
+  const send = str(formData, "intent") === "send";
+  const via = send ? sendBy(formData) : null;
   const options: QuoteOption[] = [0, 1, 2].map((i) => ({
     label: str(formData, `opt_label_${i}`) ?? "",
     amount: num(formData, `opt_amount_${i}`),
     note: str(formData, `opt_note_${i}`),
   }));
-  await saveQuote(org, lead, user.id, {
+  if (via) checkCanSend(lead, options, via);
+  const saved = await saveQuote(org, lead, user.id, {
     quoteId: str(formData, "quote_id"),
     title: str(formData, "title") ?? "",
     options,
-    send: str(formData, "intent") === "send",
+    // ENQOR sends it: it counts as sent only once the message has gone. Until then it's a draft.
+    send: send && !via,
     validDays: num(formData, "valid_days"),
+    details: formData.has("details") ? str(formData, "details") : undefined,
   });
+  try {
+    if (via) await deliverQuote(org, leadId, saved.id, user.id, via, num(formData, "valid_days"));
+  } finally {
+    revalidateQuotes(leadId); // a failed send leaves the draft, ready to try again
+  }
   kick();
-  revalidateQuotes(leadId);
 }
 
 export async function sendQuoteAction(leadId: string, quoteId: string, formData: FormData) {
   const { lead, user, org, quote } = await requireQuote(leadId, quoteId);
-  await sendQuote(org, lead, quote, user.id, num(formData, "valid_days"));
+  const via = sendBy(formData);
+  if (via) await deliverQuote(org, leadId, quote.id, user.id, via, num(formData, "valid_days"));
+  else await sendQuote(org, lead, quote, user.id, num(formData, "valid_days"));
   kick();
   revalidateQuotes(leadId);
 }

@@ -21,7 +21,7 @@ const I = (d: React.ReactNode) => (
 
 // Values are the service_type codes the API accepts; no selection posts null.
 // Tile colour carries meaning: warm = heat, cool = cooling, neutral for everything else.
-const SERVICES: Service[] = [
+export const SERVICES: Service[] = [
   { value: "no_heat", title: "No heat", hint: "Furnace or heat pump not heating", tile: "bg-[#fde6d6] text-[#b4501b]", icon: I(<path d="M10 17.5c3 0 5-2 5-4.8 0-3.2-2.6-4.4-3.4-8.2-1.9 1.3-2.6 3.3-2.4 5-1-.4-1.8-1.4-2-2.6C5.8 8.4 5 10 5 12.7c0 2.8 2 4.8 5 4.8Z" />) },
   { value: "no_cool", title: "No cooling", hint: "AC not working", tile: "bg-[#dfeafd] text-[#1d4fc4]", icon: I(<path d="M10 2.5v15M3.5 6.25l13 7.5M3.5 13.75l13-7.5M8 3.8 10 5.5l2-1.7M8 16.2l2-1.7 2 1.7" />) },
   { value: "repair", title: "Repair", hint: "Noise, leak or something not right", tile: "bg-dusk text-ink", icon: I(<path d="M12.6 3.2a3.8 3.8 0 0 0-4.7 4.9L3.4 12.6a1.6 1.6 0 0 0 2.3 2.3l4.5-4.5a3.8 3.8 0 0 0 4.9-4.7l-2.3 2.3-2-.3-.3-2 2.1-2.5Z" />) },
@@ -30,9 +30,9 @@ const SERVICES: Service[] = [
   { value: "other", title: "Something else", hint: "Tell us below", tile: "bg-dusk text-ink", icon: I(<path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" />) },
 ];
 
-const big = "input h-12 text-[16px]";
+export const big = "input h-12 text-[16px]";
 
-function Legend({ children }: { children: React.ReactNode }) {
+export function Legend({ children }: { children: React.ReactNode }) {
   return (
     <legend className="mb-3 text-[17px] text-ink" style={{ fontWeight: 500 }}>
       {children}
@@ -40,7 +40,7 @@ function Legend({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Captcha({ siteKey }: { siteKey: string | null }) {
+export function Captcha({ siteKey }: { siteKey: string | null }) {
   if (!siteKey) return null;
   return (
     <>
@@ -51,7 +51,7 @@ function Captcha({ siteKey }: { siteKey: string | null }) {
 }
 
 /** The opt-in box. Its wording is stored with the lead, so it must stay the text carriers approved. */
-function Consent({ text }: { text: string }) {
+export function Consent({ text }: { text: string }) {
   return (
     <label className="flex cursor-pointer items-start gap-3 text-[13px] leading-5 text-muted">
       <input type="checkbox" name="sms_consent" className="mt-0.5 h-4 w-4 flex-none accent-black" />
