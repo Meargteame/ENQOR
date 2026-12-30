@@ -1,0 +1,41 @@
+/* The setup pages: layout from the owner's reference (Dec 2026), parts from the common design system.
+   Only what the system doesn't have lives here: the blurred picture and what floats on it. */
+.setup .su-time { height: 36px; width: 88px; padding-inline: 8px; font-size: 14px; }
+.setup .su-time::-webkit-calendar-picker-indicator { display: none; }
+.setup input[type="checkbox"] { accent-color: var(--color-action); }
+
+.setup .su-chip { display: inline-flex; flex: none; align-items: center; gap: 7px; height: 24px; padding-inline: 10px; border-radius: 999px; background: var(--color-raised); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.setup .su-chip i, .setup .su-pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-action); }
+.setup .su-chip i.ok, .setup .su-pill i.ok { background: var(--color-lime); }
+
+/* ---- the picture ---- */
+.setup .su-art { overflow: hidden; border-radius: 24px; background: var(--color-ground); isolation: isolate; }
+.setup .su-art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; transform-origin: 50% 0; transition: transform 1100ms cubic-bezier(0.22, 1, 0.36, 1), object-position 1100ms cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-mask-image: linear-gradient(transparent, #000 9%); mask-image: linear-gradient(transparent, #000 9%); }
+.setup .su-art::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(37 37 37 / 0.07); pointer-events: none; }
+.setup .su-grain { position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0.34; mix-blend-mode: soft-light;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.6 0 0 0 -.35'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E"); }
+/* The system's halftone (home.css .hm-dots): a fine and a coarse dot screen, each faded by its own mask,
+   so the dots seem to shrink as they fade. Blue on the light corner, white on the blue one. */
+.setup .su-dots { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.setup .su-dots::before, .setup .su-dots::after { content: ""; position: absolute; inset: 0; background-size: 8px 8px; -webkit-mask-image: var(--m); mask-image: var(--m); }
+.setup .su-dots::before { background-image: radial-gradient(circle, var(--dot) 1.1px, transparent 1.6px); }
+.setup .su-dots::after { background-image: radial-gradient(circle, var(--dot) 2.2px, transparent 2.8px); }
+.setup .su-dots-tr { --dot: rgb(30 80 210 / 0.3); }
+.setup .su-dots-tr::before { --m: radial-gradient(75% 48% at 100% 0%, #000 0%, transparent 85%); }
+.setup .su-dots-tr::after { --m: radial-gradient(42% 27% at 100% 0%, #000 0%, transparent 85%); }
+.setup .su-dots-bl { --dot: rgb(255 255 255 / 0.5); }
+.setup .su-dots-bl::before { --m: radial-gradient(110% 58% at 0% 100%, #000 0%, transparent 88%); }
+.setup .su-dots-bl::after { --m: radial-gradient(70% 36% at 0% 92%, #000 0%, transparent 88%); }
+.setup .su-pill { display: inline-flex; align-items: center; gap: 9px; height: 34px; padding-inline: 15px; border-radius: 999px; background: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 22px -8px rgb(10 44 138 / 0.4); }
+.setup .su-float { border-radius: 20px; background: #fff; padding: 18px; box-shadow: 0 22px 44px -18px rgb(10 44 138 / 0.5); }
+.setup .su-lines { border: 1px solid var(--color-line); border-radius: 12px; }
+.setup .su-lines > * + * { border-top: 1px solid var(--color-line); }
+
+.setup .su-in { animation: su-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.setup .su-in-2 { animation-delay: 90ms; }
+@keyframes su-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) {
+  .setup .su-in { animation: none; }
+  .setup .su-art > img { transition: none; }
+}

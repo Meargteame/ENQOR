@@ -152,12 +152,12 @@ Each business uses **its own** Twilio account and connects it to ENQOR in one st
 
 ## 7. Set up the first customer
 
-1. Sign in at `/login` with your own email (the one in `OPS_ADMIN_EMAILS`). On `/onboarding`, create the customer's business; you become its owner.
+1. Sign in at `/login` with your own email (the one in `OPS_ADMIN_EMAILS`). On `/onboarding`, go through the six setup steps for the customer's business; you become its owner. (Already have a business open? Use **Create a company** in the menu at the top left.) What's left shows as **Finish setup** on the Leads page.
 2. **Integrations → Twilio → Connect** (step 6.2), then **Settings → Business:** enter the office phone that calls should ring. In **Settings → Calls**:
    - **Mobile to ring** (keep-your-number mode): enter the customer's mobile. Left empty it rings the *owner's* mobile from Team, and until you hand over ownership that is you.
    - **Your other phone lines:** list the customer's other numbers, so a forwarded call that shows one of them isn't texted.
    - **Backup if ENQOR can't be reached:** in the customer's Twilio, create a TwiML Bin with the text shown there, paste its address and save. Then check the number in Twilio shows it under "Primary handler fails". Businesses connected before this existed: do the same.
-3. **Settings → Team:** add the customer as **Admin**. They get an email with a link to `/login`, where they ask for a sign-in link. They can set a password with **Forgot password?**.
+3. **Settings → Team:** add the customer as **Admin**. They get an email with a link to `/login`, where they ask for a sign-in link and then press **Join**. Until they do, they aren't on the team and get no alerts. They can set a password with **Forgot password?**.
 4. **Public sign-up: kept ON (owner decision, 2026-12-19).** Anyone can create an account and a business. To close it later: Supabase → **Authentication → Sign In / Providers → "Allow new users to sign up"** → off (team members added in Settings still get in).
 5. Send a test enquiry from the business's form (`/f/<key>`, shown in Settings) and check it appears.
 6. Once A2P is approved: call the Twilio number from a mobile that isn't in Team, don't answer at the office, and check the text-back arrives. In keep-your-number mode, call the main number instead, check that the lead shows the number you called from (if its history says "the phone system showed one of your own numbers", ask the phone company to pass the caller's number on), then ring the texting number back and check the mobile rings and 1 connects you. (Texts from a number in Team are saved as team notes, not customers.)

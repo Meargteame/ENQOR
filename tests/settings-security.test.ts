@@ -105,7 +105,9 @@ describe("team invites (FIX-LIST G-3)", () => {
     const { inviteMember } = await import("@/app/(app)/actions");
     await inviteMember(fd);
     expect(created).toEqual(["luis@riverahvac.com"]);
-    expect(db.rows("memberships")).toEqual([expect.objectContaining({ org_id: ORG, user_id: "u-new", role: "staff", email: "luis@riverahvac.com" })]);
+    // They choose to join, or start their own company, when they sign in: nobody is put on a team unasked.
+    expect(db.rows("memberships")).toEqual([]);
+    expect(db.rows("invitations")).toEqual([expect.objectContaining({ org_id: ORG, role: "staff", email: "luis@riverahvac.com", full_name: "Luis Gomez" })]);
     expect(sentEmails[0]).toMatchObject({ to: "luis@riverahvac.com" });
     expect(sentEmails[0].text).toContain("/login?mode=link&email=luis%40riverahvac.com");
   });
