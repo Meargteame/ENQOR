@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { planOf } from "@/lib/offer";
+import { PlanForm } from "../_components/plan-form";
 import { notFound } from "next/navigation";
 import { businessDetail, requireOperator } from "@/lib/ops";
 import { PageHeader, StatTiles } from "@/components/ui";
@@ -132,6 +134,10 @@ export default async function OpsBusiness({ params }: { params: Promise<{ orgId:
                 <dd className={d.integrations.apiKeys ? "text-ink" : "text-faint"}>{d.integrations.apiKeys ? `${d.integrations.apiKeys} active` : "None"}</dd>
               </div>
             </dl>
+          </Section>
+
+          <Section title="Plan" aside={planOf(d.plan)?.name ?? "No plan: every feature on"}>
+            <PlanForm orgId={d.org.id} plan={d.plan} />
           </Section>
 
           <Section title="AI call answering" aside={d.aiAnswering.enabled ? `On, ${plural(d.aiAnswering.calls30, "call")} in 30 days` : "Off"}>

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { LockedNote } from "@/components/locked";
+import { hasFeature } from "@/lib/plan-gates";
 import type { Metadata } from "next";
 import { Select } from "@/components/select";
 import { requireMember } from "@/lib/auth";
@@ -462,6 +464,7 @@ export default async function SettingsPage() {
 
           {isAdmin ? (
             <Section id="sequences" title="Follow-ups" note="Automatic messages to customers who haven't been reached, or haven't answered a quote. Times count from the start; quiet hours and the daily text limit still apply.">
+              {hasFeature(org, "followups") ? null : <div className="mb-3"><LockedNote feature="followups" /></div>}
               <form action={saveSequences}>
                 <Panel footer={<Footer note="New steps apply to leads that come in after you save."><SubmitButton>Save follow-ups</SubmitButton></Footer>}>
                   <div className="divide-y divide-line">
@@ -527,7 +530,8 @@ export default async function SettingsPage() {
 
           {isAdmin ? (
             <Section id="booking" title="Booking" note="Customers pick one of your open times themselves, by text or on your booking page. The visit goes on your Schedule and your team is alerted, day or night.">
-              <form action={saveBooking}>
+              {hasFeature(org, "booking") ? (
+<form action={saveBooking}>
                 <Panel footer={<Footer note="Customers see the change right away."><SubmitButton>Save booking</SubmitButton></Footer>}>
                   <div className="divide-y divide-line">
                     <div className="px-5 py-4">
@@ -580,12 +584,14 @@ export default async function SettingsPage() {
                   </div>
                 </Panel>
               </form>
+) : <LockedNote feature="booking" />}
             </Section>
           ) : null}
 
           {isAdmin ? (
             <Section id="reviews" title="Reviews" note="When a visit is marked done, the customer gets one message with your review link. Repeat customers are asked at most once in six months.">
-              <form action={saveReviews}>
+              {hasFeature(org, "reviews") ? (
+<form action={saveReviews}>
                 <Panel footer={<Footer><SubmitButton>Save reviews</SubmitButton></Footer>}>
                   <div className="divide-y divide-line">
                     <div className="px-5 py-4">
@@ -605,6 +611,7 @@ export default async function SettingsPage() {
                   </div>
                 </Panel>
               </form>
+) : <LockedNote feature="reviews" />}
             </Section>
           ) : null}
 
@@ -639,11 +646,13 @@ export default async function SettingsPage() {
               <form action={saveEscalation}>
                 <Panel footer={<Footer><SubmitButton>Save on call &amp; escalation</SubmitButton></Footer>}>
                   <div className="divide-y divide-line">
+                    {hasFeature(org, "onCallSchedule") ? (
                     <OnCallSchedule
                       initial={s.onCall}
                       tonight={onCallDay(new Date(), org.timezone) as "mon"}
                       people={[{ value: "", label: "Nobody", icon: <AssigneeAvatar person={null} size={20} showEmpty /> }, ...personOptions]}
                     />
+                    ) : <div className="px-5 py-4"><LockedNote feature="onCallSchedule" /></div>}
                     <EscalationLadder initial={s.escalation} targets={escTargets} targetMinutes={s.slaMinutes} />
                   </div>
                 </Panel>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { hasFeature } from "@/lib/plan-gates";
 import type { Metadata } from "next";
 import { staffConsent } from "@/lib/workflows/engine";
 import { notFound } from "next/navigation";
@@ -111,7 +112,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const { data: quoteRows } = await db.from("quotes").select("*").eq("lead_id", lead.id).order("created_at", { ascending: true });
   const quotes = (quoteRows ?? []) as Quote[];
   // Where ENQOR can send a quote's link. Null until the quote pages migration has run.
-  const quoteRoutes = (await quotePagesReady(org.id))
+  const quoteRoutes = hasFeature(org, "quotePages") && (await quotePagesReady(org.id))
     ? {
         sms: lead.phone && lead.automation !== "stopped" && settings.texting.live ? fmtPhone(lead.phone) : null,
         smsWhy: !lead.phone ? null : lead.automation === "stopped" ? "They opted out of texts." : !settings.texting.live ? "Texting isn’t approved for your number yet." : null,
@@ -448,7 +449,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               ))}
             </ul>
           ) : null}
-          {showReview ? (
+          {showReview && hasFeature(org, "reviews") ? (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 text-[14px]">
               <span className="text-muted">
                 {reviewAsked
@@ -464,7 +465,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               ) : null}
             </div>
           ) : null}
-          {lead.status !== "lost" ? (
+          {lead.status !== "lost" && hasFeature(org, "schedule") ? (
             <details key={`book-${appts.length}`} className="group border-t border-line">
               <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-[14px] text-ink hover:bg-paper [&::-webkit-details-marker]:hidden" style={{ fontWeight: 500 }}>
                 <span aria-hidden className="grid h-6 w-6 place-items-center rounded-full bg-[#d9f1ef] text-[#0f6e66]">

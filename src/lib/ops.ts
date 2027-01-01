@@ -6,6 +6,8 @@
  * after that check. Customer contact details never reach the console: it shows counts, and any
  * error text is passed through `redactContact` first.
  */
+import { planIdOf } from "@/lib/plan-gates";
+import type { PlanId } from "@/lib/offer";
 import "server-only";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
@@ -106,6 +108,8 @@ export async function listBusinesses(q = ""): Promise<{ rows: BusinessRow[]; tot
 export type BusinessDetail = {
   org: { id: string; name: string; created_at: string; timezone: string; automation_paused: boolean; has_number: boolean };
   aiAnswering: AiAnsweringSettings & { calls30: number };
+  /** The paid plan, or null when none is set (every feature on). */
+  plan: PlanId | null;
   team: Array<{ name: string | null; email: string | null; role: string; joined: string }>;
   leads: { last30: number; booked30: number; total: number };
   alerts: Array<{ kind: string; count: number }>;
@@ -168,6 +172,7 @@ export async function businessDetail(orgId: string, now = new Date()): Promise<B
       has_number: Boolean(o.sms_number),
     },
     aiAnswering: { ...resolveSettings(o.settings as Partial<OrgSettings>).aiAnswering, calls30: aiCalls.count ?? 0 },
+    plan: planIdOf(o.settings as Partial<OrgSettings>),
     team: ((team.data ?? []) as Row[]).map((m) => ({
       name: (m.full_name as string) ?? null,
       email: (m.email as string) ?? null,
@@ -218,7 +223,7 @@ export async function webhookQueue(now = new Date()) {
 // ---------------------------------------------------------------------------
 // Log of operator actions
 // ---------------------------------------------------------------------------
-export type OpsAction = "secrets.reencrypted" | "error.resolved" | "ai_answering.changed";
+export type OpsAction = "secrets.reencrypted" | "error.resolved" | "ai_answering.changed" | "plan.changed";
 
 export type OpsLogEntry = {
   id: number;

@@ -1,4 +1,5 @@
 import "server-only";
+import { assertFeature } from "@/lib/plan-gates";
 import { UserError } from "@/lib/errors";
 import { adminDb } from "@/lib/supabase/admin";
 import { must } from "@/lib/supabase/must";
@@ -29,6 +30,7 @@ export async function onTheWay(orgId: string, appts: Pick<Appointment, "id" | "l
  * happening now, so it goes out straight away like any text they'd type: no queue and no quiet hours.
  */
 export async function sendOnMyWay(org: Organization, lead: Lead, appt: Appointment, eta: number | null, userId: string) {
+  assertFeature(org, "schedule");
   if (appt.status !== "scheduled") throw new UserError("This visit is already closed.");
   if (!isVisitToday(appt, new Date(), org.timezone)) throw new UserError("You can send this on the day of the visit.");
   const last = (await onTheWay(org.id, [appt])).get(appt.id);

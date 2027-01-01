@@ -1,4 +1,5 @@
 import "server-only";
+import { assertFeature } from "@/lib/plan-gates";
 import { adNumbers } from "@/lib/ad-sources";
 import { isSimulated } from "@/lib/env";
 import { UserError } from "@/lib/errors";
@@ -49,6 +50,7 @@ export function adCost(raw: unknown): number | null {
 
 /** Makes a number an ad number. Its calls and texts must reach ENQOR first, so nothing is saved if Twilio refuses. */
 export async function addAdNumber(org: Organization, input: { numberSid: string | null; phone: string | null; name: unknown; cost: unknown }, opts: { email: string | null | undefined; setWebhooks: boolean }): Promise<string> {
+  assertFeature(org, "adTracking");
   const name = adName(input.name);
   const monthly_cost = adCost(input.cost);
   const existing = await adNumbers(org.id);

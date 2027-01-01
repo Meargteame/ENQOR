@@ -1,3 +1,5 @@
+import type { PlanId } from "@/lib/offer";
+import { planIdOf, settingsHas, type Feature } from "@/lib/plan-gates";
 /**
  * Per-client configuration. Stored as JSON on organizations.settings and
  * merged over these defaults, so a new client works with zero setup and
@@ -110,6 +112,8 @@ export interface SetupState {
 }
 
 export interface OrgSettings {
+  /** The paid plan, set by the people running ENQOR. Missing = no plan set, every feature on (src/lib/plan-gates.ts). */
+  plan?: PlanId;
   profile?: CompanyProfile;
   setup?: SetupState;
   businessHours: Record<Day, Window[]>;
@@ -324,6 +328,28 @@ export const DEFAULT_SETTINGS: OrgSettings = {
 };
 
 export function resolveSettings(stored: Partial<OrgSettings> | null | undefined): OrgSettings {
+  return withinPlan(mergeSettings(stored));
+}
+
+/**
+ * What the plan doesn't include is off, whatever is stored, so every reader (pages, the job runner, the
+ * webhooks) sees the same thing. The stored choices are kept, and come back when the plan moves up.
+ */
+function withinPlan(s: OrgSettings): OrgSettings {
+  if (!planIdOf(s)) return s;
+  const has = (f: Feature) => settingsHas(s, f);
+  return {
+    ...s,
+    sequences: has("followups") ? s.sequences : { newLead: { ...s.sequences.newLead, enabled: false }, quoteSent: { ...s.sequences.quoteSent, enabled: false } },
+    booking: has("booking") ? s.booking : { ...s.booking, enabled: false, online: false },
+    reviews: has("reviews") ? s.reviews : { ...s.reviews, enabled: false },
+    onCall: has("onCallSchedule") ? s.onCall : { ...s.onCall, useSchedule: false },
+    plans: has("maintenancePlans") ? s.plans : { ...s.plans, remind: false },
+  };
+}
+
+/** The stored choices over the defaults, before the plan switches anything off. For saving, not for deciding. */
+export function mergeSettings(stored: Partial<OrgSettings> | null | undefined): OrgSettings {
   const s = stored ?? {};
   return {
     ...DEFAULT_SETTINGS,

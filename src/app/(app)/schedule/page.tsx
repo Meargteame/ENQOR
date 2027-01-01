@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { LockedPage } from "@/components/locked";
+import { hasFeature } from "@/lib/plan-gates";
 import type { Metadata } from "next";
 import { requireMember } from "@/lib/auth";
 import { canSeeLead } from "@/lib/permissions";
@@ -22,6 +24,7 @@ const TileIcon = ({ d }: { d: string }) => (
 
 export default async function SchedulePage({ searchParams }: { searchParams: Promise<{ who?: string }> }) {
   const { org, user, perms } = await requireMember();
+  if (!hasFeature(org, "schedule")) return <LockedPage title="Schedule" feature="schedule" />;
   const { who: whoParam } = await searchParams;
   const who = whoParam === "mine" ? "mine" : "all";
   const db = adminDb();

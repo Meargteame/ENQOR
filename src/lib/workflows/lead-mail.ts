@@ -1,4 +1,5 @@
 import "server-only";
+import { assertFeature, hasFeature } from "@/lib/plan-gates";
 import { randomInt } from "node:crypto";
 import { adNumbers } from "@/lib/ad-sources";
 import { UserError } from "@/lib/errors";
@@ -64,6 +65,8 @@ async function read(org: Organization, mail: { from: string; subject: string | n
 /** An email arrived at a business's lead address. Fails loudly, so the provider sends it again. */
 export async function handleLeadMail(box: Mailbox, mail: InboundMail): Promise<{ outcome: LeadMail["outcome"]; lead: Lead | null; duplicate: boolean }> {
   const org = await loadOrg(box.org_id);
+  // Not on their plan any more: accepted, so the provider stops sending it, and left alone.
+  if (!hasFeature(org, "leadEmails")) return { outcome: "aside", lead: null, duplicate: false };
   const db = adminDb();
   const r = await read(org, mail);
   const row = { org_id: org.id, provider_id: mail.messageId.slice(0, 500), site: r.site, sender: r.sender, subject: r.subject, body: r.text, link: r.link, code: r.code };
@@ -135,6 +138,7 @@ const oneMail = async (orgId: string, id: string) => must(await adminDb().from("
 
 /** Someone looked at an email ENQOR set aside and says it is a lead. */
 export async function makeLead(org: Organization, id: string): Promise<Lead> {
+  assertFeature(org, "leadEmails");
   const mail = await oneMail(org.id, id);
   const box = await mailboxOf(org.id);
   if (!mail || !box) throw new UserError("That email isn't here any more.");

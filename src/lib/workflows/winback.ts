@@ -5,6 +5,7 @@
  * their text goes: consent on file, not opted out, not in touch in the last 30 days, no visit coming up.
  * If a text's fate is unknown it is never sent again: a missing offer beats a doubled one.
  */
+import { assertFeature, hasFeature } from "@/lib/plan-gates";
 import "server-only";
 import { UserError } from "@/lib/errors";
 import { ProviderError, sendSms } from "@/lib/integrations/sms";
@@ -149,6 +150,7 @@ export function notServedFor(people: Audience["people"], months: number, now = n
 // Starting and stopping
 // ---------------------------------------------------------------------------
 export async function startCampaign(org: Organization, by: { id: string; name: string }, input: { name: string; body: string; months: number; perDay: number; registered: boolean }): Promise<{ id: string; total: number }> {
+  assertFeature(org, "winback");
   const db = adminDb();
   const body = input.body.trim();
   const problem = bodyProblem(body);
@@ -232,7 +234,7 @@ async function sendSome(c: Campaign, until: number): Promise<number> {
 
   const org = await loadOrg(c.org_id);
   const settings = settingsOf(org);
-  if (org.automation_paused || !settings.texting.live || !mayTextNow(now, org.timezone, settings)) return 0;
+  if (org.automation_paused || !hasFeature(org, "winback") || !settings.texting.live || !mayTextNow(now, org.timezone, settings)) return 0;
 
   const last = must(await db.from("winback_texts").select("sent_at").eq("campaign_id", c.id).gte("sent_at", ago(1)).order("sent_at", { ascending: false }).limit(c.per_day), "today's texts") as Array<{ sent_at: string }> | null;
   const today = (last ?? []).filter((t) => sameDay(new Date(t.sent_at), now, org.timezone)).length;

@@ -1,5 +1,6 @@
 "use server";
 /** Settings → Questions by text, Booking and Reviews. */
+import { assertFeature } from "@/lib/plan-gates";
 import { revalidatePath } from "next/cache";
 import { requireMember } from "@/lib/auth";
 import { actorOf, diff, logAudit } from "@/lib/audit";
@@ -51,6 +52,7 @@ export async function saveIntake(formData: FormData) {
 
 export async function saveBooking(formData: FormData) {
   const ctx = await requireMember({ admin: true });
+  assertFeature(ctx.org, "booking");
   const now = resolveSettings(ctx.org.settings).booking;
   const enabled = formData.get("booking_on") === "on";
   const online = formData.get("booking_online") === "on";
@@ -83,6 +85,7 @@ export async function saveBooking(formData: FormData) {
 
 export async function saveReviews(formData: FormData) {
   const ctx = await requireMember({ admin: true });
+  assertFeature(ctx.org, "reviews");
   const now = resolveSettings(ctx.org.settings).reviews;
   const enabled = formData.get("reviews_on") === "on";
   const url = String(formData.get("reviews_url") ?? "").trim() || null;

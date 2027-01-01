@@ -1,4 +1,5 @@
 import "server-only";
+import { teamLimitOf } from "@/lib/plan-gates";
 import { actorOf, logAudit } from "@/lib/audit";
 import { env } from "@/lib/env";
 import { UserError } from "@/lib/errors";
@@ -40,6 +41,22 @@ async function limitInvitations(orgId: string, by: { id: string; email?: string 
   }
 }
 
+/**
+ * Starter allows a few people: members plus open invitations, not counting `email` (a re-sent invitation).
+ * Throws in words the owner can act on when the team is full.
+ */
+export async function assertTeamRoom(org: Organization, email: string | null, countInvites = true) {
+  const limit = teamLimitOf(org);
+  if (limit === null) return;
+  const db = adminDb();
+  const [{ count: members }, invites] = await Promise.all([
+    db.from("memberships").select("user_id", { count: "exact", head: true }).eq("org_id", org.id),
+    countInvites ? db.from("invitations").select("email").eq("org_id", org.id) : Promise.resolve({ data: [] as Array<{ email: string }> }),
+  ]);
+  const open = (invites.data ?? []).filter((i) => i.email !== email).length;
+  if ((members ?? 0) + open >= limit) throw new UserError(`Your plan has room for ${limit} people, and your team is full. Remove someone, or ask us to move you to Growth for your whole team.`);
+}
+
 type By = { org: Organization; user: { id: string; email?: string | null }; membership: Pick<Membership, "full_name"> };
 
 /** Invites someone to the business by email. The caller has checked that `by` is an owner or admin. */
@@ -50,6 +67,7 @@ export async function inviteTeammate(by: By, to: { email: string; role: "admin" 
   const email = to.email.trim().toLowerCase();
   const admin = adminDb();
   if (!normalizeEmail(email)) throw new UserError(`"${to.email}" doesn't look like an email address.`);
+  await assertTeamRoom(org, email);
   // Reuse an existing account (e.g. agency staff on several clients) or create one.
   //
   // We don't use Supabase's own invite email: its link can't complete the secure sign-in flow

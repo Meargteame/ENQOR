@@ -1,4 +1,5 @@
 "use server";
+import { assertFeature } from "@/lib/plan-gates";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
@@ -165,6 +166,7 @@ export async function saveCredentialsAction(_prev: CredState, fd: FormData): Pro
   try {
     const { org, user } = await requireMember({ admin: true });
     const provider = String(fd.get("provider") ?? "");
+    if (provider === "housecallpro" || provider === "jobber") assertFeature(org, "fieldCrm");
     await saveCredentials(org.id, provider, Object.fromEntries(fd.entries()), user.id);
     revalidatePath("/integrations", "layout");
     return { ok: true, text: "Saved. Test the connection to check the details.", at: Date.now() };
