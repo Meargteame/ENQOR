@@ -33,7 +33,8 @@ describe("legal pages: wording carriers and customers rely on", () => {
 
   it("SMS terms say there is no marketing and that agreeing is not a condition of purchase", () => {
     const t = text(SMS_TERMS);
-    expect(t).toMatch(/do not send marketing or promotional texts/);
+    expect(t).toMatch(/only if you agreed to marketing texts from it\. Reply STOP to end them/);
+    expect(t).toMatch(/Otherwise we do not send marketing or promotional texts/);
     expect(t).toMatch(/not a condition of buying anything/);
   });
 
@@ -41,6 +42,7 @@ describe("legal pages: wording carriers and customers rely on", () => {
     const t = text(TERMS);
     expect(t).toMatch(/honour opt-outs/);
     expect(t).toMatch(/not use ENQOR for marketing blasts/);
+    expect(t).toMatch(/own customers who agreed to them in writing/);
     expect(t).toMatch(/only way to take emergency calls/);
   });
 

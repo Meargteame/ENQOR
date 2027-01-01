@@ -29,7 +29,7 @@ Text messages are regulated (in the US, for example, by the TCPA, carrier rules 
 You agree that:
 - **You have the right to contact the people ENQOR texts or emails for you.** ENQOR's defaults only text people who contacted you or gave consent on your form, but you control the wording, timing and settings.
 - **You'll complete and keep current any registration your messaging provider requires** (e.g. A2P 10DLC brand and campaign).
-- **You won't use ENQOR for marketing blasts, purchased lists, or anyone who hasn't contacted you.**
+- **You won't use ENQOR for marketing blasts, purchased lists, or anyone who hasn't contacted you.** The one exception: marketing texts to your own customers who agreed to them in writing. Keep proof of that agreement.
 - **You'll honour opt-outs.** ENQOR stops automatic texts when someone replies STOP. Don't re-add them manually without fresh consent.
 - **You'll respect quiet hours and any local rules** that apply to you.
 

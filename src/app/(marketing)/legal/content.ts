@@ -199,7 +199,7 @@ export const TERMS: LegalDoc = {
         ul(
           "You have the right to contact the people ENQOR texts or emails for you. ENQOR's defaults only text people who contacted you or who agreed on your form, but you control the wording, timing and settings.",
           "You will complete and keep up to date any registration your messaging provider requires.",
-          "You will not use ENQOR for marketing blasts, bought lists, or anyone who has not contacted you.",
+          "You will not use ENQOR for marketing blasts, bought lists, or anyone who has not contacted you. The one exception: marketing texts to your own customers who agreed to them in writing. Keep proof of that agreement.",
           "You will honour opt-outs. ENQOR stops automatic texts when someone replies STOP. Do not add them back without their fresh consent.",
           "You will respect quiet hours and any local rules that apply to you.",
         ),
@@ -322,7 +322,7 @@ export const SMS_TERMS: LegalDoc = {
           "Visit times you can pick by replying with a number, if the business offers that, and a reminder of the visit you picked.",
           "After a finished visit, at most one message asking how it went, with a link to the business's own review page, if the business uses that.",
         ),
-        p("We do not send marketing or promotional texts, and we do not text people who have not contacted the business or agreed on a form."),
+        p("A business may send you an occasional offer or reminder, only if you agreed to marketing texts from it. Reply STOP to end them. Otherwise we do not send marketing or promotional texts, and we never text people who have not contacted the business or agreed on a form."),
       ],
     },
     {
