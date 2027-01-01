@@ -265,12 +265,18 @@ export default function Home() {
               See how it works
             </a>
           </div>
-          <div className="hm-in hm-ps-wrap" style={d(480)}>
-            <ProcessScene />
-          </div>
         </div>
         <div className="hm-scene" aria-hidden>
           <HvacScene />
+        </div>
+      </section>
+
+      {/* What happens on one missed call ---------------------------------- */}
+      <section className="hm-ps-sec" aria-label="What happens when a call is missed">
+        <div className="hm-frame hm-ps-frame">
+          <div className="hm-ps-wrap" data-reveal>
+            <ProcessScene />
+          </div>
         </div>
       </section>
 

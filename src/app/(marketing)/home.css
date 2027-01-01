@@ -543,10 +543,17 @@
 .lp .hm-stack { margin: 8px auto clamp(40px, 5vw, 72px); max-width: 880px; }
 .lp .hm-close-card { position: relative; width: 100%; margin-bottom: 26px; text-align: left; }
 /* The engraved street along the bottom of the hero (hvac-scene.tsx), behind the phones. */
+.lp .hm-hero { display: flex; flex-direction: column; height: calc(100svh - 64px); min-height: 560px; }
 .lp .hm-scene {
-  position: relative; z-index: 0; height: clamp(240px, 30vw, 460px); margin-top: clamp(-64px, -4vw, -32px); pointer-events: none;
+  position: relative; z-index: 0; flex: 1 1 0; min-height: 150px; margin-top: -8px; pointer-events: none;
   color: var(--accent); --hv-ground: var(--ground); --hv-glass: #e3eafc;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%); mask-image: linear-gradient(to bottom, transparent 0%, #000 18%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%); mask-image: linear-gradient(to bottom, transparent 0%, #000 16%);
 }
+.lp .hm-ps-sec { padding: clamp(40px, 5vw, 72px) 0 0; }
+.lp .hm-ps-frame { display: flex; justify-content: center; }
 .lp .hv { display: block; width: 100%; height: 100%; }
 .lp .hm-hero-in { position: relative; z-index: 1; }
+.lp .hm-hero-in { flex: none; padding-top: clamp(28px, 5svh, 72px); padding-bottom: clamp(8px, 1.5svh, 20px); }
+.lp .hm-hero .hm-h1 { font-size: clamp(44px, min(6.2vw, 10svh), 92px); }
+.lp .hm-hero .hm-hero-sub { margin-top: clamp(14px, 2.6svh, 28px); }
+.lp .hm-hero .hm-hero-cta { margin-top: clamp(18px, 3.4svh, 40px); }
