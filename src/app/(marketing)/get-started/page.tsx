@@ -22,7 +22,7 @@ const MARK = [
 const FIELD = Array.from({ length: 24 * 14 }, (_, i) => {
   const n = Math.sin(i * 12.9898) * 43758.5453;
   const r = n - Math.floor(n);
-  return r > 0.93 ? 0.9 : r > 0.75 ? 0.45 : r > 0.4 ? 0.22 : 0.1;
+  return r > 0.96 ? -1 : r > 0.85 ? 0.35 : r > 0.55 ? 0.16 : 0.07;
 });
 
 const WHY: Array<{ tone: string; title: string; text: string }> = [
@@ -51,7 +51,7 @@ export default function GetStartedPage() {
         <div className="gs-side">
           <div className="gs-pix" aria-hidden>
             {FIELD.map((o, i) => (
-              <i key={i} style={{ opacity: o }} />
+              <i key={i} className={o < 0 ? "lit" : undefined} style={o < 0 ? undefined : { opacity: o }} />
             ))}
           </div>
           <ul className="gs-why">
