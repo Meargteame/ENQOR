@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { hasFeature } from "@/lib/plan-gates";
 import { NextResponse } from "next/server";
 import { requireMember } from "@/lib/auth";
 import { env } from "@/lib/env";
@@ -16,6 +17,7 @@ export async function GET() {
   } catch {
     return back("jobber=admins-only");
   }
+  if (!hasFeature(ctx.org, "fieldCrm")) return back("jobber=plan");
   if (!jobberConfigured()) return back("jobber=not-available");
   const state = randomBytes(24).toString("base64url");
   const url = new URL(JOBBER_AUTHORIZE);

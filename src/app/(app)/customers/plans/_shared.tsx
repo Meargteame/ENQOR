@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { LockedPage } from "@/components/locked";
+import { hasFeature } from "@/lib/plan-gates";
 import { EmptyState, PageHeader, money } from "@/components/ui";
 import { requireMember } from "@/lib/auth";
 import { VISITS, today, type Plan } from "@/lib/plan-rules";
@@ -12,6 +14,7 @@ export const visitsOf = (n: number) => VISITS.find((v) => v.n === n)?.label ?? `
 /** People who may edit customers, and only once the tables exist. */
 export async function plansPage() {
   const ctx = await requireMember();
+  if (!hasFeature(ctx.org, "maintenancePlans")) return { ctx, denied: <LockedPage title="Maintenance plans" feature="maintenancePlans" /> };
   const allowed = ctx.perms.editCustomers;
   if (allowed && (await plansReady(ctx.org.id))) return { ctx, denied: null };
   return {

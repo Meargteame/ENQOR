@@ -1,5 +1,6 @@
 "use server";
 
+import { assertFeature } from "@/lib/plan-gates";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -8,7 +9,7 @@ import { ORG_COOKIE, requireLead, requireMember } from "@/lib/auth";
 import { adminDb } from "@/lib/supabase/admin";
 import { baseUrlProblem, env, isProduction, isSimulated } from "@/lib/env";
 import { backupUrlFor, backupUrlProblem, saveBackupToTwilio } from "@/lib/integrations/twilio-account";
-import { resolveSettings, type EscalationStep, type OrgSettings, type Sequence } from "@/lib/settings";
+import { mergeSettings, resolveSettings, type EscalationStep, type OrgSettings, type Sequence } from "@/lib/settings";
 import {
   APPT_KINDS,
   DECLINE_REASONS,
@@ -728,6 +729,7 @@ const revalidateVisits = (leadId: string) => {
 
 export async function addAppointmentAction(leadId: string, formData: FormData) {
   const { lead, user, org } = await requireLead(leadId);
+  assertFeature(org, "schedule");
   const kind = str(formData, "kind") as ApptKind | null;
   const { startsAt, endsAt } = visitWindow(formData, org.timezone);
   await scheduleAppointment(
@@ -798,7 +800,7 @@ const SEQUENCE_NAMES = ["newLead", "quoteSent"] as const;
 export async function saveSequences(formData: FormData) {
   const ctx = await requireMember({ admin: true });
   const { org } = ctx;
-  const current = resolveSettings(org.settings);
+  const current = mergeSettings(org.settings);
   const templates: Record<string, string> = { ...(org.settings.templates ?? {}) };
   const sequences = { ...current.sequences };
   for (const name of SEQUENCE_NAMES) {

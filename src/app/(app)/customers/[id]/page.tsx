@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { hasFeature } from "@/lib/plan-gates";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireMember } from "@/lib/auth";
@@ -29,7 +30,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   const s = summarize(leads);
   // The columns arrive with the import's migration.
   const consent = perms.editCustomers && "marketing_ok_at" in c;
-  const [stopped, plan] = await Promise.all([consent && c.phone ? isOptedOut(org.id, c.phone) : false, perms.editCustomers ? planOf(org.id, c.id) : undefined]);
+  const [stopped, plan] = await Promise.all([consent && c.phone ? isOptedOut(org.id, c.phone) : false, perms.editCustomers && hasFeature(org, "maintenancePlans") ? planOf(org.id, c.id) : undefined]);
   const title = c.name || fmtPhone(c.phone) || c.email || "Unknown customer";
 
   return (

@@ -1,4 +1,6 @@
 "use server";
+import type { Organization } from "@/lib/types";
+import { assertTeamRoom } from "@/lib/team-invites";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -20,6 +22,8 @@ export async function acceptInvitation(invitationId: string) {
   const db = adminDb();
   const { data: already } = await db.from("memberships").select("user_id").eq("org_id", inv.org_id).eq("user_id", user.id).maybeSingle();
   if (!already) {
+    const { data: org } = await db.from("organizations").select("*").eq("id", inv.org_id).maybeSingle();
+    if (org) await assertTeamRoom(org as Organization, email, false);
     const { error } = await db.from("memberships").insert({ org_id: inv.org_id, user_id: user.id, role: inv.role, email, full_name: inv.full_name });
     if (error) throw new Error(`Couldn't join: ${error.message}`);
     await logAudit({

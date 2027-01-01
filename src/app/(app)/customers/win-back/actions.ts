@@ -1,4 +1,5 @@
 "use server";
+import { assertFeature } from "@/lib/plan-gates";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { actorOf, logAudit } from "@/lib/audit";
@@ -27,6 +28,7 @@ const DID = { sending: "Resumed", paused: "Paused", stopped: "Stopped" } as cons
 export async function setCampaignAction(id: string, to: keyof typeof DID): Promise<void> {
   if (!Object.hasOwn(DID, to)) throw new UserError("Unknown choice.");
   const { org, user, membership } = await requireMember({ admin: true });
+  if (to === "sending") assertFeature(org, "winback");
   const c = await setCampaign(org.id, id, to);
   if (c) await logAudit({ orgId: org.id, actor: actorOf(user, membership), action: "winback.changed", targetType: "winback", targetId: id, summary: `${DID[to]} the win-back texts "${c.name}"` });
   revalidatePath("/customers/win-back", "layout");

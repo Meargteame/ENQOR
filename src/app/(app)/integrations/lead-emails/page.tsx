@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { LockedPage } from "@/components/locked";
+import { hasFeature } from "@/lib/plan-gates";
 import { EmptyState, PageHeader, fmtDateTime } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import { GMAIL_FILTER, SITES } from "@/lib/lead-mail-rules";
@@ -15,6 +17,7 @@ export default async function LeadEmailsPage() {
   const { ctx, denied } = await requireIntegrationsAdmin();
   if (denied) return denied;
   const { org } = ctx;
+  if (!hasFeature(org, "leadEmails")) return <LockedPage title="Lead emails" feature="leadEmails" />;
   const box = await mailboxOf(org.id);
   const address = box && mailboxAddress(box);
   const crumb = <Link href="/integrations" className="link">Integrations</Link>;

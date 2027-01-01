@@ -18,6 +18,7 @@ const JOBBER_NOTICE: Record<string, { tone: "ok" | "bad"; text: string }> = {
   switched: { tone: "bad", text: "You switched business during the Jobber sign-in. Press Connect with Jobber again from this business." },
   failed: { tone: "bad", text: "Jobber didn’t accept the connection. Try again in a minute." },
   "admins-only": { tone: "bad", text: "Only owners and admins can connect Jobber." },
+  plan: { tone: "bad", text: "Jobber is on the Growth plan. Ask us to move you up." },
   "not-available": { tone: "bad", text: "Connecting Jobber isn’t switched on for ENQOR yet." },
 };
 

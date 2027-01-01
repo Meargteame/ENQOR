@@ -70,8 +70,8 @@ export type Plan = { id: PlanId; name: string; forWhom: string; monthly: number;
 export const YEARLY_MONTHS = 10;
 
 /**
- * What each plan has. ENQOR doesn't switch features off by plan yet: every account has all of them, so
- * the call and team limits are kept by hand.
+ * What each plan has. src/lib/plan-gates.ts switches features and the team limit by plan; the call
+ * limits are kept by hand.
  */
 export const PLANS: Plan[] = [
   {

@@ -6,6 +6,7 @@
  * anything in return, so there is no "were you happy?" step and no way to skip one customer for their mood.
  * It needs the customer's yes to texts; without it, it goes by email, and without an email not at all.
  */
+import { assertFeature } from "@/lib/plan-gates";
 import "server-only";
 import { adminDb } from "@/lib/supabase/admin";
 import { must } from "@/lib/supabase/must";
@@ -76,6 +77,7 @@ async function alreadyAsked(lead: Lead): Promise<boolean> {
 
 /** "Ask for a review" on a booked lead, for work that was never put on the Schedule. */
 export async function requestReviewNow(org: Organization, lead: Lead) {
+  assertFeature(org, "reviews");
   if (lead.status !== "booked") throw new UserError("You can ask for a review once the job is booked and done.");
   const appt = must(
     await adminDb().from("appointments").select("id").eq("lead_id", lead.id).eq("status", "completed").order("starts_at", { ascending: false }).limit(1),

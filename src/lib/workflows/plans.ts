@@ -4,6 +4,7 @@
  * A reminder goes by text only to someone who agreed to texts about their plan, else by email, else not at all
  * (the Plans page then says to call). If a reminder's fate is unknown it is never sent again.
  */
+import { assertFeature } from "@/lib/plan-gates";
 import "server-only";
 import { env } from "@/lib/env";
 import { UserError } from "@/lib/errors";
@@ -111,6 +112,7 @@ export type PlanInput = { name: string; price: number | null; billed: string; vi
 
 /** Adds a customer's plan, or changes the one they have. */
 export async function savePlan(org: Organization, customerId: string, by: { id: string; name: string }, input: PlanInput): Promise<{ plan: Plan; added: boolean }> {
+  assertFeature(org, "maintenancePlans");
   const db = adminDb();
   const name = input.name.replace(/\s+/g, " ").trim();
   if (!name || name.length > 40) throw new UserError("Give the plan a name of up to 40 characters.");

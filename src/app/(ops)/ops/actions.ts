@@ -7,6 +7,8 @@ import { hasEncryptionKey } from "@/lib/integrations/crypto";
 import { aiReady } from "@/lib/ai/claude";
 import { adminDb } from "@/lib/supabase/admin";
 import { resolveSettings, type OrgSettings } from "@/lib/settings";
+import { planOf } from "@/lib/offer";
+import { planIdOf } from "@/lib/plan-gates";
 
 export type OpsResult = { ok?: boolean; text?: string; at?: number };
 
@@ -73,4 +75,27 @@ export async function saveAiAnsweringAction(...args: [OpsResult, FormData]): Pro
   await logOpsAction(op, { action: "ai_answering.changed", summary: `${what} for ${org.name} (up to ${monthly} calls a month).`, targetType: "organization", targetId: orgId });
   revalidatePath(`/ops/${orgId}`);
   return say(true, enabled ? "Saved. The assistant answers this business's missed calls from now on." : "Saved. The assistant is off for this business.");
+}
+
+/** Sets the plan a business pays for. "none" takes the plan off, which switches every feature on. */
+export async function savePlanAction(...args: [OpsResult, FormData]): Promise<OpsResult> {
+  const fd = args[1];
+  const op = await requireOperator();
+  const say = (ok: boolean, text: string): OpsResult => ({ ok, text, at: Date.now() });
+  const orgId = String(fd.get("org") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(orgId)) return say(false, "That business couldn't be found.");
+  const { data: org } = await adminDb().from("organizations").select("id, name, settings").eq("id", orgId).maybeSingle();
+  if (!org) return say(false, "That business couldn't be found.");
+  const raw = String(fd.get("plan") ?? "");
+  const plan = raw === "none" ? null : planOf(raw);
+  if (plan === undefined) return say(false, "Pick a plan.");
+  const before = planIdOf(org.settings as Partial<OrgSettings>);
+  const { plan: _old, ...rest } = (org.settings ?? {}) as Partial<OrgSettings>;
+  void _old;
+  const { error } = await adminDb().from("organizations").update({ settings: plan ? { ...rest, plan: plan.id } : rest }).eq("id", orgId);
+  if (error) return say(false, `Couldn't save: ${error.message}`);
+  const name = (id: string | null) => planOf(id)?.name ?? "no plan";
+  await logOpsAction(op, { action: "plan.changed", summary: `Changed ${org.name} from ${name(before)} to ${name(plan?.id ?? null)}.`, targetType: "organization", targetId: orgId });
+  revalidatePath(`/ops/${orgId}`);
+  return say(true, plan ? `Saved. ${org.name} is on ${plan.name} now.` : `Saved. ${org.name} has no plan, so every feature is on.`);
 }

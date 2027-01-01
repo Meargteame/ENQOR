@@ -1,4 +1,5 @@
 "use server";
+import { assertFeature } from "@/lib/plan-gates";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { actorOf, diff, logAudit } from "@/lib/audit";
@@ -60,6 +61,7 @@ export async function bookPlanVisitAction(planId: string) {
 
 export async function saveReminders(f: FormData) {
   const ctx = await requireMember({ admin: true });
+  assertFeature(ctx.org, "maintenancePlans");
   const before = resolveSettings(ctx.org.settings).plans;
   const days = Number(str(f, "lead_days"));
   const value = { remind: f.get("remind") === "on", leadDays: (LEAD_DAYS as readonly number[]).includes(days) ? days : before.leadDays };

@@ -4,6 +4,7 @@
  * Whoever has the link can answer, as with a paper quote, so the page shows the quote and nothing else ENQOR
  * knows about them. Their yes goes through the same steps as "They said yes" on the lead.
  */
+import { assertFeature } from "@/lib/plan-gates";
 import "server-only";
 import { env } from "@/lib/env";
 import { UserError } from "@/lib/errors";
@@ -57,6 +58,7 @@ export function checkCanSend(lead: Lead, options: Quote["options"], by: SendBy) 
 
 /** Texts or emails the link. A draft becomes "sent" only once the message has gone; a sent quote just gets its link again. */
 export async function deliverQuote(org: Organization, leadId: string, quoteId: string, userId: string, by: SendBy, validDays: number | null = null) {
+  assertFeature(org, "quotePages");
   await withContactLock(org.id, `quotes:${leadId}`, async () => {
     const quote = must(await adminDb().from("quotes").select("*").eq("id", quoteId).eq("lead_id", leadId).maybeSingle(), "the quote") as Quote | null;
     const lead = await loadLead(leadId);

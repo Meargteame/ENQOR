@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { LockedPage } from "@/components/locked";
+import { hasFeature } from "@/lib/plan-gates";
 import { EmptyState, PageHeader, fmtPhone } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 import { adNumbers } from "@/lib/ad-sources";
@@ -17,6 +19,7 @@ export default async function AdTrackingPage() {
   const { ctx, denied } = await requireIntegrationsAdmin();
   if (denied) return denied;
   const { org, user } = ctx;
+  if (!hasFeature(org, "adTracking")) return <LockedPage title="Ad tracking" feature="adTracking" />;
   const [numbers, free] = await Promise.all([adNumbers(org.id), freeNumbers(org)]);
   const crumb = <Link href="/integrations" className="link">Integrations</Link>;
   if (!numbers) {

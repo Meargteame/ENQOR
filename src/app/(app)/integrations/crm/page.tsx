@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { hasFeature, planNameFor } from "@/lib/plan-gates";
 import { PageHeader } from "@/components/ui";
 import { listEndpoints } from "@/lib/integrations/webhooks";
 import { automationService } from "@/lib/integrations/overview";
@@ -55,9 +56,10 @@ export default async function CrmPage() {
   const linked = endpoints.map((e) => ({ ...e, via: automationService(e.url) })).filter((e) => e.via);
   const live = linked.filter((e) => e.enabled);
   const [hcp, jobber] = await Promise.all([getSummary(ctx.org.id, "housecallpro"), getSummary(ctx.org.id, "jobber")]);
+  const onPlan = hasFeature(ctx.org, "fieldCrm");
   const direct = [
-    { id: "housecallpro", name: "Housecall Pro", how: "Paste an API key (MAX plan)", s: hcp, available: true },
-    { id: "jobber", name: "Jobber", how: "Sign in to Jobber and allow access", s: jobber, available: jobberConfigured() },
+    { id: "housecallpro", name: "Housecall Pro", how: "Paste an API key (MAX plan)", s: hcp, available: onPlan },
+    { id: "jobber", name: "Jobber", how: "Sign in to Jobber and allow access", s: jobber, available: onPlan && jobberConfigured() },
   ];
 
   return (
@@ -82,9 +84,9 @@ export default async function CrmPage() {
                 <span className={`h-2 w-2 flex-none rounded-full ${on ? "bg-lime" : d.s ? "bg-negative" : "bg-control"}`} aria-hidden />
                 <span className="text-[15px] text-ink" style={{ fontWeight: 500 }}>{d.name}</span>
                 <span className="text-[13px] text-muted">
-                  {on ? "Connected: new leads go here automatically" : d.s ? (d.s.last_error ?? "Connection failed") : d.available ? d.how : "Coming soon (use Zapier or Make below)"}
+                  {on ? "Connected: new leads go here automatically" : d.s ? (d.s.last_error ?? "Connection failed") : d.available ? d.how : !onPlan ? planNameFor("fieldCrm").replace(/^the/, "On the") : "Coming soon (use Zapier or Make below)"}
                 </span>
-                {d.available || d.s ? (
+                {d.available || (d.s && onPlan) ? (
                   <Link href={`/integrations/accounts/${d.id}`} className="link ml-auto text-[13px]">{d.s ? "Manage" : "Connect"}</Link>
                 ) : null}
               </li>

@@ -1,4 +1,5 @@
 import "server-only";
+import { hasFeature } from "@/lib/plan-gates";
 import { adminDb } from "@/lib/supabase/admin";
 import { must } from "@/lib/supabase/must";
 import { env } from "@/lib/env";
@@ -123,6 +124,7 @@ async function processJob(job: Job, org: Organization): Promise<Outcome> {
     case "crm_push":
       if (!lead) return { kind: "skipped", result: "lead deleted" };
       if (!job.payload.provider) return { kind: "skipped", result: "no CRM named" };
+      if (!hasFeature(org, "fieldCrm")) return { kind: "skipped", result: "not on their plan" };
       return pushLeadToCrm(lead, job.payload.provider);
     default:
       return { kind: "skipped", result: `unknown job kind ${job.kind}` };

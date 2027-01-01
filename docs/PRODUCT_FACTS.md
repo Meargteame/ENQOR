@@ -11,7 +11,7 @@ clock running. Runs in the browser (desktop and phone). Sign-in is by email and 
 ## The offer and the setup (2026-12-22)
 - Three plans, set up for the client (2026-12-30): Starter $199, Growth $299, Pro $499 a month for one location. $149 for each extra location
   on Growth and Pro. A year at once costs 10 months. Calls and texts included, no setup fee, US only.
-- Limits: 75, 200 and 400 missed calls a month, and 3 people on Starter. **ENQOR doesn't enforce plans yet**: every account has every feature.
+- Limits: 75, 200 and 400 missed calls a month, and 3 people on Starter. Features follow the plan set in the operator console (/ops → business → Plan; `src/lib/plan-gates.ts`). No plan set = every feature on. Call limits are not enforced.
   All wording and numbers come from `src/lib/offer.ts`.
 - Refund promise: at least 10 calls from mobiles missed in the first 30 days of texting and no caller replies = the
   first month back. The CRM page counts both (`src/lib/onboarding/guarantee.ts`). The public policy is /refunds.
