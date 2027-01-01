@@ -5,6 +5,7 @@ import { FROM_LINE, GUARANTEE_LINE, SUPPORT_LINE, WAIT_LINE, YOUR_PART } from "@
 import { Calculator, Cases, Dock, Icon, Platform, StartForm } from "./live";
 import { Plans } from "./pricing/plans";
 import { Stack } from "./stack";
+import { HvacScene } from "./hvac-scene";
 import { GetStartedCard } from "./get-started/card";
 import "./pricing/pricing.css";
 import "./home.css";
@@ -267,6 +268,9 @@ export default function Home() {
           <div className="hm-in hm-ps-wrap" style={d(480)}>
             <ProcessScene />
           </div>
+        </div>
+        <div className="hm-scene" aria-hidden>
+          <HvacScene />
         </div>
       </section>
 
