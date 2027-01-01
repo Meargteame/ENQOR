@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { FROM_LINE, GUARANTEE_LINE, SUPPORT_LINE, WAIT_LINE, YOUR_PART } from "@/lib/offer";
 import { Calculator, Cases, Dock, Icon, Platform, StartForm } from "./live";
 import { Plans } from "./pricing/plans";
+import { Stack } from "./stack";
 import "./pricing/pricing.css";
 import "./home.css";
 
@@ -315,6 +316,9 @@ export default function Home() {
               Four jobs, done for you on every call, text and form. Pick one to see it.
             </p>
           </header>
+          <div className="hm-stack" data-reveal style={d(160)}>
+            <Stack />
+          </div>
           <div data-reveal style={d(160)}>
             <Platform />
           </div>

@@ -540,3 +540,4 @@
   .lp .hm-q-vis { grid-template-columns: auto minmax(0, 1fr) auto; }
   .lp .hm-q-call { display: none; }
 }
+.lp .hm-stack { margin: 8px auto clamp(40px, 5vw, 72px); max-width: 880px; }
