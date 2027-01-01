@@ -43,3 +43,9 @@
   .lp .gs-side { min-height: 340px; }
 }
 @media (max-width: 560px) { .lp .gs .hm-start { grid-template-columns: 1fr; } }
+
+/* Narrow screens: the field of squares sits above the reasons instead of behind them. */
+@media (max-width: 900px) {
+  .lp .gs-side { min-height: 0; justify-content: flex-start; gap: 20px; }
+  .lp .gs-pix { position: relative; inset: auto; height: 104px; padding: 0; flex: none; }
+}
