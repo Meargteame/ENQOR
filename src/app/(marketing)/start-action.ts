@@ -4,6 +4,7 @@ import { withinRateLimit } from "@/lib/http/rate-limit";
 import { env } from "@/lib/env";
 import { sendEmail } from "@/lib/integrations/email";
 import { captureError } from "@/lib/monitoring";
+import { planOf, planTag, usd, yearlyPerMonth, yearlyTotal } from "@/lib/offer";
 import { operatorEmails } from "@/lib/ops";
 import * as sales from "@/lib/sales/data";
 import { cleanInput, localDate } from "@/lib/sales/model";
@@ -23,17 +24,21 @@ export async function requestCallAction(_prev: StartResult, fd: FormData): Promi
   if (!email) return say("Please check the email address.");
   if (!isTextableNumber(phone)) return say("Please add a US phone number with its area code.");
 
+  // Chosen on the pricing page, if they came from there. Only a plan we sell counts.
+  const plan = planOf(t("plan", 20)), yearly = t("billing", 20) === "yearly";
+  const wants = plan ? `\nPlan: ${plan.name}, ${yearly ? `paid yearly, ${usd(yearlyTotal(plan))} a year` : `${usd(plan.monthly)} a month`}` : "";
+
   const h = await headers();
   const ip = h.get("x-real-ip") ?? h.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
   if (!(await withinRateLimit(`start:${ip}`, 5, 3600)) || !(await withinRateLimit("start:all", 60, 3600))) return say("That's a lot of requests from here. Please try again in an hour.");
 
   try {
-    const input = cleanInput({ name: company, owner_name: name, email, phone: formatUsPhone(phone!), source: "Website", stage: "replied" });
+    const input = cleanInput({ name: company, owner_name: name, email, phone: formatUsPhone(phone!), source: "Website", stage: "replied", ...(plan ? { price: yearly ? yearlyPerMonth(plan) : plan.monthly, tags: planTag(plan, yearly) } : {}) });
     const today = localDate(new Date(), (await sales.getSettings()).timezone);
     const known = await sales.findDuplicate(input);
     // A company you already know keeps its own details: what a visitor types only goes in the note.
     const id = known?.id ?? (await sales.createCompany({ ...input, next_date: today }, "website"));
-    const said = `Asked to get started on the website. ${name}, ${email}, ${formatUsPhone(phone!)}${note ? `\n"${note}"` : ""}`;
+    const said = `Asked to get started on the website. ${name}, ${email}, ${formatUsPhone(phone!)}${note ? `\n"${note}"` : ""}${wants}`;
     if (known) await sales.updateCompany(id, { next_date: today });
     await sales.logActivity(id, "reply", said, "website");
     for (const to of operatorEmails()) {

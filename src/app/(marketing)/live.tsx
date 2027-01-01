@@ -3,7 +3,7 @@ import Link from "next/link";
 import { startTransition, useActionState, useEffect, useId, useRef, useState } from "react";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { guessServiceType, renderTemplate } from "@/lib/workflows/rules";
-import { CALC_DEFAULTS } from "@/lib/offer";
+import { CALC_DEFAULTS, planOf, usd, yearlyTotal, type Plan } from "@/lib/offer";
 import { requestCallAction } from "./start-action";
 
 const COMPANY = "Northside Heating & Air";
@@ -704,6 +704,13 @@ export function Calculator() {
 /* ------------------------------------------------------------------ */
 export function StartForm() {
   const [state, action, busy] = useActionState(requestCallAction, {});
+  // The plan picked on /pricing comes in the address.
+  const [pick, setPick] = useState<{ plan: Plan; yearly: boolean } | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const plan = planOf(q.get("plan"));
+    if (plan) setPick({ plan, yearly: q.get("billing") === "yearly" });
+  }, []);
   if (state.ok) {
     return (
       <div className="hm-done" role="status">
@@ -722,6 +729,16 @@ export function StartForm() {
         startTransition(() => action(fd));
       }}
     >
+      {pick ? (
+        <p className="hm-start-wide">
+          <input type="hidden" name="plan" value={pick.plan.id} />
+          <input type="hidden" name="billing" value={pick.yearly ? "yearly" : "monthly"} />
+          Your plan: <b>{pick.plan.name}</b>, {pick.yearly ? `${usd(yearlyTotal(pick.plan))} a year` : `${usd(pick.plan.monthly)} a month`}.{" "}
+          <Link href="/pricing" className="text-link" style={{ textDecorationColor: "currentColor" }}>
+            Change plan
+          </Link>
+        </p>
+      ) : null}
       <div>
         <label htmlFor="st-name">Your name</label>
         <input id="st-name" name="name" required maxLength={80} autoComplete="name" className="hm-signup-in" />

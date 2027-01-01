@@ -13,7 +13,7 @@ Evidence so far: competitor scan in `docs/COMPETITORS.md`. **No US HVAC owner ha
 Ask about 10–50 US HVAC owners these three questions, with no pitch:
 1. "How many calls do you miss in a busy week, and what happens to those callers?"
 2. "What do you use today when you can't pick up (voicemail, an answering service, your spouse, an AI)?"
-3. "Would you pay $99 a month if missed callers got answered and booked automatically?"
+3. "If every missed caller got a text from you within seconds, what would that be worth to you a month?" (no price named)
 
 - **Status:** deciding (interviews running)
 - **Decision:** Ask before building. Target: 50 emails, at least 10 answers. Then decide what to build.
@@ -104,6 +104,8 @@ Linked to item 6.
 
 ### 14. Pricing isn't decided yet
 Proposal on file: free pilot → $99/mo early price → $149/mo per location. Competitors cluster at $197–$397/mo.
-- **Status:** open
-- **Decision:**
-- **Notes:**
+- **Status:** done
+- **Decision:** 2027-01-01: three plans, Starter ### 14. Pricing isn't decided yet
+Proposal on file: free pilot → $99/mo early price → $149/mo per location. Competitors cluster at $197–$397/mo.
+99, Growth $299, Pro $499 a month (values in `src/lib/offer.ts`).
+- **Notes:** the interview email names no price. Plans are not enforced in the app yet.

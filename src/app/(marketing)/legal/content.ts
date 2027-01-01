@@ -8,7 +8,7 @@
  * No JSX in this file so the wording can be tested (tests/legal.test.ts).
  */
 
-import { FIRST_PAYMENT_LINE, OFFER, usd } from "@/lib/offer";
+import { FIRST_PAYMENT_LINE, OFFER, PLANS, PLAN_PRICES, YEARLY_MONTHS, usd } from "@/lib/offer";
 
 export const PLACEHOLDERS = {
   company: "Meareg Teame Gebremeskel, doing business as ENQOR",
@@ -202,7 +202,7 @@ export const TERMS: LegalDoc = {
         ul(
           "You have the right to contact the people ENQOR texts or emails for you. ENQOR's defaults only text people who contacted you or who agreed on your form, but you control the wording, timing and settings.",
           "You will complete and keep up to date any registration your messaging provider requires.",
-          "You will not use ENQOR for marketing blasts, bought lists, or anyone who has not contacted you.",
+          "You will not use ENQOR for marketing blasts, bought lists, or anyone who has not contacted you. The one exception: marketing texts to your own customers who agreed to them in writing. Keep proof of that agreement.",
           "You will honour opt-outs. ENQOR stops automatic texts when someone replies STOP. Do not add them back without their fresh consent.",
           "You will respect quiet hours and any local rules that apply to you.",
         ),
@@ -249,10 +249,11 @@ export const TERMS: LegalDoc = {
       id: "fees",
       h: "Fees",
       blocks: [
-        p(`ENQOR costs ${usd(OFFER.monthly)} a month for one location and ${usd(OFFER.extraLocation)} a month for each extra location, in US dollars. There is no setup fee. If we agreed something different with you in writing, that applies instead.`),
+        p(`ENQOR has three plans for one location, in US dollars a month: ${PLAN_PRICES}. On Growth and Pro, each extra location is ${usd(OFFER.extraLocation)} a month. A plan paid for a year at once costs ${YEARLY_MONTHS} months. There is no setup fee. If we agreed something different with you in writing, that applies instead.`),
         ul(
           "You pay for each month in advance. We start setting up your number and your texting registration once your first payment has arrived.",
           FIRST_PAYMENT_LINE,
+          `Each plan covers a number of missed calls a month: ${PLANS.map((p) => `${p.calls} on ${p.name}`).join(", ")}. ENQOR keeps working if you go over. If that happens two months in a row, we will ask you to move to the next plan.`,
           "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If your phone-provider account is in your own name, the provider bills you for these, and we take that amount off your next invoice.",
           "You can cancel at any time. You keep ENQOR until the end of the month you have paid for, and we do not charge you again.",
         ),
@@ -331,7 +332,7 @@ export const SMS_TERMS: LegalDoc = {
           "Visit times you can pick by replying with a number, if the business offers that, and a reminder of the visit you picked.",
           "After a finished visit, at most one message asking how it went, with a link to the business's own review page, if the business uses that.",
         ),
-        p("We do not send marketing or promotional texts, and we do not text people who have not contacted the business or agreed on a form."),
+        p("A business may send you an occasional offer or reminder, only if you agreed to marketing texts from it. Reply STOP to end them. Otherwise we do not send marketing or promotional texts, and we never text people who have not contacted the business or agreed on a form."),
       ],
     },
     {

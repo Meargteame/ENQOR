@@ -25,7 +25,7 @@ import HomePage from "@/app/(marketing)/page";
 import FeaturesPage from "@/app/(marketing)/features/page";
 import PricingPage from "@/app/(marketing)/pricing/page";
 import TrustPage from "@/app/(marketing)/trust/page";
-import { CLIENT_HOLDS_PHONE_ACCOUNT, INCLUDED, NOT_INCLUDED, OFFER, STEPS } from "@/lib/offer";
+import { CLIENT_HOLDS_PHONE_ACCOUNT, EVERY_PLAN, NOT_INCLUDED, OFFER, PLANS, STEPS, firstInvoice, planTag, yearlyPerMonth, yearlyTotal } from "@/lib/offer";
 import { followUpEmail } from "@/lib/sales/daily";
 import { DEFAULT_TEMPLATES } from "@/lib/sales/model";
 
@@ -38,16 +38,18 @@ const pages = {
 };
 const emailsText = DEFAULT_TEMPLATES.map((t) => `${t.subject}\n${t.body}`).join("\n");
 
-describe("one plan, the same everywhere", () => {
+describe("three plans, the same everywhere", () => {
   it("shows the agreed price and terms", () => {
     expect(OFFER).toMatchObject({ monthly: 299, extraLocation: 149, guaranteeDays: 30, guaranteeMinCalls: 10, replyWithinHours: 1 });
     for (const t of [pages.home, pages.pricing]) {
-      expect(t).toContain("$299 a month");
       expect(t).toContain("at least 10 calls from mobiles");
       expect(t).toContain("replies within one hour");
     }
-    expect(pages.pricing).toContain("Each extra location is $149 a month");
-    expect(pages.pricing).toContain("No setup fee");
+    expect(PLANS.map((p) => [p.name, p.monthly, yearlyTotal(p), yearlyPerMonth(p), p.calls])).toEqual([["Starter", 199, 1990, 166, 75], ["Growth", 299, 2990, 249, 200], ["Pro", 499, 4990, 416, 400]]);
+    for (const p of PLANS) expect(pages.pricing).toContain(`${p.name} $${p.monthly} a month`);
+    for (const t of [pages.home, pages.features]) expect(t).toContain("From $199 a month");
+    expect(pages.pricing).toContain("each extra location is $149 a month");
+    expect(pages.pricing).toContain("no setup fee");
   });
   it("has no old price, free month, self-setup or Canada left", () => {
     for (const [name, t] of Object.entries({ ...pages, emails: emailsText })) {
@@ -55,8 +57,12 @@ describe("one plan, the same everywhere", () => {
       expect(t, name).not.toMatch(/free (month|pilot|trial)|30 (free )?days free|demo mode|connect your (own )?twilio|canad/i);
     }
   });
-  it("lists every included and not included item on the pricing page", () => {
-    for (const [t] of INCLUDED) expect(pages.pricing).toContain(t);
+  it("lists every feature and limit of each plan, and what no plan does on the pricing page", () => {
+    for (const p of PLANS) {
+      expect(pages.pricing).toContain(`Up to ${p.calls} a month`);
+      for (const [t, detail] of p.features) expect(pages.pricing).toContain(`${t} ${detail}`);
+    }
+    for (const [t] of EVERY_PLAN) expect(pages.pricing).toContain(t);
     for (const n of NOT_INCLUDED) expect(pages.pricing).toContain(n);
   });
   it("says so while the client has to join a call", () => {
@@ -118,6 +124,24 @@ describe("Get started", () => {
     expect(emails).toHaveLength(1);
     expect(emails[0]).toMatchObject({ to: "owner@enqor.test", replyTo: "ana@riverahvac.com" });
     expect(db.tables.organizations ?? []).toHaveLength(0);
+  });
+  it("keeps the plan they picked, so the first invoice is right", async () => {
+    await send({ plan: "starter" });
+    expect(companies()[0]).toMatchObject({ price: 199, tags: planTag(PLANS[0], false) });
+    expect(firstInvoice(companies()[0] as never)).toEqual({ amount: 199, covers: "the first month" });
+    expect(emails[0].text).toContain("Plan: Starter, $199 a month");
+  });
+  it("asks for the whole year when they pay yearly, unless their price was changed by hand", async () => {
+    await send({ plan: "pro", billing: "yearly" });
+    expect(companies()[0]).toMatchObject({ price: 416 });
+    expect(firstInvoice(companies()[0] as never)).toEqual({ amount: 4990, covers: "the first year" });
+    expect(firstInvoice({ ...(companies()[0] as { tags: string }), price: 350 })).toEqual({ amount: 350, covers: "the first month" });
+    expect(emails[0].text).toContain("$4,990 a year");
+  });
+  it("ignores a plan that isn't sold", async () => {
+    await send({ plan: "gold" });
+    expect(companies()[0].tags ?? null).toBeNull();
+    expect(firstInvoice({ price: null, tags: null })).toEqual({ amount: 299, covers: "the first month" });
   });
   it("adds a second request to the same company", async () => {
     await send();

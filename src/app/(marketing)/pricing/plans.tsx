@@ -1,6 +1,85 @@
 "use client";
+import Link from "next/link";
 import { useId, useState } from "react";
-import { CALC_DEFAULTS, OFFER, usd } from "@/lib/offer";
+import { CALC_DEFAULTS, OFFER, PLANS, usd, yearlyPerMonth, yearlyTotal } from "@/lib/offer";
+
+function Tick() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="m4 9.6 3.4 3.3L14 5.8" />
+    </svg>
+  );
+}
+
+/** The three plans, with the price by month or by year. Each button takes the choice to the request form. */
+export function Plans() {
+  const [yearly, setYearly] = useState(false);
+  return (
+    <>
+      <div className="pc-switch">
+        <div className="seg pc-seg" role="group" aria-label="How you pay">
+          <button type="button" aria-pressed={!yearly} onClick={() => setYearly(false)}>
+            Monthly
+          </button>
+          <button type="button" aria-pressed={yearly} onClick={() => setYearly(true)}>
+            Yearly
+          </button>
+        </div>
+        <p className="muted">Two months free when you pay for a year</p>
+      </div>
+      <div className="pc-plans">
+        {PLANS.map((p) => {
+          const main = p.id === "growth";
+          return (
+            <section key={p.id} className={main ? "pc-plan pc-plan-main" : "pc-plan"} aria-labelledby={`plan-${p.id}`}>
+              <div className="pc-card">
+                {main ? <div className="pc-card-dots" aria-hidden /> : null}
+                <div className="pc-card-top">
+                  <h2 id={`plan-${p.id}`} className="pc-name">
+                    {p.name}
+                  </h2>
+                  <p className="pc-price" aria-live="polite">
+                    <span className="pc-amt num">{usd(yearly ? yearlyPerMonth(p) : p.monthly)}</span>
+                    <span className="pc-unit">a month</span>
+                  </p>
+                </div>
+                <p className="pc-for">{p.forWhom}</p>
+                <Link href={`/?plan=${p.id}${yearly ? "&billing=yearly" : ""}#start`} className={`sq-btn sq-btn-lg pc-go ${main ? "sq-btn-light" : "sq-btn-ink"}`} aria-label={`Get started with ${p.name}`}>
+                  Get started
+                </Link>
+                <p className="pc-bill num">{yearly ? `${usd(yearlyTotal(p))} paid once a year` : "Paid monthly, no contract"}</p>
+              </div>
+              <div className="pc-feats">
+                <dl className="pc-limits">
+                  <div>
+                    <dt>Missed calls</dt>
+                    <dd>Up to {p.calls} a month</dd>
+                  </div>
+                  <div>
+                    <dt>Team</dt>
+                    <dd>{p.team}</dd>
+                  </div>
+                </dl>
+                <h3 className="pc-adds">{p.adds ?? "What you get"}</h3>
+                <ul>
+                  {p.features.map(([t, detail]) => (
+                    <li key={t}>
+                      <Tick />
+                      <span>
+                        <b>{t}</b>
+                        <span>{detail}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}
 
 function Slider({
   label,
@@ -48,7 +127,7 @@ function Slider({
   );
 }
 
-/** Set against the one plan. The first numbers are on the low side. */
+/** Set against the Growth plan. The first numbers are on the low side. */
 export function Calculator() {
   const [calls, setCalls] = useState<number>(CALC_DEFAULTS.callsPerWeek);
   const [job, setJob] = useState<number>(CALC_DEFAULTS.jobValue);
@@ -105,7 +184,7 @@ export function Calculator() {
         </div>
         <div className="pc-out-row pc-out-split">
           <div>
-            <p className="faint">ENQOR, one location</p>
+            <p className="faint">ENQOR Growth, one location</p>
             <p className="pc-out-mid num">
               {usd(OFFER.monthly)}
               <span className="faint"> a month</span>

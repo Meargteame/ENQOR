@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requireMember } from "@/lib/auth";
 import { PageHeader } from "@/components/ui";
-import { OFFER, usd } from "@/lib/offer";
 import { resolveSettings } from "@/lib/settings";
 import { localParts } from "@/lib/workflows/rules";
 import { setupFacts } from "@/lib/onboarding/facts";
@@ -25,7 +24,7 @@ export default async function SetupPage() {
         <PageHeader title="Setup" finding="Your setup form opens once the first month is paid." />
         <div className="panel max-w-[620px] px-5 py-6 sm:px-7">
           <p className="text-[16px] text-ink">
-            The first month is {usd(OFFER.monthly)}. There&rsquo;s no setup fee, and it covers your number, your texts and the carrier registration.
+            Your first payment covers your number, your texts and the carrier registration. There&rsquo;s no setup fee.
           </p>
           {view.link ? (
             <a href={view.link} target="_blank" rel="noopener noreferrer" className="btn-primary mt-5 inline-flex h-11 px-6">Pay for the first month</a>
