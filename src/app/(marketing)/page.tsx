@@ -5,6 +5,7 @@ import { FROM_LINE, GUARANTEE_LINE, SUPPORT_LINE, WAIT_LINE, YOUR_PART } from "@
 import { Calculator, Cases, Dock, Icon, Platform, StartForm } from "./live";
 import { Plans } from "./pricing/plans";
 import { Stack } from "./stack";
+import { GetStartedCard } from "./get-started/card";
 import "./pricing/pricing.css";
 import "./home.css";
 
@@ -526,16 +527,10 @@ export default function Home() {
         <div className="hm-dots hm-dots-hl" aria-hidden />
         <div className="hm-dots hm-dots-hr" aria-hidden />
         <div className="hm-frame hm-close-in">
-          <h2 id="hm-start-h" className="h-display hm-close-h" data-reveal>
-            Set it up before the next cold snap
-          </h2>
-          <p className="hm-hero-sub" data-reveal style={d(80)}>
-            {FROM_LINE}, with no setup fee and no contract. Tell us where to reach you, and a person will answer your questions and get you going.
-          </p>
-          <div className="hm-close-form" data-reveal style={d(140)}>
-            <StartForm />
+          <div className="hm-close-card" data-reveal>
+            <GetStartedCard id="hm-start-h" title="Set it up before the next cold snap" level={2} />
           </div>
-          <Link href="/pricing" className="hm-tlink arrow" data-reveal style={d(200)}>
+          <Link href="/pricing" className="hm-tlink arrow" data-reveal style={d(120)}>
             Or compare the plans first
           </Link>
         </div>
