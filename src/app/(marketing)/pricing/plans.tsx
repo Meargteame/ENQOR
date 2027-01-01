@@ -49,7 +49,7 @@ export function Plans({ compact = false }: { compact?: boolean } = {}) {
                   </p>
                 </div>
                 <p className="pc-for">{p.forWhom}</p>
-                <Link href={`/?plan=${p.id}${yearly ? "&billing=yearly" : ""}#start`} className="sq-btn sq-btn-lg pc-go sq-btn-light" aria-label={`Get started with ${p.name}`}>
+                <Link href={`/get-started?plan=${p.id}${yearly ? "&billing=yearly" : ""}`} className="sq-btn sq-btn-lg pc-go sq-btn-light" aria-label={`Get started with ${p.name}`}>
                   Get started
                 </Link>
                 <p className="pc-bill num">{yearly ? `${usd(yearlyTotal(p))} paid once a year` : "Paid monthly, no contract"}</p>

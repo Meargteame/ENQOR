@@ -463,7 +463,7 @@ export default function TrustPage() {
           </h2>
           <p className="muted" data-reveal style={d(60)}>
             Something else? See <Link href="/features" className="text-link green">every feature</Link> or{" "}
-            <Link href="/#start" className="text-link green">
+            <Link href="/get-started" className="text-link green">
               ask us
             </Link>
             .

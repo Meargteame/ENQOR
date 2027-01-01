@@ -169,7 +169,7 @@ export default function PricingPage() {
             <p className="lead">Tell us where to reach you. A person will answer your questions and get you going.</p>
           </div>
           <div className="pc-end-act">
-            <Link href="/#start" className="sq-btn sq-btn-dark sq-btn-lg">
+            <Link href="/get-started" className="sq-btn sq-btn-dark sq-btn-lg">
               Get started
             </Link>
             <Link href="/#how" className="sq-btn sq-btn-light sq-btn-lg">

@@ -151,7 +151,7 @@ export default function FeaturesPage() {
               follow-up. Run by your hours and your rules.
             </p>
             <div className="ft-act">
-              <Link href="/#start" className="sq-btn sq-btn-dark sq-btn-lg arrow">
+              <Link href="/get-started" className="sq-btn sq-btn-dark sq-btn-lg arrow">
                 Get started
               </Link>
               <Link href="/pricing" className="sq-btn sq-btn-soft sq-btn-lg">
@@ -660,7 +660,7 @@ export default function FeaturesPage() {
             </p>
           </div>
           <div className="ft-close-act" data-reveal style={d(80)}>
-            <Link href="/#start" className="sq-btn sq-btn-light sq-btn-lg arrow">
+            <Link href="/get-started" className="sq-btn sq-btn-light sq-btn-lg arrow">
               Get started
             </Link>
             <Link href="/trust" className="sq-btn sq-btn-ghost sq-btn-lg">
