@@ -55,7 +55,7 @@ describe("legal pages: wording carriers and customers rely on", () => {
 
   it("the terms give the current price and link the refund policy", () => {
     const t = text(TERMS);
-    expect(t).toMatch(/\$299 a month for one location and \$149 a month for each extra location/);
+    expect(t).toMatch(/Starter is \$199, Growth is \$299 and Pro is \$499\. On Growth and Pro, each extra location is \$149 a month/);
     expect(TERMS.sections.flatMap((s) => s.blocks).some((b) => "link" in b && b.link?.href === "/refunds")).toBe(true);
   });
 

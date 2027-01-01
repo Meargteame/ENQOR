@@ -1,28 +1,61 @@
 /* /pricing — page styles. Shared primitives live in ../site.css. Prefix: pc- */
 
 /* ---------------------------------------------------------------- hero */
-.lp .pc-hero { padding-top: 96px; }
-.lp .pc-hero-top { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); gap: 40px; align-items: end; }
-.lp .pc-title { font-size: clamp(48px, 6.4vw, 96px); }
-.lp .pc-hero-top .lead { padding-bottom: 8px; justify-self: end; }
+.lp .pc-hero { padding-top: 88px; }
+.lp .pc-hero-top { display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; }
+.lp .pc-tag { height: 32px; padding: 0 16px; font-size: 14px; }
+.lp .pc-title { font-size: clamp(40px, 5vw, 72px); line-height: 1.04; }
+.lp .pc-hero-top .lead { text-wrap: balance; }
+.lp .pc-switch { margin-top: 36px; display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 15px; }
+.lp .pc-seg { padding: 5px; border-radius: 16px; border-color: transparent; }
+.lp .pc-seg button { height: 44px; min-width: 116px; padding: 0 22px; border-radius: 12px; font-size: 15px; }
 
-/* ---------------------------------------------------------------- the plan */
-.lp .pc-one { margin-top: 48px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); background: #fff; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
-.lp .pc-one-a { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; padding: 40px; background: var(--mint); }
-.lp .pc-amt { font-size: clamp(64px, 7vw, 104px); line-height: 0.95; letter-spacing: -0.035em; font-weight: 500; }
-.lp .pc-unit { font-size: 18px; color: var(--muted); }
-.lp .pc-price { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.lp .pc-promise { padding-top: 20px; border-top: 1px solid rgb(20 80 230 / 0.2); }
-.lp .pc-one-b { padding: 40px; }
-.lp .pc-incl { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 32px; }
-.lp .pc-incl li { display: flex; flex-direction: column; gap: 3px; }
-.lp .pc-incl b { font-weight: 500; }
-.lp .pc-incl span { font-size: 15px; line-height: 1.45; color: var(--muted); }
+/* ---------------------------------------------------------------- plans
+   A tray holds the price card and, under it, what the plan has. */
+.lp .pc-plans { margin-top: 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.lp .pc-plan { display: flex; flex-direction: column; padding: 8px; border-radius: 28px; background: var(--paper); }
+.lp .pc-card { position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; min-height: 304px; padding: 24px; border-radius: 20px; background: #fff; }
+.lp .pc-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.lp .pc-name { font-size: 22px; line-height: 1.2; letter-spacing: -0.015em; font-weight: 500; }
+.lp .pc-price { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.lp .pc-amt { font-size: clamp(44px, 4.2vw, 60px); line-height: 0.95; letter-spacing: -0.04em; font-weight: 500; }
+.lp .pc-unit { font-size: 15px; color: var(--muted); }
+.lp .pc-for { margin-top: auto; padding-top: 28px; max-width: 36ch; }
+.lp .pc-go { width: 100%; margin-top: 18px; }
+.lp .pc-bill { margin-top: 12px; font-size: 14px; text-align: center; color: var(--muted); }
+/* The middle plan: the brand blue out of the ink, with the system's halftone between the name and the text, never behind words. */
+.lp .pc-plan-main .pc-card { color: #fff; background: radial-gradient(95% 105% at 88% 0%, #2f6bff 0%, var(--accent) 34%, rgb(20 80 230 / 0) 100%), #0b1a45; }
+.lp .pc-plan-main .pc-unit, .lp .pc-plan-main .pc-bill { color: rgb(255 255 255 / 0.82); }
+.lp .pc-card-dots { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.lp .pc-card-dots::before, .lp .pc-card-dots::after { content: ""; position: absolute; inset: 0; background-size: 8px 8px; -webkit-mask-image: var(--m); mask-image: var(--m); }
+.lp .pc-card-dots::before { background-image: radial-gradient(circle, rgb(255 255 255 / 0.3) 1.1px, transparent 1.6px); --m: radial-gradient(62% 26% at 0% 36%, #000 0%, transparent 88%); }
+.lp .pc-card-dots::after { background-image: radial-gradient(circle, rgb(255 255 255 / 0.22) 2.2px, transparent 2.8px); --m: radial-gradient(30% 15% at 0% 36%, #000 0%, transparent 88%); }
+
+.lp .pc-feats { padding: 24px 16px 20px; }
+.lp .pc-limits { margin: 0; display: grid; gap: 8px; }
+.lp .pc-limits > div { display: flex; justify-content: space-between; gap: 16px; }
+.lp .pc-limits dt { color: var(--muted); }
+.lp .pc-limits dd { margin: 0; font-weight: 500; text-align: right; }
+.lp .pc-adds { margin: 24px 0 16px; font-size: 16px; font-weight: 500; color: var(--green-text); }
+.lp .pc-feats ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.lp .pc-feats li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; }
+.lp .pc-feats li svg { margin-top: 4px; color: var(--green); }
+.lp .pc-feats li > span { display: flex; flex-direction: column; gap: 2px; }
+.lp .pc-feats b { font-weight: 500; }
+.lp .pc-feats li span span { font-size: 15px; line-height: 1.45; color: var(--muted); }
+.lp .pc-extra { margin-top: 24px; text-align: center; }
+
+/* ---------------------------------------------------------------- in every plan */
+.lp .pc-every-h { padding-bottom: 32px; }
+.lp .pc-every { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 36px 32px; }
+.lp .pc-every li { display: flex; flex-direction: column; gap: 6px; }
+.lp .pc-every p { font-size: 15px; }
+.lp .pc-every-wide { grid-column: 1 / -1; padding: 24px; border-radius: 20px; background: var(--mint); }
 
 /* ---------------------------------------------------------------- steps and limits */
-.lp .pc-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--ink); }
-.lp .pc-steps li { display: flex; flex-direction: column; gap: 8px; padding: 24px 24px 8px 0; }
-.lp .pc-steps li + li { padding-left: 24px; border-left: 1px solid var(--line); }
+.lp .pc-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid var(--ink); }
+.lp .pc-steps li { display: flex; flex-direction: column; gap: 8px; padding: 24px 20px 8px 0; }
+.lp .pc-steps li + li { padding-left: 20px; border-left: 1px solid var(--line); }
 .lp .pc-when { color: var(--green-text); font-weight: 500; font-size: 15px; }
 .lp .pc-steps p { font-size: 15px; }
 .lp .pc-wait { padding-top: 28px; max-width: 68ch; }
@@ -74,15 +107,16 @@
 
 /* ---------------------------------------------------------------- tablet */
 @media (max-width: 1040px) {
-  .lp .pc-hero-top { grid-template-columns: 1fr; gap: 20px; }
-  .lp .pc-hero-top .lead { justify-self: start; }
-  .lp .pc-one, .lp .pc-not { grid-template-columns: 1fr; }
+  .lp .pc-plans { grid-template-columns: minmax(0, 620px); justify-content: center; }
+  .lp .pc-card { min-height: 264px; }
+  .lp .pc-every { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp .pc-not { grid-template-columns: 1fr; }
   .lp .pc-not { gap: 20px; }
   .lp .pc-calc { grid-template-columns: 1fr; }
   .lp .pc-calc-in { border-right: 0; border-bottom: 1px solid #2a2a2a; }
   .lp .pc-calc-out { border-radius: 0 0 var(--r) var(--r); }
   .lp .pc-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lp .pc-steps li:nth-child(3) { padding-left: 0; border-left: 0; }
+  .lp .pc-steps li:nth-child(odd) { padding-left: 0; border-left: 0; }
   .lp .pc-steps li:nth-child(n + 3) { border-top: 1px solid var(--line); margin-top: 16px; }
   .lp .pc-faq { grid-template-columns: 1fr; gap: 24px; }
   .lp .pc-faq-head { position: static; }
@@ -93,11 +127,10 @@
 /* ---------------------------------------------------------------- phone */
 @media (max-width: 760px) {
   .lp .pc-hero { padding-top: 56px; }
-  .lp .pc-title { font-size: clamp(40px, 11vw, 56px); }
-  .lp .pc-title br { display: none; }
-  .lp .pc-one { margin-top: 32px; }
-  .lp .pc-one-a, .lp .pc-one-b { padding: 24px 22px; }
-  .lp .pc-incl { grid-template-columns: 1fr; gap: 18px; }
+  .lp .pc-title { font-size: clamp(34px, 9.6vw, 52px); }
+  .lp .pc-card { padding: 20px; }
+  .lp .pc-feats { padding: 22px 12px 16px; }
+  .lp .pc-every { grid-template-columns: 1fr; gap: 24px; }
   .lp .pc-calc-band { padding: 80px 0 88px; }
   .lp .pc-calc-in, .lp .pc-calc-out { padding: 22px; }
   .lp .pc-out-split { flex-direction: column; gap: 20px; }

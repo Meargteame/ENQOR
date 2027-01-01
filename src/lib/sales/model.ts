@@ -305,7 +305,7 @@ Not interested? Just reply "no" and I won't email again.`,
 
 Thanks for your time today. Here's how to start:
 
-1. Pay for the first month, ${usd(OFFER.monthly)}. The invoice is attached, or I'll send it today.
+1. Pay the first invoice. It is attached, or I'll send it today.
 2. Fill in one form, about 5 minutes. I'll email it as soon as the payment arrives. Have your IRS letter with your EIN next to you.
 ${CLIENT_HOLDS_PHONE_ACCOUNT ? `3. We open your phone account together on a video call, about 20 minutes. It's in your company's name. The phone company bills you, and I take that amount off your next invoice.
 4.` : "3."} Turn on forwarding on your business phone, about 1 minute. You'll get the exact steps for your phone company.
@@ -378,7 +378,7 @@ If something should work better for you, tell me and we'll sort it out.
     position: 7,
     body: `Hi {First name},
 
-In your first month of texting, [Y] calls from mobiles were missed and none of the callers replied. We promised to refund your first month if that happened, so your ${usd(OFFER.monthly)} is on its way back.
+In your first month of texting, [Y] calls from mobiles were missed and none of the callers replied. We promised to refund your first month if that happened, so your payment is on its way back.
 
 You can stop here, or we can look at the wording and your hours together and keep going. It's up to you.
 

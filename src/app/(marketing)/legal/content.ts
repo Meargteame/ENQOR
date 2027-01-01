@@ -8,7 +8,7 @@
  * No JSX in this file so the wording can be tested (tests/legal.test.ts).
  */
 
-import { FIRST_PAYMENT_LINE, OFFER, usd } from "@/lib/offer";
+import { FIRST_PAYMENT_LINE, OFFER, PLANS, PLAN_PRICES, YEARLY_MONTHS, usd } from "@/lib/offer";
 
 export const PLACEHOLDERS = {
   company: "Meareg Teame Gebremeskel, doing business as ENQOR",
@@ -249,10 +249,11 @@ export const TERMS: LegalDoc = {
       id: "fees",
       h: "Fees",
       blocks: [
-        p(`ENQOR costs ${usd(OFFER.monthly)} a month for one location and ${usd(OFFER.extraLocation)} a month for each extra location, in US dollars. There is no setup fee. If we agreed something different with you in writing, that applies instead.`),
+        p(`ENQOR has three plans for one location, in US dollars a month: ${PLAN_PRICES}. On Growth and Pro, each extra location is ${usd(OFFER.extraLocation)} a month. A plan paid for a year at once costs ${YEARLY_MONTHS} months. There is no setup fee. If we agreed something different with you in writing, that applies instead.`),
         ul(
           "You pay for each month in advance. We start setting up your number and your texting registration once your first payment has arrived.",
           FIRST_PAYMENT_LINE,
+          `Each plan covers a number of missed calls a month: ${PLANS.map((p) => `${p.calls} on ${p.name}`).join(", ")}. ENQOR keeps working if you go over. If that happens two months in a row, we will ask you to move to the next plan.`,
           "The price includes your ENQOR phone number, normal use of calls and texts, and the carrier registration. If your phone-provider account is in your own name, the provider bills you for these, and we take that amount off your next invoice.",
           "You can cancel at any time. You keep ENQOR until the end of the month you have paid for, and we do not charge you again.",
         ),

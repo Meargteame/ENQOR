@@ -1,6 +1,6 @@
 import { SubmitButton } from "@/components/submit-button";
 import { Badge, fmtPhone } from "@/components/ui";
-import { OFFER, usd } from "@/lib/offer";
+import { OFFER, firstInvoice, usd } from "@/lib/offer";
 import { CARRIERS } from "@/lib/onboarding/forwarding";
 import { checkGuarantee, type GuaranteeCheck } from "@/lib/onboarding/guarantee";
 import { phoneRoute } from "@/lib/onboarding/provision";
@@ -48,7 +48,7 @@ export async function ClientSetupPanel({ c, today }: { c: Company; today: string
                 ? `Paid ${fmtDay(c.paid_since)}. The form was sent and isn't filled in yet.`
                 : invoiced
                   ? "When the money is in your account, press this. It opens their account and emails them the one form."
-                  : `Send them an invoice for ${usd(c.price ?? OFFER.monthly)} first. Nothing is bought, and no form is sent, before it's paid.`}
+                  : `Send them an invoice for ${usd(firstInvoice(c).amount)} first, for ${firstInvoice(c).covers}. Nothing is bought, and no form is sent, before it's paid.`}
             </p>
             {!c.paid_since && !invoiced ? (
               <form action={invoiceSentAction}>

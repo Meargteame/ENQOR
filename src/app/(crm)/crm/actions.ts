@@ -9,7 +9,7 @@ import * as data from "@/lib/sales/data";
 import { buildDigest } from "@/lib/sales/digest";
 import { listSource, mergeNotes, notesFromLinks } from "@/lib/sales/contact";
 import { readWebsite } from "@/lib/sales/website";
-import { OFFER } from "@/lib/offer";
+import { OFFER, firstInvoice, usd } from "@/lib/offer";
 import { env } from "@/lib/env";
 import { userDb } from "@/lib/supabase/server";
 import { openClientSetup } from "@/lib/onboarding/open-client";
@@ -174,7 +174,8 @@ export async function invoiceSentAction(fd: FormData) {
   if (!c || c.paid_since) return;
   const s = await data.getSettings();
   await data.updateCompany(id, { setup: { ...c.setup, invoiced: true }, next_date: addDays(localDate(new Date(), s.timezone), 3) });
-  await data.logActivity(id, "setup", `Invoice sent for the first month, $${c.price ?? OFFER.monthly}`, op.email);
+  const bill = firstInvoice(c);
+  await data.logActivity(id, "setup", `Invoice sent for ${bill.covers}, ${usd(bill.amount)}`, op.email);
   done();
 }
 

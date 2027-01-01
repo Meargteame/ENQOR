@@ -2,32 +2,32 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./pricing.css";
 import {
-  EXTRA_LOCATION_LINE,
-  GUARANTEE_LINE,
   CLIENT_HOLDS_PHONE_ACCOUNT,
+  EVERY_PLAN,
+  EXTRA_LOCATION_LINE,
   FIRST_PAYMENT_LINE,
-  INCLUDED,
+  FROM_LINE,
+  GUARANTEE_LINE,
   NOT_INCLUDED,
-  NO_SETUP_FEE_LINE,
   OFFER,
-  PRICE_LINE,
   STEPS,
   SUPPORT_LINE,
   WAIT_LINE,
   YOUR_TIME,
-  usd,
 } from "@/lib/offer";
-import { Calculator } from "./plans";
+import { Calculator, Plans } from "./plans";
 
 export const metadata: Metadata = {
   title: { absolute: "Pricing · ENQOR" },
-  description: `Missed-call text-back for heating and cooling companies, set up for you. ${PRICE_LINE} for one location, with no setup fee and no contract.`,
+  description: `Missed-call text-back for heating and cooling companies, set up for you. ${FROM_LINE} with calls and texts included, no setup fee and no contract.`,
 };
 
 const d = (ms: number) => ({ "--d": `${ms}ms` }) as React.CSSProperties;
 
 const FAQ: Array<[string, string]> = [
-  ["Is there really no setup fee?", `Yes. You pay ${PRICE_LINE} and nothing else to start. That covers your ENQOR number, normal use of calls and texts, and the registration with US phone carriers.${CLIENT_HOLDS_PHONE_ACCOUNT ? " The phone company bills you for those in your own account, and we take that amount off your next ENQOR invoice." : ""}`],
+  ["What if we miss more calls than our plan covers?", "ENQOR keeps texting your callers back. If you go over two months in a row, we ask you to move to the next plan."],
+  ["Can we change plans?", "Yes. Tell us, and your new plan starts with your next month."],
+  ["Is there really no setup fee?", `Yes. You pay for your plan and nothing else to start. That covers your ENQOR number, normal use of calls and texts, and the registration with US phone carriers.${CLIENT_HOLDS_PHONE_ACCOUNT ? " The phone company bills you for those in your own account, and we take that amount off your next ENQOR invoice." : ""}`],
   ["Do I pay before it works?", `You pay for the first month before we order your number and register your business. ${FIRST_PAYMENT_LINE} ${WAIT_LINE}`],
   ["How does the refund work?", `${GUARANTEE_LINE} The ${OFFER.guaranteeDays} days start when texting is switched on. We count the calls and tell you ourselves.`],
   ["Is there a contract?", "No. It's month to month. Cancel whenever you like, and you keep ENQOR until the month you paid for ends."],
@@ -39,50 +39,42 @@ const FAQ: Array<[string, string]> = [
 export default function PricingPage() {
   return (
     <>
-      {/* ------------------------------------------------------------ The plan */}
+      {/* ------------------------------------------------------------ The plans */}
       <section className="wrap pc-hero" aria-labelledby="pc-h">
-        <div className="pc-hero-top">
-          <h1 id="pc-h" className="h-display pc-title" data-reveal>
-            One plan,
-            <br /> set up for you.
+        <div className="pc-hero-top" data-reveal>
+          <span className="badge badge-accent pc-tag">Pricing</span>
+          <h1 id="pc-h" className="h-display pc-title">
+            Simple pricing for
+            <br /> every size of shop
           </h1>
-          <p className="lead muted" data-reveal style={d(80)}>
-            Every missed caller gets a text from your business, and your team is reminded until someone calls back.
-          </p>
+          <p className="lead muted">Pick a plan by how many calls you miss. Calls and texts are included, and we set it up for you.</p>
         </div>
-        <div className="pc-one" data-reveal style={d(140)}>
-          <div className="pc-one-a">
-            <h2 className="sr-only">Price</h2>
-            <p className="pc-price">
-              <span className="pc-amt num">{usd(OFFER.monthly)}</span>
-              <span className="pc-unit">a month, one location</span>
-            </p>
-            <p>
-              {NO_SETUP_FEE_LINE} {EXTRA_LOCATION_LINE} No contract.
-            </p>
-            <Link href="/#start" className="sq-btn sq-btn-dark sq-btn-lg">
-              Get started
-            </Link>
-            <div className="pc-promise">
-              <h3 className="h-xs">Refund promise</h3>
-              <p className="muted">{GUARANTEE_LINE}</p>
+        <Plans />
+        <p className="pc-extra muted">{EXTRA_LOCATION_LINE} Each one gets its own number, hours and team.</p>
+      </section>
+
+      {/* ------------------------------------------------------------ In every plan */}
+      <section className="sec wrap" aria-labelledby="every-h">
+        <h2 id="every-h" className="h-md pc-every-h" data-reveal>
+          In every plan
+        </h2>
+        <ul className="pc-every" data-reveal style={d(80)}>
+          {EVERY_PLAN.map(([t, detail]) => (
+            <li key={t}>
+              <h3 className="h-xs">{t}</h3>
+              <p className="muted">{detail}</p>
+            </li>
+          ))}
+          <li className="pc-every-wide">
+            <h3 className="h-xs">Refund promise</h3>
+            <p className="muted">
+              {GUARANTEE_LINE}{" "}
               <Link href="/refunds" className="text-link pc-ul">
                 Refunds and cancellation
               </Link>
-            </div>
-          </div>
-          <div className="pc-one-b">
-            <h2 className="h-sm">What&apos;s included</h2>
-            <ul className="pc-incl">
-              {INCLUDED.map(([t, detail]) => (
-                <li key={t}>
-                  <b>{t}</b>
-                  <span>{detail}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+            </p>
+          </li>
+        </ul>
       </section>
 
       {/* ------------------------------------------------------------ Steps */}

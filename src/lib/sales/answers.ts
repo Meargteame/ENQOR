@@ -2,6 +2,7 @@
  * What companies wrote back, pure logic: whose answer it is, whether it's a clear no, and a ready answer
  * in the settled terms. A no can't be undone, so only plain ones count; the rest is asked on screen.
  */
+import { PLAN_PRICES } from "@/lib/offer";
 import { OPT_OUT } from "./email-writer";
 import { loggedSubject } from "./daily";
 import { greetingName } from "./owner-name";
@@ -98,7 +99,7 @@ export const subjectsOf = (acts: Activity[]) => acts.flatMap((a) => (a.type === 
 /** The terms on /pricing and /refunds. Change them here when they change there. */
 const TOPICS: Array<[RegExp, string]> = [
   [/\b(how (does|do|would) (it|this|that)|what (is|does) (it|this|enqor)|more (info|information|details)|tell me more|explain)\b/i, "When you miss a call from a mobile, ENQOR texts the caller within seconds in your company's name. Your team sees who called and is reminded until someone calls back. You can follow one call from start to finish here: https://www.enqor.site/#how"],
-  [/\b(price|pricing|costs?|how much|charges?|fees?|rates?|expensive)\b/i, "It's $299 a month for one location and $149 for each extra one, with no setup fee. If at least 10 calls from mobiles are missed in your first 30 days of texting and none of those callers replies, I refund your first month."],
+  [/\b(price|pricing|costs?|how much|charges?|fees?|rates?|expensive)\b/i, `There are three plans, by how many calls you miss: ${PLAN_PRICES} a month, with calls and texts included and no setup fee. They're side by side here: https://www.enqor.site/pricing. If at least 10 calls from mobiles are missed in your first 30 days of texting and none of those callers replies, I refund your first month.`],
   [/\b((my|our|same|keep|new|change|port)\b[^.?\n]{0,25}\bnumber|forward)\b/i, "You keep the number you have. The calls you miss are forwarded to ENQOR."],
   [/\b(contract|commit(ment)?|cancel|long[- ]term|month to month)\b/i, "It's month to month. If you cancel, you keep it until the end of the month you've paid for."],
 ];

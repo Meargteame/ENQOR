@@ -61,7 +61,7 @@ describe("the ready answer", () => {
   it("answers what they asked in the settled terms and asks for a time", () => {
     const a = readyAnswer({ owner_name: "Dan Hale" }, "How much does it cost, and do we keep our number?", "Re: Calls after 5 at Hale", me);
     expect(a.subject).toBe("Re: Calls after 5 at Hale");
-    expect(a.body).toMatch(/^Hi Dan,\n\nThanks for writing back\.\n\nIt's \$299 a month for one location and \$149/);
+    expect(a.body).toMatch(/^Hi Dan,\n\nThanks for writing back\.\n\nThere are three plans, by how many calls you miss: Starter is \$199, Growth is \$299 and Pro is \$499 a month/);
     expect(a.body).toContain("You keep the number you have.");
     expect(a.body).not.toContain("month to month");
     expect(a.body).toContain("15-minute video call");
