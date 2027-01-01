@@ -24,8 +24,14 @@
 .lp .pc-go { width: 100%; margin-top: 18px; }
 .lp .pc-bill { margin-top: 12px; font-size: 14px; text-align: center; color: var(--muted); }
 /* The middle plan: the brand blue out of the ink, with the system's halftone between the name and the text, never behind words. */
-.lp .pc-plan-main .pc-card { color: #fff; background: radial-gradient(95% 105% at 88% 0%, #2f6bff 0%, var(--accent) 34%, rgb(20 80 230 / 0) 100%), #0b1a45; }
-.lp .pc-plan-main .pc-unit, .lp .pc-plan-main .pc-bill { color: rgb(255 255 255 / 0.82); }
+/* All three price cards share the blue card's build: a lit corner out of a deep base. Starter is a deep cherry red,
+   Growth the brand blue, Pro a warm gold. Only the price card is coloured; the tray under it stays paper. */
+.lp .pc-plan .pc-card { color: #fff; }
+.lp .pc-plan .pc-unit, .lp .pc-plan .pc-bill { color: rgb(255 255 255 / 0.82); }
+.lp .pc-plan-starter .pc-card { background: radial-gradient(95% 105% at 88% 0%, #ff4d5e 0%, #c8102e 36%, rgb(200 16 46 / 0) 100%), #3a0711; }
+.lp .pc-plan-growth .pc-card { background: radial-gradient(95% 105% at 88% 0%, #2f6bff 0%, var(--accent) 34%, rgb(20 80 230 / 0) 100%), #0b1a45; }
+.lp .pc-plan-pro .pc-card { background: radial-gradient(95% 105% at 88% 0%, #e2bf6e 0%, #a97c2c 36%, rgb(169 124 44 / 0) 100%), #241905; box-shadow: inset 0 0 0 1px rgb(247 225 166 / 0.35); }
+.lp .pc-plan-pro .pc-name { color: #f7e1a6; }
 .lp .pc-card-dots { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
 .lp .pc-card-dots::before, .lp .pc-card-dots::after { content: ""; position: absolute; inset: 0; background-size: 8px 8px; -webkit-mask-image: var(--m); mask-image: var(--m); }
 .lp .pc-card-dots::before { background-image: radial-gradient(circle, rgb(255 255 255 / 0.3) 1.1px, transparent 1.6px); --m: radial-gradient(62% 26% at 0% 36%, #000 0%, transparent 88%); }
@@ -43,6 +49,10 @@
 .lp .pc-feats li > span { display: flex; flex-direction: column; gap: 2px; }
 .lp .pc-feats b { font-weight: 500; }
 .lp .pc-feats li span span { font-size: 15px; line-height: 1.45; color: var(--muted); }
+.lp .pc-plans-compact { margin-top: 0; }
+.lp .pc-plans-compact .pc-card { flex: 1; }
+.lp .pc-plans-compact .pc-feats { padding: 20px 16px 16px; }
+.lp .pc-home-more { margin-top: 24px; text-align: center; }
 .lp .pc-extra { margin-top: 24px; text-align: center; }
 
 /* ---------------------------------------------------------------- in every plan */

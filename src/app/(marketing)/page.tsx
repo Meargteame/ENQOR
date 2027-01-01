@@ -3,6 +3,8 @@ import Link from "next/link";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { FROM_LINE, GUARANTEE_LINE, SUPPORT_LINE, WAIT_LINE, YOUR_PART } from "@/lib/offer";
 import { Calculator, Cases, Dock, Icon, Platform, StartForm } from "./live";
+import { Plans } from "./pricing/plans";
+import "./pricing/pricing.css";
 import "./home.css";
 
 export const metadata: Metadata = {
@@ -451,6 +453,28 @@ export default function Home() {
           <div data-reveal style={d(120)}>
             <Calculator />
           </div>
+        </div>
+      </section>
+
+      {/* Plans ----------------------------------------------------------- */}
+      <section id="plans" className="hm-sec" aria-labelledby="hm-plans-h">
+        <div className="hm-frame">
+          <header className="hm-head hm-head-split">
+            <h2 id="hm-plans-h" className="hm-h2" data-reveal>
+              Three plans, by how many calls you miss
+            </h2>
+            <p className="hm-head-p" data-reveal style={d(80)}>
+              Calls and texts included, no setup fee and no contract. We set it up for you on every plan.
+            </p>
+          </header>
+          <div data-reveal style={d(120)}>
+            <Plans compact />
+          </div>
+          <p className="pc-home-more" data-reveal style={d(160)}>
+            <Link href="/pricing" className="hm-tlink arrow">
+              See everything in each plan
+            </Link>
+          </p>
         </div>
       </section>
 

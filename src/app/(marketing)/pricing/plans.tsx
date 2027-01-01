@@ -11,11 +11,15 @@ function Tick() {
   );
 }
 
-/** The three plans, with the price by month or by year. Each button takes the choice to the request form. */
-export function Plans() {
+/**
+ * The three plans, with the price by month or by year. Each button takes the choice to the request form.
+ * `compact` (the home page): monthly prices and the limits only, with a link to /pricing for the rest.
+ */
+export function Plans({ compact = false }: { compact?: boolean } = {}) {
   const [yearly, setYearly] = useState(false);
   return (
     <>
+      {compact ? null : (
       <div className="pc-switch">
         <div className="seg pc-seg" role="group" aria-label="How you pay">
           <button type="button" aria-pressed={!yearly} onClick={() => setYearly(false)}>
@@ -27,13 +31,14 @@ export function Plans() {
         </div>
         <p className="muted">Two months free when you pay for a year</p>
       </div>
-      <div className="pc-plans">
+      )}
+      <div className={compact ? "pc-plans pc-plans-compact" : "pc-plans"}>
         {PLANS.map((p) => {
           const main = p.id === "growth";
           return (
-            <section key={p.id} className={main ? "pc-plan pc-plan-main" : "pc-plan"} aria-labelledby={`plan-${p.id}`}>
+            <section key={p.id} className={`pc-plan pc-plan-${p.id}${main ? " pc-plan-main" : ""}`} aria-labelledby={`plan-${p.id}`}>
               <div className="pc-card">
-                {main ? <div className="pc-card-dots" aria-hidden /> : null}
+                <div className="pc-card-dots" aria-hidden />
                 <div className="pc-card-top">
                   <h2 id={`plan-${p.id}`} className="pc-name">
                     {p.name}
@@ -44,7 +49,7 @@ export function Plans() {
                   </p>
                 </div>
                 <p className="pc-for">{p.forWhom}</p>
-                <Link href={`/?plan=${p.id}${yearly ? "&billing=yearly" : ""}#start`} className={`sq-btn sq-btn-lg pc-go ${main ? "sq-btn-light" : "sq-btn-ink"}`} aria-label={`Get started with ${p.name}`}>
+                <Link href={`/?plan=${p.id}${yearly ? "&billing=yearly" : ""}#start`} className="sq-btn sq-btn-lg pc-go sq-btn-light" aria-label={`Get started with ${p.name}`}>
                   Get started
                 </Link>
                 <p className="pc-bill num">{yearly ? `${usd(yearlyTotal(p))} paid once a year` : "Paid monthly, no contract"}</p>
@@ -60,6 +65,8 @@ export function Plans() {
                     <dd>{p.team}</dd>
                   </div>
                 </dl>
+                {compact ? null : (
+                <>
                 <h3 className="pc-adds">{p.adds ?? "What you get"}</h3>
                 <ul>
                   {p.features.map(([t, detail]) => (
@@ -72,6 +79,8 @@ export function Plans() {
                     </li>
                   ))}
                 </ul>
+                </>
+                )}
               </div>
             </section>
           );
