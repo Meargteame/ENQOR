@@ -44,7 +44,7 @@ export const logBody = (subject: string, body: string) => `Subject: ${subject}\n
 export const loggedSubject = (a: Pick<Activity, "body"> | undefined) => a?.body?.match(/^Subject: (.+)$/m)?.[1].trim() ?? null;
 
 const longDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: tz }).format(new Date(iso));
-/** The one follow-up. It says it's a second email instead of posing as a reply. */
+/** The one follow-up, in the words approved on 2026-12-30. It says it's a second email instead of posing as a reply. */
 export function followUpEmail(c: Pick<Company, "name" | "owner_name" | "city">, first: { at: string; subject: string | null } | null, s: Pick<SalesSettings, "your_name" | "address" | "timezone">): Pick<WrittenEmail, "subject" | "body"> {
   const co = shortName(c.name, c.city);
   return {
@@ -52,8 +52,8 @@ export function followUpEmail(c: Pick<Company, "name" | "owner_name" | "city">, 
     body: [
       `Hi ${c.owner_name ? greetingName(c.owner_name) : firstName(null)},`,
       `I wrote to you${first ? ` on ${longDay(first.at, s.timezone)}` : " recently"} about calls that ${co} can't pick up. ENQOR texts those callers back within seconds, in your company's name.`,
-      "If you'd like to see it, I can show you on a 15-minute video call. You can also see how it works here: https://www.enqor.site/#how",
-      "If now's not a good time, no problem at all.",
+      "When a call rings out, who checks that it got a callback? If at least 10 calls from mobiles are missed in your first 30 days of texting and none of those callers replies, I refund your first month.",
+      "Can I show you on a 15-minute video call this week? You can also see how it works here: https://www.enqor.site/#how",
       [s.your_name || "{Your name}", "ENQOR", s.address || "{Your mailing address}", OPT_OUT].join("\n"),
     ].join("\n\n"),
   };

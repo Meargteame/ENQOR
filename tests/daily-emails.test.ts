@@ -98,6 +98,9 @@ describe("what an email must hold", () => {
     expect(f.subject).toBe("Following up: Calls after 5 at Hale");
     expect(f.subject).not.toMatch(/^re:/i);
     expect(f.body).toMatch(/^Hi Dan,\n\nI wrote to you on January 4 about calls that Hale can't pick up\./);
+    // The refund promise reads the same as on /refunds and /pricing.
+    expect(f.body).toContain("When a call rings out, who checks that it got a callback? If at least 10 calls from mobiles are missed in your first 30 days of texting and none of those callers replies, I refund your first month.");
+    expect(f.body).toContain("Can I show you on a 15-minute video call this week? You can also see how it works here: https://www.enqor.site/#how");
     expect(emailProblem({ to: "a@b.test", ...f }, me)).toBeNull();
     expect(followUpEmail(row(1, "emailed"), null, me).body).toContain("I wrote to you recently");
   });
